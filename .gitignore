@@ -1,0 +1,19 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.streamlit/
+data/raw_pdfs/*
+!data/raw_pdfs/.gitkeep
+data/docling_cache/*
+!data/docling_cache/.gitkeep
+data/local_graph/
+models/*.gguf
+models/*.zip
+models/*.dll
+models/*.exe
+models/*.bat
+*.log
+# Data & Caches
+data/
+*.db
