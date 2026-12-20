@@ -17,3 +17,6 @@ models/*.bat
 # Data & Caches
 data/
 *.db
+
+web/node_modules/
+web/.next/

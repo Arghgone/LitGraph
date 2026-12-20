@@ -1,11 +1,14 @@
-docling>=2.130.0
-fastembed>=0.8.1
-neo4j>=6.2.0
-python-dotenv>=1.2.3
-openai>=2.0.0
-streamlit>=1.61.0
-pymupdf>=1.28.0
-pillow>=11.0.0
-numpy>=2.0.0
+# Core offline stack (CPU & GPU compatible)
+opendataloader-pdf>=2.0.0
+pymupdf>=1.24.0
+fastembed>=0.3.6
 rank-bm25>=0.2.2
-torch
+neo4j>=5.20.0
+openai>=1.35.0
+python-dotenv>=1.0.1
+streamlit>=1.38.0
+pillow>=10.4.0
+numpy>=1.26.0
+
+# Optional GPU / Hybrid AI table+OCR backend (install on GPU machines):
+# pip install "opendataloader-pdf[hybrid]"

@@ -1,0 +1,197 @@
+"""Hardware-aware offline configuration for LitGraph."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from src.paths import ROOT
+
+load_dotenv(ROOT / ".env")
+
+MODELS_DIR = ROOT / "models"
+
+
+def detect_nvidia_gpu() -> tuple[bool, int]:
+    """Return (has_gpu, total_vram_mb) without importing PyTorch."""
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        try:
+            out = subprocess.check_output(
+                [smi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            ).strip()
+            if out:
+                vram_mb = max(int(line.strip()) for line in out.splitlines() if line.strip().isdigit())
+                return True, vram_mb
+        except Exception:
+            pass
+    return False, 0
+
+
+def _parse_bool(val: str | None, default: bool) -> bool:
+    if val is None or val.strip() == "":
+        return default
+    return val.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_int(val: str | None, default: int) -> int:
+    if val is None or val.strip() == "":
+        return default
+    try:
+        return int(val.strip())
+    except ValueError:
+        return default
+
+
+def _discover_gguf(profile: str) -> Path | None:
+    """Pick an explicit GGUF from .env, or auto-select from models/."""
+    explicit = os.getenv("LLM_MODEL_PATH", "").strip()
+    if explicit:
+        p = Path(explicit)
+        if not p.is_absolute():
+            p = (ROOT / p).resolve()
+        return p if p.exists() else None
+
+    if not MODELS_DIR.exists():
+        return None
+
+    ggufs = sorted(MODELS_DIR.glob("*.gguf"), key=lambda p: p.stat().st_size)
+    if not ggufs:
+        return None
+    # GPU profile prefers the largest local model (e.g. Qwen 2.5-7B);
+    # CPU profile prefers the smallest local model (e.g. Qwen3.5-0.8B / Qwen3-1.7B).
+    return ggufs[-1] if profile == "gpu" else ggufs[0]
+
+
+def _discover_llama_server() -> Path | None:
+    explicit = os.getenv("LLAMA_SERVER_BIN", "").strip()
+    if explicit:
+        p = Path(explicit)
+        if not p.is_absolute():
+            p = (ROOT / p).resolve()
+        if p.exists():
+            return p
+
+    exe_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+    local_bin = MODELS_DIR / exe_name
+    if local_bin.exists():
+        return local_bin
+
+    found = shutil.which(exe_name) or shutil.which("llama-server")
+    return Path(found) if found else None
+
+
+@dataclass(frozen=True)
+class Settings:
+    profile: str                 # "gpu" | "cpu"
+    has_gpu: bool
+    vram_mb: int
+
+    # Parser
+    parser_mode: str             # "hybrid" | "local"
+    vram_swap: bool              # True on GPU profile, False on CPU profile
+
+    # Local LLM (llama-server)
+    llama_server_bin: Path | None
+    llm_model_path: Path | None
+    llm_host: str
+    llm_port: int
+    llm_base_url: str
+    llm_model_name: str
+    llm_n_gpu_layers: int
+    llm_ctx_size: int
+    llm_threads: int
+    llm_flash_attn: bool
+    disable_thinking: bool
+
+    # Embeddings & Retrieval
+    embedding_model: str
+    top_k: int
+    max_context_chars: int
+
+    # Neo4j (optional; LocalBackend used if unreachable/unset)
+    neo4j_uri: str
+    neo4j_user: str
+    neo4j_password: str
+    neo4j_bin: Path | None
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    has_gpu, vram_mb = detect_nvidia_gpu()
+    requested = os.getenv("LITGRAPH_PROFILE", "auto").strip().lower()
+    if requested in {"gpu", "cpu"}:
+        profile = requested
+    else:
+        # Require >= 4 GB VRAM to auto-select GPU profile
+        profile = "gpu" if (has_gpu and vram_mb >= 4096) else "cpu"
+
+    is_gpu = profile == "gpu"
+    default_threads = max(2, (os.cpu_count() or 4) - 2)
+
+    host = os.getenv("LLM_HOST", "127.0.0.1").strip()
+    port = _parse_int(os.getenv("LLM_PORT"), 1234)
+    base_url = os.getenv("LM_STUDIO_BASE_URL", f"http://{host}:{port}/v1").strip()
+
+    model_path = _discover_gguf(profile)
+    default_model_name = model_path.stem if model_path else "local-model"
+
+    neo4j_bin_env = os.getenv("NEO4J_BAT", "").strip()
+    neo4j_bin: Path | None = None
+    if neo4j_bin_env:
+        p = Path(neo4j_bin_env)
+        if p.exists():
+            neo4j_bin = p
+    elif Path(r"D:\neo4j\bin\neo4j.bat").exists():
+        neo4j_bin = Path(r"D:\neo4j\bin\neo4j.bat")
+
+    parser_mode = os.getenv("PARSER_MODE", "hybrid" if is_gpu else "local").strip().lower()
+    if parser_mode not in {"hybrid", "local"}:
+        parser_mode = "hybrid" if is_gpu else "local"
+
+    return Settings(
+        profile=profile,
+        has_gpu=has_gpu,
+        vram_mb=vram_mb,
+        parser_mode=parser_mode,
+        vram_swap=_parse_bool(os.getenv("VRAM_SWAP"), default=is_gpu),
+        llama_server_bin=_discover_llama_server(),
+        llm_model_path=model_path,
+        llm_host=host,
+        llm_port=port,
+        llm_base_url=base_url,
+        llm_model_name=os.getenv("PRIMARY_MODEL", default_model_name).strip(),
+        llm_n_gpu_layers=_parse_int(os.getenv("LLM_GPU_LAYERS"), 99 if is_gpu else 0),
+        llm_ctx_size=_parse_int(os.getenv("LLM_CTX_SIZE"), 8192 if is_gpu else 4096),
+        llm_threads=_parse_int(os.getenv("LLM_THREADS"), default_threads),
+        llm_flash_attn=_parse_bool(os.getenv("LLM_FLASH_ATTN"), default=is_gpu),
+        disable_thinking=_parse_bool(os.getenv("LLM_DISABLE_THINKING"), default=True),
+        embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip(),
+        top_k=_parse_int(os.getenv("RETRIEVAL_TOP_K"), 6 if is_gpu else 3),
+        max_context_chars=_parse_int(os.getenv("MAX_CONTEXT_CHARS"), 14000 if is_gpu else 5500),
+        neo4j_uri=os.getenv("NEO4J_URI", "").strip(),
+        neo4j_user=os.getenv("NEO4J_USER", "").strip(),
+        neo4j_password=os.getenv("NEO4J_PASSWORD", "").strip(),
+        neo4j_bin=neo4j_bin,
+    )
+
+
+if __name__ == "__main__":
+    s = get_settings()
+    print("=== LitGraph Resolved Configuration ===")
+    print(f"Profile         : {s.profile.upper()} (GPU={s.has_gpu}, VRAM={s.vram_mb} MB)")
+    print(f"Parser Mode     : {s.parser_mode} | VRAM Swap: {s.vram_swap}")
+    print(f"llama-server    : {s.llama_server_bin}")
+    print(f"GGUF Model      : {s.llm_model_path}")
+    print(f"LLM Flags       : ngl={s.llm_n_gpu_layers}, ctx={s.llm_ctx_size}, threads={s.llm_threads}, fa={s.llm_flash_attn}")
+    print(f"Retrieval Budget: top_k={s.top_k}, max_context_chars={s.max_context_chars}")
+    print(f"Neo4j URI       : {s.neo4j_uri or '(local offline graph store)'}")

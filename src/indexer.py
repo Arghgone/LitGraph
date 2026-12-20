@@ -1,11 +1,11 @@
-"""CPU embeddings + commit parsed JSON into Neo4j or the local graph store."""
+"""CPU ONNX embeddings + commit parsed AST JSONs into Neo4j or local graph store."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from src.graph import GraphBackend, connect_backend, embed_texts, _embedder
+from src.graph import GraphBackend, _embedder, connect_backend, embed_texts
 from src.paths import DOCLING_CACHE, ensure_dirs
 
 
@@ -18,30 +18,57 @@ class Neo4jIndexer:
     def init_schema(self) -> None:
         self.backend.init_schema()
 
-    def index_json(self, json_path: str) -> None:
+    def indexed_paper_ids(self) -> set[str]:
+        return self.backend.indexed_paper_ids()
+
+    def index_json(self, json_path: str | Path) -> None:
         data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+        title = (data.get("title") or data.get("file_name") or "").strip()
         chunks = data.get("text_chunks") or []
-        texts = [c["text"] for c in chunks]
-        embeddings = embed_texts(self.embedder, texts)
+
+        # Enrich embedding input with paper title + section header for stronger semantic recall
+        embed_inputs = []
+        for c in chunks:
+            sec = (c.get("section") or "").strip()
+            prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
+            embed_inputs.append(f"{prefix}{c['text']}")
+
+        embeddings = embed_texts(self.embedder, embed_inputs)
         for chunk, emb in zip(chunks, embeddings):
             chunk["embedding"] = emb
+
         data["text_chunks"] = chunks
         self.backend.index_json(data)
+
+    def sync_cache(self, *, force: bool = False) -> int:
+        self.init_schema()
+        files = sorted(DOCLING_CACHE.glob("*.json"))
+        if not files:
+            print("No AST JSON files in data/docling_cache")
+            return 0
+
+        existing = set() if force else self.indexed_paper_ids()
+        count = 0
+        for f in files:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            file_name = data.get("file_name") or f"{f.stem}.pdf"
+            if not force and file_name in existing:
+                continue
+            self.index_json(f)
+            count += 1
+        return count
 
     def close(self) -> None:
         self.backend.close()
 
 
-def index_cache() -> None:
+def index_cache(*, force: bool = True) -> None:
     indexer = Neo4jIndexer()
-    indexer.init_schema()
-    files = sorted(DOCLING_CACHE.glob("*.json"))
-    if not files:
-        print("No JSON files in data/docling_cache")
-    for f in files:
-        indexer.index_json(str(f))
-    indexer.close()
+    try:
+        indexer.sync_cache(force=force)
+    finally:
+        indexer.close()
 
 
 if __name__ == "__main__":
-    index_cache()
+    index_cache(force=True)
