@@ -2,27 +2,27 @@
 
 Offline visual PDF → GraphRAG pipeline engineered to run locally on both dedicated NVIDIA GPUs and standard CPU-only laptops—with zero cloud bills, zero API keys, and click-to-verify bounding-box provenance.
 
-**[Launch 1-Click Offline Installer Portal → litgraph-vercel.vercel.app](https://litgraph-vercel.vercel.app)**
+**[Launch 1-Click Offline Installer Portal → getlitgraph.vercel.app](https://getlitgraph.vercel.app)**
 
 ---
 
 ## Quick Start (Windows 1-Click Offline Setup)
 
-Visit **[litgraph-vercel.vercel.app](https://litgraph-vercel.vercel.app)** to download the `.bat` bootstrapper, or run directly in PowerShell:
+Visit **[getlitgraph.vercel.app](https://getlitgraph.vercel.app)** to download the `.bat` bootstrapper, or run directly in PowerShell:
 
 ```powershell
 # Auto-detects NVIDIA GPU (>= 4 GB VRAM) or falls back to CPU Only
-irm https://litgraph-vercel.vercel.app/install.ps1 | iex
+irm https://getlitgraph.vercel.app/install.ps1 | iex
 ```
 
 Force a specific hardware profile:
 
 ```powershell
 # GPU Accelerated (OpenDataLoader Hybrid + Qwen2.5-7B)
-$env:LITGRAPH_PROFILE="gpu"; irm https://litgraph-vercel.vercel.app/install.ps1 | iex
+$env:LITGRAPH_PROFILE="gpu"; irm https://getlitgraph.vercel.app/install.ps1 | iex
 
 # CPU Only (Java XY-Cut++ parser + Qwen3-1.7B, zero GPU required)
-$env:LITGRAPH_PROFILE="cpu"; irm https://litgraph-vercel.vercel.app/install.ps1 | iex
+$env:LITGRAPH_PROFILE="cpu"; irm https://getlitgraph.vercel.app/install.ps1 | iex
 ```
 
 The installer checks/installs Git, Python 3.12, and Java 17 (Temurin JRE), sets up `.venv`, downloads a matching `llama-server.exe` build and quantized Qwen GGUF, pre-caches `BAAI/bge-small-en-v1.5`, writes `.env`, and places a **LitGraph** shortcut on the Desktop. After installation finishes, LitGraph runs air-gapped with no internet connection required.

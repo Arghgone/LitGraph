@@ -1,7 +1,7 @@
 # LitGraph 1-Click Offline Provisioner for Windows
 # Usage:
-#   irm https://<your-vercel-domain>/install.ps1 | iex
-#   $env:LITGRAPH_PROFILE="cpu"; irm https://<your-vercel-domain>/install.ps1 | iex
+#   irm https://getlitgraph.vercel.app/install.ps1 | iex
+#   $env:LITGRAPH_PROFILE="cpu"; irm https://getlitgraph.vercel.app/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12

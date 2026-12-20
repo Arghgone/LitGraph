@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
-  const host = req.headers.get("host") || "litgraph.vercel.app";
+  const host = req.headers.get("host") || "getlitgraph.vercel.app";
   const proto = req.headers.get("x-forwarded-proto") || (host.includes("localhost") ? "http" : "https");
   const rawProfile = (req.nextUrl.searchParams.get("profile") || "auto").toLowerCase();
   const profile = ["auto", "gpu", "cpu"].includes(rawProfile) ? rawProfile : "auto";

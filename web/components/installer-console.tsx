@@ -53,7 +53,7 @@ export function InstallerConsole({
   profile: ProfileId;
   onProfileChange: (p: ProfileId) => void;
 }) {
-  const [origin, setOrigin] = useState("https://litgraph-vercel.vercel.app");
+  const [origin, setOrigin] = useState("https://getlitgraph.vercel.app");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
