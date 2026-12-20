@@ -151,8 +151,10 @@ def get_settings() -> Settings:
         p = Path(neo4j_bin_env)
         if p.exists():
             neo4j_bin = p
-    elif Path(r"D:\neo4j\bin\neo4j.bat").exists():
-        neo4j_bin = Path(r"D:\neo4j\bin\neo4j.bat")
+    else:
+        found_neo4j = shutil.which("neo4j.bat") or shutil.which("neo4j")
+        if found_neo4j:
+            neo4j_bin = Path(found_neo4j)
 
     parser_mode = os.getenv("PARSER_MODE", "hybrid" if is_gpu else "local").strip().lower()
     if parser_mode not in {"hybrid", "local"}:

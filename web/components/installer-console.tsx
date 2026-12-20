@@ -21,26 +21,26 @@ const PROFILES: ProfileMeta[] = [
     id: "auto",
     label: "Auto-Detect",
     badge: "Recommended",
-    desc: "Probes NVIDIA VRAM via nvidia-smi. Picks RTX Hybrid (>=4 GB VRAM) or CPU Offline automatically.",
-    footprint: "1.5–5.2 GB",
+    desc: "Detects available NVIDIA GPU memory automatically and provisions GPU Accelerated or CPU Only mode.",
+    footprint: "1.4–5.2 GB disk",
     model: "Qwen2.5-7B or Qwen3-1.7B",
     icon: Sparkles,
   },
   {
     id: "gpu",
-    label: "RTX GPU (6 GB+)",
-    badge: "CUDA 12.1",
-    desc: "OpenDataLoader Hybrid AI tables + Qwen2.5-7B with autonomous VRAM eviction during batch PDF ingestion.",
-    footprint: "~5.2 GB disk · 5.4 GB VRAM",
+    label: "GPU Accelerated",
+    badge: "CUDA",
+    desc: "OpenDataLoader Hybrid AI tables + Qwen2.5-7B with autonomous VRAM swapping during batch PDF ingestion.",
+    footprint: "~5.2 GB disk",
     model: "Qwen2.5-7B-Instruct Q4_K_M",
     icon: Zap,
   },
   {
     id: "cpu",
-    label: "CPU Offline (8 GB)",
+    label: "CPU Only",
     badge: "Zero GPU",
-    desc: "Pure Java XY-Cut++ parser (~66 p/s, ~400 MB RAM) + Qwen3-1.7B on CPU. Runs on any teammate's laptop.",
-    footprint: "~1.4 GB disk · 0 MB VRAM",
+    desc: "Pure Java XY-Cut++ parser (~66 p/s, ~400 MB RAM) + Qwen3-1.7B on CPU. Runs on any standard Windows laptop.",
+    footprint: "~1.4 GB disk",
     model: "Qwen3-1.7B Q4_K_M",
     icon: Cpu,
   },
@@ -53,7 +53,7 @@ export function InstallerConsole({
   profile: ProfileId;
   onProfileChange: (p: ProfileId) => void;
 }) {
-  const [origin, setOrigin] = useState("https://litgraph.vercel.app");
+  const [origin, setOrigin] = useState("https://litgraph-vercel.vercel.app");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -102,21 +102,18 @@ export function InstallerConsole({
                   />
                 )}
                 <Icon className="relative z-10 h-3.5 w-3.5 text-emerald-400" />
-                <span className="relative z-10">{item.label}</span>
+                <span className="relative z-10 whitespace-nowrap">{item.label}</span>
               </button>
             );
           })}
         </div>
 
         <span className="font-mono text-[11px] text-zinc-400">
-          {activeMeta.model} ·{" "}
-          <span className="text-emerald-400">{activeMeta.footprint}</span>
+          {activeMeta.model} · <span className="text-emerald-400">{activeMeta.footprint}</span>
         </span>
       </div>
 
-      <p className="mb-5 text-sm leading-relaxed text-zinc-400">
-        {activeMeta.desc}
-      </p>
+      <p className="mb-5 text-sm leading-relaxed text-zinc-400">{activeMeta.desc}</p>
 
       {/* Terminal Command Bar */}
       <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-[#070709]">
@@ -145,6 +142,7 @@ export function InstallerConsole({
             )}
           </button>
         </div>
+
         <div className="overflow-x-auto px-4 py-4 font-mono text-xs sm:text-sm">
           <span className="select-none text-emerald-400">PS&gt; </span>
           <code className="text-zinc-100">{psCommand}</code>
@@ -155,7 +153,7 @@ export function InstallerConsole({
       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <a
           href={`/api/setup-bat?profile=${profile}`}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-black shadow-[0_0_25px_rgba(255,255,255,0.16)] transition hover:bg-zinc-200"
+          className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-black shadow-[0_0_25px_rgba(255,255,255,0.16)] transition hover:bg-zinc-200"
         >
           <Download className="h-4 w-4" />
           Download 1-Click Installer (.bat)

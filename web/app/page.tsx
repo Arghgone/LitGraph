@@ -69,13 +69,13 @@ export default function HomePage() {
           <h1 className="bg-gradient-to-b from-white via-zinc-100 to-zinc-400 bg-clip-text text-4xl font-semibold tracking-tight text-transparent sm:text-6xl sm:leading-[1.06]">
             Visual Multi-Hop GraphRAG,
             <br />
-            Engineered for Real Laptops.
+            Built for Local Hardware.
           </h1>
 
           <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-zinc-400 sm:text-lg">
             One click provisions OpenDataLoader PDF triage, unified HNSW + BM25 + 1-hop graph
-            retrieval, and local Qwen synthesis—scaling cleanly from 6 GB RTX GPUs down to
-            standard 8 GB CPU laptops.
+            retrieval, and local Qwen synthesis—scaling seamlessly across dedicated GPUs and
+            standard CPU-only machines.
           </p>
         </motion.section>
 
@@ -146,13 +146,13 @@ export default function HomePage() {
                 <Cpu className="h-4 w-4" /> AUTONOMOUS VRAM SWAP
               </div>
               <h3 className="mt-3 text-lg font-semibold text-white">
-                Zero OOM on 6 GB Cards
+                Adaptive VRAM Orchestration
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-                On GPU profiles, dropping a PDF batch cleanly evicts
-                <code className="font-mono text-xs text-zinc-200"> llama-server</code>, runs one
-                JVM triage pass on CUDA, flushes VRAM, and restores Qwen automatically. On CPU
-                laptops, eviction stays off.
+                On GPU profiles, dropping a PDF batch cleanly evicts{" "}
+                <code className="font-mono text-xs text-zinc-200">llama-server</code>, runs one
+                JVM triage pass on CUDA, flushes VRAM, and restores Qwen automatically so
+                memory-constrained GPUs never OOM. On CPU machines, eviction stays off.
               </p>
             </BentoCard>
 

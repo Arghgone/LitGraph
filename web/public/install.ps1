@@ -114,18 +114,34 @@ New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
 
 $llamaBin = Join-Path $modelsDir "llama-server.exe"
 if (-not (Test-Path $llamaBin)) {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest" -Headers @{ "User-Agent" = "LitGraph-Installer" }
-    $assets = $release.assets
-    if ($Profile -eq "gpu") {
-        $binAsset = $assets | Where-Object { $_.name -match "bin-win-cuda-12.*x64.*\.zip$" } | Select-Object -First 1
-        $rtAsset  = $assets | Where-Object { $_.name -match "cudart-llama-bin-win-cuda-12.*x64.*\.zip$" } | Select-Object -First 1
-        if (-not $binAsset) { $binAsset = $assets | Where-Object { $_.name -match "bin-win-vulkan-x64.*\.zip$" } | Select-Object -First 1 }
-    } else {
-        $binAsset = $assets | Where-Object { $_.name -match "bin-win-cpu-x64.*\.zip$" } | Select-Object -First 1
-        if (-not $binAsset) { $binAsset = $assets | Where-Object { $_.name -match "win-avx2-x64.*\.zip$" } | Select-Object -First 1 }
-        $rtAsset = $null
+    $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10" -Headers @{ "User-Agent" = "LitGraph-Installer" }
+    $binAsset = $null
+    $rtAsset  = $null
+
+    foreach ($rel in $releases) {
+        $assets = $rel.assets
+        if ($Profile -eq "gpu") {
+            $binAsset = $assets | Where-Object { $_.name -match "bin-win-cuda-12\.4-x64\.zip$" } | Select-Object -First 1
+            $rtAsset  = $assets | Where-Object { $_.name -match "cudart-llama-bin-win-cuda-12\.4-x64\.zip$" } | Select-Object -First 1
+            if (-not $binAsset) {
+                $binAsset = $assets | Where-Object { $_.name -match "bin-win-cuda-12.*x64.*\.zip$" } | Select-Object -First 1
+                $rtAsset  = $assets | Where-Object { $_.name -match "cudart-llama-bin-win-cuda-12.*x64.*\.zip$" } | Select-Object -First 1
+            }
+            if (-not $binAsset) {
+                $binAsset = $assets | Where-Object { $_.name -match "bin-win-vulkan-x64\.zip$" } | Select-Object -First 1
+                $rtAsset  = $null
+            }
+        } else {
+            $binAsset = $assets | Where-Object { $_.name -match "bin-win-cpu-x64\.zip$" } | Select-Object -First 1
+            if (-not $binAsset) {
+                $binAsset = $assets | Where-Object { $_.name -match "win-avx2-x64\.zip$" } | Select-Object -First 1
+            }
+            $rtAsset = $null
+        }
+        if ($binAsset) { break }
     }
-    if (-not $binAsset) { throw "Could not locate a Windows llama.cpp release zip." }
+
+    if (-not $binAsset) { throw "Could not locate a compatible Windows llama.cpp release archive." }
 
     $tmpZip = Join-Path $env:TEMP $binAsset.name
     Download-File $binAsset.browser_download_url $tmpZip

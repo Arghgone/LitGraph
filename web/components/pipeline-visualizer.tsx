@@ -11,11 +11,11 @@ const STAGES = (profile: ProfileId) => [
     id: "ingest",
     icon: FileText,
     label: "Batch PDF Triage",
-    engine: profile === "cpu" ? "OpenDataLoader Local" : "OpenDataLoader Hybrid",
-    spec:
+    engine:
       profile === "cpu"
-        ? "Java XY-Cut++ · ~400 MB RAM"
-        : "XY-Cut++ → docling-fast GPU",
+        ? "OpenDataLoader Local"
+        : "OpenDataLoader Hybrid",
+    spec: profile === "cpu" ? "Java XY-Cut++ · ~400 MB RAM" : "XY-Cut++ → docling-fast GPU",
     accent: "text-sky-400 border-sky-500/30 bg-sky-500/10",
   },
   {
@@ -63,8 +63,7 @@ export function PipelineVisualizer({ profile }: { profile: ProfileId }) {
       <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.18em] text-zinc-400">
           <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#10b981]" />
-          Live Execution Topology ·{" "}
-          {profile === "cpu" ? "Air-Gapped CPU" : "6 GB VRAM Autonomous Swap"}
+          Live Execution Topology · {profile === "cpu" ? "CPU Offline Pipeline" : "GPU Hybrid Pipeline"}
         </div>
         <span className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 font-mono text-[11px] text-zinc-300">
           0 cloud tokens · 100% localhost
@@ -95,22 +94,14 @@ export function PipelineVisualizer({ profile }: { profile: ProfileId }) {
               className="relative flex flex-col justify-between rounded-xl border border-white/[0.07] bg-black/50 p-4"
             >
               <div className="mb-3 flex items-center justify-between">
-                <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg border ${stage.accent}`}
-                >
+                <div className={`flex h-9 w-9 items-center justify-center rounded-lg border ${stage.accent}`}>
                   <Icon className="h-4 w-4" />
                 </div>
-                <span className="font-mono text-[10px] text-zinc-500">
-                  0{i + 1}
-                </span>
+                <span className="font-mono text-[10px] text-zinc-500">0{i + 1}</span>
               </div>
               <div>
-                <div className="text-xs font-medium text-zinc-400">
-                  {stage.label}
-                </div>
-                <div className="mt-0.5 text-sm font-semibold text-zinc-100">
-                  {stage.engine}
-                </div>
+                <div className="text-xs font-medium text-zinc-400">{stage.label}</div>
+                <div className="mt-0.5 text-sm font-semibold text-zinc-100">{stage.engine}</div>
                 <div className="mt-1.5 font-mono text-[11px] leading-snug text-zinc-500">
                   {stage.spec}
                 </div>
