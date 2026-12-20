@@ -20,3 +20,6 @@ data/
 
 web/node_modules/
 web/.next/
+
+eval_pdfs/
+eval_data/

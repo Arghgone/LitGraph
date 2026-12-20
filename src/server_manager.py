@@ -1,4 +1,4 @@
-"""Profile-aware lifecycle controller for local llama-server."""
+"""Profile-aware lifecycle controller for local llama-server with telemetry."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import time
 import urllib.error
 import urllib.request
 from functools import lru_cache
-from pathlib import Path
 
 from src.config import MODELS_DIR, get_settings
+from src.telemetry import log_event, timed_span
 
 SERVER_BAT = MODELS_DIR / "start_server.bat"
 
@@ -71,7 +71,6 @@ def is_server_online(host: str | None = None, port: int | None = None) -> bool:
         if sock.connect_ex((h, p)) != 0:
             return False
 
-    # Verify model weights finished loading (llama-server returns 503 while loading)
     for path in ("/health", "/v1/models"):
         try:
             with urllib.request.urlopen(f"http://{h}:{p}{path}", timeout=2) as resp:
@@ -92,67 +91,83 @@ def wait_for_server(
 ) -> bool:
     """Poll llama-server until healthy or timeout expires."""
     start = time.time()
+    polls = 0
     while time.time() - start < timeout:
+        polls += 1
         if is_server_online(host, port):
+            log_event("llm.wait_ready", "ready", polls=polls, elapsed_ms=round((time.time() - start) * 1000, 1))
             return True
         time.sleep(1)
+    log_event("llm.wait_ready", "timeout", polls=polls, timeout_s=timeout, status="error")
     return False
 
 
 def stop_llm_server() -> None:
     """Terminate llama-server and allow GPU/host memory to reclaim."""
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/IM", "llama-server.exe", "/T"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    else:
-        subprocess.run(
-            ["pkill", "-f", "llama-server"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    time.sleep(2)
+    with timed_span("llm.stop", include_hw=True) as meta:
+        if os.name == "nt":
+            res = subprocess.run(
+                ["taskkill", "/F", "/IM", "llama-server.exe", "/T"],
+                capture_output=True,
+                text=True,
+            )
+            meta["taskkill_rc"] = res.returncode
+            meta["taskkill_msg"] = ((res.stdout or "") + " " + (res.stderr or "")).strip()[:200]
+        else:
+            res = subprocess.run(["pkill", "-f", "llama-server"], capture_output=True, text=True)
+            meta["pkill_rc"] = res.returncode
+        time.sleep(2)
 
 
 def start_llm_server(timeout: int = 45) -> bool:
     """Boot llama-server using the active hardware profile (or fallback .bat)."""
     if is_server_online():
+        log_event("llm.start", "already_online")
         return True
 
     cmd = _build_llama_cmd()
     creationflags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
 
-    if cmd is not None:
-        subprocess.Popen(
-            cmd,
-            cwd=str(MODELS_DIR.resolve()),
-            creationflags=creationflags,
-        )
-        return wait_for_server(timeout=timeout)
+    with timed_span("llm.start", include_hw=True, cmd=" ".join(cmd) if cmd else str(SERVER_BAT)) as meta:
+        if cmd is not None:
+            subprocess.Popen(
+                cmd,
+                cwd=str(MODELS_DIR.resolve()),
+                creationflags=creationflags,
+            )
+            ok = wait_for_server(timeout=timeout)
+            meta["online"] = ok
+            return ok
 
-    if SERVER_BAT.exists():
-        subprocess.Popen(
-            [str(SERVER_BAT.resolve())],
-            cwd=str(SERVER_BAT.parent.resolve()),
-            creationflags=creationflags,
-        )
-        return wait_for_server(timeout=timeout)
+        if SERVER_BAT.exists():
+            subprocess.Popen(
+                [str(SERVER_BAT.resolve())],
+                cwd=str(SERVER_BAT.parent.resolve()),
+                creationflags=creationflags,
+            )
+            ok = wait_for_server(timeout=timeout)
+            meta["online"] = ok
+            meta["used_bat"] = True
+            return ok
 
-    return False
+        meta["online"] = False
+        meta["reason"] = "no_binary_or_bat"
+        return False
 
 
-def evict_for_ingestion() -> bool:
-    """Unload LLM only when running on a VRAM-constrained GPU profile."""
-    if not get_settings().vram_swap:
+def evict_for_ingestion(*, force: bool | None = None) -> bool:
+    """Unload LLM when VRAM swap is enabled (or explicitly forced)."""
+    should_swap = get_settings().vram_swap if force is None else force
+    if not should_swap:
+        log_event("llm.evict", "skipped", reason="vram_swap_disabled")
         return False
     stop_llm_server()
     return True
 
 
 def resume_after_ingestion(timeout: int = 45) -> bool:
-    """Reload LLM after GPU ingestion; no-op if already online on CPU profile."""
+    """Reload LLM after GPU ingestion; no-op if already online."""
     if is_server_online():
+        log_event("llm.resume", "already_online")
         return True
     return start_llm_server(timeout=timeout)

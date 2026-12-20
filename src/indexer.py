@@ -1,4 +1,4 @@
-"""CPU ONNX embeddings + commit parsed AST JSONs into Neo4j or local graph store."""
+"""CPU ONNX embeddings + commit parsed AST JSONs into Neo4j or local graph store (instrumented)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from pathlib import Path
 
 from src.graph import GraphBackend, _embedder, connect_backend, embed_texts
 from src.paths import DOCLING_CACHE, ensure_dirs
+from src.telemetry import timed_span
 
 
 class Neo4jIndexer:
@@ -22,41 +23,47 @@ class Neo4jIndexer:
         return self.backend.indexed_paper_ids()
 
     def index_json(self, json_path: str | Path) -> None:
-        data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-        title = (data.get("title") or data.get("file_name") or "").strip()
-        chunks = data.get("text_chunks") or []
+        with timed_span("indexer.index_file", file=Path(json_path).name, backend=self.backend.name) as meta:
+            data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+            title = (data.get("title") or data.get("file_name") or "").strip()
+            chunks = data.get("text_chunks") or []
+            meta["chunks"] = len(chunks)
+            meta["tables"] = len(data.get("tables") or [])
 
-        # Enrich embedding input with paper title + section header for stronger semantic recall
-        embed_inputs = []
-        for c in chunks:
-            sec = (c.get("section") or "").strip()
-            prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
-            embed_inputs.append(f"{prefix}{c['text']}")
+            embed_inputs = []
+            for c in chunks:
+                sec = (c.get("section") or "").strip()
+                prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
+                embed_inputs.append(f"{prefix}{c['text']}")
 
-        embeddings = embed_texts(self.embedder, embed_inputs)
-        for chunk, emb in zip(chunks, embeddings):
-            chunk["embedding"] = emb
+            embeddings = embed_texts(self.embedder, embed_inputs)
+            for chunk, emb in zip(chunks, embeddings):
+                chunk["embedding"] = emb
 
-        data["text_chunks"] = chunks
-        self.backend.index_json(data)
+            data["text_chunks"] = chunks
+            self.backend.index_json(data)
 
     def sync_cache(self, *, force: bool = False) -> int:
-        self.init_schema()
-        files = sorted(DOCLING_CACHE.glob("*.json"))
-        if not files:
-            print("No AST JSON files in data/docling_cache")
-            return 0
+        with timed_span("indexer.sync_cache", force=force, backend=self.backend.name) as meta:
+            self.init_schema()
+            files = sorted(DOCLING_CACHE.glob("*.json"))
+            if not files:
+                print("No AST JSON files in data/docling_cache", flush=True)
+                meta["synced"] = 0
+                return 0
 
-        existing = set() if force else self.indexed_paper_ids()
-        count = 0
-        for f in files:
-            data = json.loads(f.read_text(encoding="utf-8"))
-            file_name = data.get("file_name") or f"{f.stem}.pdf"
-            if not force and file_name in existing:
-                continue
-            self.index_json(f)
-            count += 1
-        return count
+            existing = set() if force else self.indexed_paper_ids()
+            count = 0
+            for f in files:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                file_name = data.get("file_name") or f"{f.stem}.pdf"
+                if not force and file_name in existing:
+                    continue
+                self.index_json(f)
+                count += 1
+            meta["synced"] = count
+            meta["total_cache_files"] = len(files)
+            return count
 
     def close(self) -> None:
         self.backend.close()
