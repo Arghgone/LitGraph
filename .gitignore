@@ -23,3 +23,4 @@ web/.next/
 
 eval_pdfs/
 eval_data/
+run_holdout.py

@@ -49,11 +49,24 @@ Set `LITGRAPH_PROFILE=auto` (default), `gpu`, or `cpu` in `.env`—every downstr
 
 | Stage | Module | What It Does |
 | :--- | :--- | :--- |
-| **1. Batch Parsing** | `src/parser.py`, `src/ingest.py` | Parses an entire PDF batch in a single JVM pass via OpenDataLoader PDF, strips hidden prompt-injection layers, extracts Markdown tables/figures/references, and converts `[left, bottom, right, top]` coordinates to PyMuPDF top-left bounding boxes. |
-| **2. Tri-Indexing** | `src/indexer.py`, `src/graph.py` | Computes title/section-enriched 384-dim embeddings on CPU and writes `Paper`, `PaperSummary`, `Chunk`, `Table`, `Figure`, and `NEXT_CHUNK` edges into Neo4j (HNSW + Lucene full-text) or a mirrored local JSON + BM25 offline store. |
-| **3. Multi-Hop Retrieval** | `src/retriever.py`, `src/graph.py` | Fuses semantic vectors, sanitized lexical keyword search, and direct Markdown table search via Weighted Reciprocal Rank Fusion (WRRF), then performs 1-hop expansion (`prev`/`next` chunks, tables, figures). Routes corpus-wide queries to `PaperSummary` cards with local boost. |
-| **4. Grounded Synthesis** | `src/synthesizer.py`, `src/server_manager.py` | Streams grounded answers from local `llama-server` within the active profile's context budget, strips optional `<think>` blocks, and enforces inline `[filename.pdf, Page N]` citations. |
-| **5. UI & Provenance** | `ui/app.py`, `launcher.py` | Zero-touch orchestrator + Streamlit dashboard with batch sidebar uploads, profile-aware VRAM swapping, persistent chat history, retrieval signal badges, and a PyMuPDF bounding-box page inspector. |
+| **1. Batch Parsing** | `src/parser.py`, `src/ingest.py`, `src/hybrid_manager.py` | Parses an entire PDF batch in a single JVM pass via OpenDataLoader PDF (with optional warm `HybridServer` batch reuse for 2.8x–4.5x faster consecutive uploads), strips hidden prompt-injection layers, extracts Markdown tables/figures/references, and converts `[left, bottom, right, top]` coordinates to PyMuPDF top-left bounding boxes. |
+| **2. Tri-Indexing & Cross-Paper KG** | `src/indexer.py`, `src/kg.py`, `src/graph.py` | Computes title/section-enriched 384-dim embeddings on CPU and writes `Paper`, `PaperSummary`, `Chunk`, `Table`, `Figure`, `NEXT_CHUNK`, plus deterministic cross-paper `Concept` (`dataset`/`method`/`metric`/`acronym`), `CitationRef`, and `CITES_PAPER` links into Neo4j (HNSW + Lucene full-text) or a mirrored local JSON + BM25 offline store. |
+| **3. Multi-Hop Retrieval** | `src/retriever.py`, `src/decomposer.py`, `src/reranker.py` | Routes queries across `LOCAL`, filename/topic-inferred `MULTI_PAPER`, `GRAPH`, and `GLOBAL` modes. Splits compound queries into independent sub-queries, fuses semantic vectors + keyword + table hits via WRRF, reranks on CPU ONNX via FastEmbed `TextCrossEncoder` (`0 MB` VRAM) with query-focused table sampling and per-page diversity capping, and performs 1-hop graph expansion. |
+| **4. Grounded Synthesis** | `src/synthesizer.py`, `src/server_manager.py` | Streams grounded answers from local `llama-server` within the active profile's context budget, linearizes wide (`>= 4`-column) tables into `Row -> Column: Value` tuples with head/tail budgeting, strips optional `<think>` blocks, and enforces inline `[filename.pdf, Page N]` citations. |
+| **5. UI & Provenance** | `ui/app.py`, `launcher.py` | Zero-touch orchestrator + Streamlit dashboard with batch sidebar uploads, profile-aware VRAM swapping, warm `HybridServer` toggle, persistent chat history, retrieval signal badges, and a PyMuPDF bounding-box page inspector. |
+
+---
+
+## Verified Benchmarks (9-Paper / 132-Page Corpus)
+
+| Metric | Measured Result |
+| :--- | :--- |
+| **Batch Ingest (9 PDFs, 132 pages)** | `54.5s` (`local` Java XY-Cut++) · `108.5s` (`hybrid` Docling CUDA) |
+| **Warm `HybridServer` Consecutive Uploads** | `3.3s–6.4s` per PDF (`2.8x–4.5x` faster than cold boot) |
+| **Warm Retrieval Latency** | `~67 ms` (Neo4j tri-index) · `~20 ms` (Local `.npy` + cached BM25) |
+| **Bounding-Box Provenance Coverage** | `100%` across all chunks and tables |
+| **Blind Unseen Holdout (filename-free)** | `88.9%` Page Recall@K, `0.806` MRR, clean unanswerable refusal |
+| **Local LLM Streaming** | `30–45 tok/s` (`Qwen2.5-7B-Instruct Q4_K_M`, 6 GB VRAM) |
 
 ---
 
@@ -110,7 +123,12 @@ python -m src.retriever "your question here"
 | `LLM_GPU_LAYERS` | `99` / `0` | Layers offloaded to GPU (`0` for CPU-only) |
 | `LLM_CTX_SIZE` | `8192` / `4096` | Inference context window tokens |
 | `LLM_DISABLE_THINKING` | `true` | Passes `--reasoning-budget 0` (when supported) and strips `<think>` blocks |
-| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | FastEmbed ONNX model |
+| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | FastEmbed ONNX embedding model |
+| `RERANKER_ENABLED` | `true` | Enable CPU ONNX cross-encoder reranking (`0 MB` VRAM) |
+| `RERANKER_MODEL` | `Xenova/ms-marco-MiniLM-L-6-v2` | FastEmbed `TextCrossEncoder` model |
+| `RERANKER_MAX_PER_PAGE` | `2` | Soft per-page diversity cap during rerank selection |
+| `DECOMPOSE_ENABLED` | `true` | Split compound/multi-paper questions into independent sub-queries |
+| `HYBRID_WARM_IDLE_S` | `180` | Idle timeout (seconds) before auto-stopping warm `HybridServer` |
 | `NEO4J_URI` | *(blank)* | Optional Bolt URI; when blank or unreachable, uses local offline store |
 | `NEO4J_BAT` | *(blank)* | Optional path to local `neo4j.bat` if not on `PATH` |
 
@@ -130,10 +148,14 @@ LitGraph/
 │   ├── parser.py            # OpenDataLoader batch PDF parser + AST chunker
 │   ├── ingest.py            # Batch parse → index entrypoint
 │   ├── indexer.py           # CPU ONNX embeddings + cache sync
-│   ├── graph.py             # Neo4j & local offline tri-index backends
-│   ├── retriever.py         # WRRF fusion, 1-hop expansion & global routing
+│   ├── kg.py                # Deterministic concept, citation & CITES_PAPER extraction
+│   ├── graph.py             # Neo4j & local offline tri-index + KG backends
+│   ├── decomposer.py        # Parenthesis-safe sub-query decomposition
+│   ├── reranker.py          # CPU ONNX cross-encoder reranker & page diversity
+│   ├── retriever.py         # Tri-mode + GRAPH routing, WRRF fusion & 1-hop expansion
+│   ├── hybrid_manager.py    # VRAM-safe warm HybridServer daemon lifecycle
 │   ├── server_manager.py    # Profile-aware llama-server lifecycle control
-│   └── synthesizer.py       # Context-budgeted grounded streaming synthesis
+│   └── synthesizer.py       # Wide-table linearization & grounded streaming synthesis
 ├── ui/
 │   └── app.py               # Streamlit dashboard & PyMuPDF provenance viewer
 └── web/                     # Next.js 1-click installer portal (Vercel root: web)

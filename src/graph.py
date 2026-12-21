@@ -98,6 +98,9 @@ class GraphBackend:
     def indexed_paper_ids(self) -> set[str]:
         raise NotImplementedError
 
+    def paper_catalog(self) -> list[dict]:
+        raise NotImplementedError
+
     def index_json(self, data: dict) -> None:
         raise NotImplementedError
 
@@ -113,6 +116,12 @@ class GraphBackend:
         raise NotImplementedError
 
     def retrieve_global(self) -> list[dict]:
+        raise NotImplementedError
+
+    def graph_snapshot(self, *, min_shared: int = 2) -> dict:
+        raise NotImplementedError
+
+    def query_cross_paper_graph(self, query_terms: list[str], *, paper_ids: set[str] | None = None) -> dict:
         raise NotImplementedError
 
     def reload(self) -> None:
@@ -145,6 +154,8 @@ class Neo4jBackend(GraphBackend):
                 s.run("CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (c:Chunk) REQUIRE c.id IS UNIQUE")
                 s.run("CREATE CONSTRAINT table_id IF NOT EXISTS FOR (t:Table) REQUIRE t.id IS UNIQUE")
                 s.run("CREATE CONSTRAINT figure_id IF NOT EXISTS FOR (f:Figure) REQUIRE f.id IS UNIQUE")
+                s.run("CREATE CONSTRAINT concept_uid IF NOT EXISTS FOR (c:Concept) REQUIRE c.uid IS UNIQUE")
+                s.run("CREATE CONSTRAINT citation_key IF NOT EXISTS FOR (r:CitationRef) REQUIRE r.key IS UNIQUE")
                 s.run(
                     """
                     CREATE VECTOR INDEX chunk_embeddings IF NOT EXISTS
@@ -174,7 +185,7 @@ class Neo4jBackend(GraphBackend):
         with timed_span("neo4j.clear_all"):
             with self.driver.session() as s:
                 s.run(
-                    "MATCH (n) WHERE n:Paper OR n:Chunk OR n:Table OR n:Figure OR n:PaperSummary OR n:PaperRef "
+                    "MATCH (n) WHERE n:Paper OR n:Chunk OR n:Table OR n:Figure OR n:PaperSummary OR n:PaperRef OR n:Concept OR n:CitationRef "
                     "DETACH DELETE n"
                 )
 
@@ -182,6 +193,20 @@ class Neo4jBackend(GraphBackend):
         with self.driver.session() as s:
             rows = s.run("MATCH (p:Paper) RETURN p.id AS id")
             return {r["id"] for r in rows if r["id"]}
+
+    def paper_catalog(self) -> list[dict]:
+        with self.driver.session() as s:
+            rows = s.run(
+                """
+                MATCH (p:Paper)
+                OPTIONAL MATCH (p)-[:HAS_SUMMARY]->(sm:PaperSummary)
+                RETURN p.id AS paper_id,
+                       coalesce(p.title, p.id) AS title,
+                       coalesce(sm.findings, '') AS findings
+                ORDER BY p.id ASC
+                """
+            )
+            return [r.data() for r in rows]
 
     def index_json(self, data: dict) -> None:
         file_name = data["file_name"]
@@ -236,6 +261,28 @@ class Neo4jBackend(GraphBackend):
             if (r.get("text") or "").strip()
         ]
 
+        from src.kg import detect_internal_paper_citations, extract_citations, extract_concepts
+
+        concepts = extract_concepts(data)
+        citations = extract_citations(data)
+        catalog = self.paper_catalog()
+        internal_links = detect_internal_paper_citations(file_name, data, citations, catalog)
+
+        concept_rows = [
+            {"uid": f"{c['kind']}::{c['norm']}", "name": c["name"], "norm": c["norm"], "kind": c["kind"], "count": c["count"]}
+            for c in concepts
+        ]
+        citation_rows = [
+            {
+                "key": r["key"],
+                "label": r["label"],
+                "surname": r["surname"],
+                "year": r["year"],
+                "arxiv_id": r.get("arxiv_id") or "",
+            }
+            for r in citations
+        ]
+
         with timed_span(
             "neo4j.index_write",
             file=file_name,
@@ -243,10 +290,14 @@ class Neo4jBackend(GraphBackend):
             tables=len(table_rows),
             figures=len(figure_rows),
             refs=len(ref_rows),
+            concepts=len(concept_rows),
+            citations=len(citation_rows),
+            internal_links=len(internal_links),
         ):
             with self.driver.session() as s:
                 for rel in ("CONTAINS", "HAS_TABLE", "HAS_FIGURE", "HAS_SUMMARY", "CITES"):
                     s.run(f"MATCH (p:Paper {{id: $id}})-[:{rel}]->(n) DETACH DELETE n", id=file_name)
+                s.run("MATCH (p:Paper {id: $id})-[r:USES_CONCEPT|CITES_REF|CITES_PAPER]->() DELETE r", id=file_name)
 
                 s.run(
                     """
@@ -357,9 +408,57 @@ class Neo4jBackend(GraphBackend):
                         rows=ref_rows,
                     )
 
+                if concept_rows:
+                    s.run(
+                        """
+                        MATCH (p:Paper {id: $pid})
+                        UNWIND $rows AS c
+                        MERGE (co:Concept {uid: c.uid})
+                        SET co.name = c.name,
+                            co.norm = c.norm,
+                            co.kind = c.kind
+                        MERGE (p)-[rel:USES_CONCEPT]->(co)
+                        SET rel.count = c.count
+                        """,
+                        pid=file_name,
+                        rows=concept_rows,
+                    )
+
+                if citation_rows:
+                    s.run(
+                        """
+                        MATCH (p:Paper {id: $pid})
+                        UNWIND $rows AS r
+                        MERGE (cr:CitationRef {key: r.key})
+                        SET cr.label = r.label,
+                            cr.surname = r.surname,
+                            cr.year = r.year,
+                            cr.arxiv_id = CASE WHEN r.arxiv_id <> '' THEN r.arxiv_id ELSE coalesce(cr.arxiv_id, '') END
+                        MERGE (p)-[:CITES_REF]->(cr)
+                        """,
+                        pid=file_name,
+                        rows=citation_rows,
+                    )
+
+                if internal_links:
+                    s.run(
+                        """
+                        MATCH (p:Paper {id: $pid})
+                        UNWIND $rows AS lnk
+                        MATCH (t:Paper {id: lnk.target_id})
+                        MERGE (p)-[rel:CITES_PAPER]->(t)
+                        SET rel.via = lnk.via
+                        """,
+                        pid=file_name,
+                        rows=internal_links,
+                    )
+
+                s.run("MATCH (n) WHERE (n:Concept OR n:CitationRef) AND NOT ()-->(n) DELETE n")
+
         print(
             f"Indexed to Neo4j: {file_name} "
-            f"[{len(chunk_rows)} chunks, {len(table_rows)} tables, {len(figure_rows)} figures]",
+            f"[{len(chunk_rows)} chunks, {len(table_rows)} tables, {len(figure_rows)} figures, "
+            f"{len(concept_rows)} concepts, {len(citation_rows)} cites]",
             flush=True,
         )
 
@@ -643,6 +742,135 @@ class Neo4jBackend(GraphBackend):
                 meta["papers"] = len(out)
                 return out
 
+    def graph_snapshot(self, *, min_shared: int = 2) -> dict:
+        with self.driver.session() as s:
+            c_rows = list(
+                s.run(
+                    """
+                    MATCH (p:Paper)-[:USES_CONCEPT]->(c:Concept)
+                    WITH c, collect(DISTINCT p.id) AS papers
+                    WHERE size(papers) >= $min_shared
+                    RETURN c.name AS name, c.kind AS kind, papers
+                    ORDER BY size(papers) DESC, c.kind ASC, c.name ASC
+                    LIMIT 60
+                    """,
+                    min_shared=min_shared,
+                )
+            )
+            r_rows = list(
+                s.run(
+                    """
+                    MATCH (p:Paper)-[:CITES_REF]->(r:CitationRef)
+                    WITH r, collect(DISTINCT p.id) AS papers
+                    WHERE size(papers) >= $min_shared
+                    RETURN r.key AS key, r.label AS label, papers
+                    ORDER BY size(papers) DESC, r.label ASC
+                    LIMIT 60
+                    """,
+                    min_shared=min_shared,
+                )
+            )
+            d_rows = list(
+                s.run(
+                    """
+                    MATCH (p:Paper)-[rel:CITES_PAPER]->(t:Paper)
+                    RETURN p.id AS source, t.id AS target, coalesce(rel.via, '') AS via
+                    ORDER BY p.id ASC, t.id ASC
+                    """
+                )
+            )
+        return {
+            "shared_concepts": [r.data() for r in c_rows],
+            "shared_citations": [r.data() for r in r_rows],
+            "direct_citations": [r.data() for r in d_rows],
+        }
+
+    def query_cross_paper_graph(self, query_terms: list[str], *, paper_ids: set[str] | None = None) -> dict:
+        pid_list = sorted(paper_ids) if paper_ids else None
+        terms = [t.lower() for t in query_terms if len(t) >= 2]
+        snap = self.graph_snapshot(min_shared=2)
+        paper_hits: dict[str, int] = {}
+
+        if terms:
+            with self.driver.session() as s:
+                mc = list(
+                    s.run(
+                        """
+                        MATCH (p:Paper)-[:USES_CONCEPT]->(c:Concept)
+                        WHERE ($pids IS NULL OR p.id IN $pids)
+                          AND ANY(t IN $terms WHERE c.norm CONTAINS t OR t CONTAINS c.norm)
+                        WITH c, collect(DISTINCT p.id) AS papers
+                        RETURN c.name AS name, c.kind AS kind, papers
+                        ORDER BY size(papers) DESC, c.name ASC
+                        LIMIT 25
+                        """,
+                        pids=pid_list,
+                        terms=terms,
+                    )
+                )
+                mr = list(
+                    s.run(
+                        """
+                        MATCH (p:Paper)-[:CITES_REF]->(r:CitationRef)
+                        WHERE ($pids IS NULL OR p.id IN $pids)
+                          AND ANY(t IN $terms WHERE r.surname = t OR r.year = t)
+                        WITH r, collect(DISTINCT p.id) AS papers
+                        RETURN r.key AS key, r.label AS label, r.surname AS surname, r.year AS year, papers
+                        ORDER BY size(papers) DESC, r.label ASC
+                        LIMIT 25
+                        """,
+                        pids=pid_list,
+                        terms=terms,
+                    )
+                )
+            shared_concepts = [x.data() for x in mc]
+            # Prefer exact (surname AND year) citation matches when query specifies both
+            raw_cites = [x.data() for x in mr]
+            term_set = set(terms)
+            exact_cites = [c for c in raw_cites if c.get("surname") in term_set and c.get("year") in term_set]
+            shared_citations = [
+                {"key": c["key"], "label": c["label"], "papers": c["papers"]}
+                for c in (exact_cites if exact_cites else raw_cites)
+            ]
+        else:
+            shared_concepts = [
+                c for c in snap["shared_concepts"]
+                if not pid_list or len(set(c["papers"]) & set(pid_list)) >= 2
+            ]
+            shared_citations = [
+                r for r in snap["shared_citations"]
+                if not pid_list or len(set(r["papers"]) & set(pid_list)) >= 2
+            ]
+
+        direct_citations = [
+            d for d in snap["direct_citations"]
+            if not pid_list or (d["source"] in pid_list or d["target"] in pid_list)
+        ]
+
+        for c in shared_concepts:
+            for pid in c["papers"]:
+                paper_hits[pid] = paper_hits.get(pid, 0) + 1
+        for r in shared_citations:
+            for pid in r["papers"]:
+                paper_hits[pid] = paper_hits.get(pid, 0) + 2
+        if not terms or (not shared_concepts and not shared_citations):
+            for d in direct_citations:
+                paper_hits[d["source"]] = paper_hits.get(d["source"], 0) + 2
+                paper_hits[d["target"]] = paper_hits.get(d["target"], 0) + 2
+        else:
+            direct_citations = [
+                d for d in direct_citations
+                if d["source"] in paper_hits and d["target"] in paper_hits
+            ]
+
+        matched_papers = [pid for pid, _ in sorted(paper_hits.items(), key=lambda x: (-x[1], x[0]))]
+        return {
+            "shared_concepts": shared_concepts,
+            "shared_citations": shared_citations,
+            "direct_citations": direct_citations,
+            "matched_papers": matched_papers,
+        }
+
     def close(self) -> None:
         self.driver.close()
 
@@ -676,6 +904,9 @@ class LocalBackend(GraphBackend):
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
                 self.data.update(loaded)
                 self.data.setdefault("figures", [])
+                self.data.setdefault("paper_concepts", {})
+                self.data.setdefault("paper_citations", {})
+                self.data.setdefault("paper_links", [])
                 chunks = self.data["chunks"]
 
                 if self.emb_path.exists():
@@ -738,7 +969,10 @@ class LocalBackend(GraphBackend):
 
     def clear_all(self) -> None:
         with timed_span("local_store.clear_all"):
-            self.data = {"papers": {}, "chunks": [], "tables": [], "figures": []}
+            self.data = {
+                "papers": {}, "chunks": [], "tables": [], "figures": [],
+                "paper_concepts": {}, "paper_citations": {}, "paper_links": [],
+            }
             self._emb_raw = np.empty((0, EMBED_DIM), dtype=np.float32)
             self.path.unlink(missing_ok=True)
             self.emb_path.unlink(missing_ok=True)
@@ -750,6 +984,16 @@ class LocalBackend(GraphBackend):
 
     def indexed_paper_ids(self) -> set[str]:
         return set(self.data["papers"].keys())
+
+    def paper_catalog(self) -> list[dict]:
+        return [
+            {
+                "paper_id": pid,
+                "title": p.get("title") or pid,
+                "findings": p.get("findings") or "",
+            }
+            for pid, p in sorted(self.data["papers"].items())
+        ]
 
     def index_json(self, data: dict) -> None:
         file_name = data["file_name"]
@@ -816,13 +1060,26 @@ class LocalBackend(GraphBackend):
                         "section": f.get("section") or "",
                     }
                 )
+        from src.kg import detect_internal_paper_citations, extract_citations, extract_concepts
+
+        concepts = extract_concepts(data)
+        citations = extract_citations(data)
+        self.data.setdefault("paper_concepts", {})[file_name] = concepts
+        self.data.setdefault("paper_citations", {})[file_name] = citations
+        catalog = self.paper_catalog()
+        links = [lnk for lnk in self.data.get("paper_links") or [] if lnk.get("source") != file_name]
+        for e in detect_internal_paper_citations(file_name, data, citations, catalog):
+            links.append({"source": file_name, "target": e["target_id"], "via": e["via"]})
+        self.data["paper_links"] = links
+
         self._save()
         self._rebuild_search_caches()
         print(
             f"Indexed to local store: {file_name} "
             f"[{len(data.get('text_chunks') or [])} chunks, "
             f"{len(data.get('tables') or [])} tables, "
-            f"{len(data.get('figures') or [])} figures]",
+            f"{len(data.get('figures') or [])} figures, "
+            f"{len(concepts)} concepts, {len(citations)} cites]",
             flush=True,
         )
 
@@ -1015,6 +1272,128 @@ class LocalBackend(GraphBackend):
             )
         log_event("retrieve.global_local", "ok", papers=len(out))
         return out
+
+    def graph_snapshot(self, *, min_shared: int = 2) -> dict:
+        c_map: dict[tuple[str, str], tuple[str, set[str]]] = {}
+        for pid, clist in (self.data.get("paper_concepts") or {}).items():
+            for c in clist:
+                key = (c["norm"], c["kind"])
+                entry = c_map.get(key)
+                if entry is None:
+                    c_map[key] = (c["name"], {pid})
+                else:
+                    entry[1].add(pid)
+        shared_concepts = [
+            {"name": name, "kind": kind, "papers": sorted(pids)}
+            for (norm, kind), (name, pids) in c_map.items()
+            if len(pids) >= min_shared
+        ]
+        shared_concepts.sort(key=lambda x: (-len(x["papers"]), x["kind"], x["name"]))
+
+        r_map: dict[str, tuple[str, set[str]]] = {}
+        for pid, rlist in (self.data.get("paper_citations") or {}).items():
+            for r in rlist:
+                key = r["key"]
+                entry = r_map.get(key)
+                if entry is None:
+                    r_map[key] = (r["label"], {pid})
+                else:
+                    entry[1].add(pid)
+        shared_citations = [
+            {"key": key, "label": label, "papers": sorted(pids)}
+            for key, (label, pids) in r_map.items()
+            if len(pids) >= min_shared
+        ]
+        shared_citations.sort(key=lambda x: (-len(x["papers"]), x["label"]))
+
+        return {
+            "shared_concepts": shared_concepts[:60],
+            "shared_citations": shared_citations[:60],
+            "direct_citations": list(self.data.get("paper_links") or []),
+        }
+
+    def query_cross_paper_graph(self, query_terms: list[str], *, paper_ids: set[str] | None = None) -> dict:
+        pid_set = set(paper_ids) if paper_ids else None
+        terms = [t.lower() for t in query_terms if len(t) >= 2]
+        snap = self.graph_snapshot(min_shared=2)
+        paper_hits: dict[str, int] = {}
+
+        if terms:
+            term_set = set(terms)
+            c_map: dict[tuple[str, str], tuple[str, set[str]]] = {}
+            for pid, clist in (self.data.get("paper_concepts") or {}).items():
+                if pid_set and pid not in pid_set:
+                    continue
+                for c in clist:
+                    if any(t in c["norm"] or c["norm"] in t for t in terms):
+                        key = (c["norm"], c["kind"])
+                        entry = c_map.get(key)
+                        if entry is None:
+                            c_map[key] = (c["name"], {pid})
+                        else:
+                            entry[1].add(pid)
+            shared_concepts = sorted(
+                [{"name": n, "kind": k, "papers": sorted(p)} for (nm, k), (n, p) in c_map.items()],
+                key=lambda x: (-len(x["papers"]), x["name"]),
+            )[:25]
+
+            r_map: dict[str, tuple[str, str, str, set[str]]] = {}
+            for pid, rlist in (self.data.get("paper_citations") or {}).items():
+                if pid_set and pid not in pid_set:
+                    continue
+                for r in rlist:
+                    if r["surname"] in term_set or r["year"] in term_set:
+                        key = r["key"]
+                        entry = r_map.get(key)
+                        if entry is None:
+                            r_map[key] = (r["label"], r["surname"], r["year"], {pid})
+                        else:
+                            entry[3].add(pid)
+            exact = [
+                {"key": k, "label": lb, "papers": sorted(ps)}
+                for k, (lb, sn, yr, ps) in r_map.items()
+                if sn in term_set and yr in term_set
+            ]
+            raw = [{"key": k, "label": lb, "papers": sorted(ps)} for k, (lb, _, _, ps) in r_map.items()]
+            shared_citations = sorted(exact if exact else raw, key=lambda x: (-len(x["papers"]), x["label"]))[:25]
+        else:
+            shared_concepts = [
+                c for c in snap["shared_concepts"]
+                if not pid_set or len(set(c["papers"]) & pid_set) >= 2
+            ]
+            shared_citations = [
+                r for r in snap["shared_citations"]
+                if not pid_set or len(set(r["papers"]) & pid_set) >= 2
+            ]
+
+        direct_citations = [
+            d for d in snap["direct_citations"]
+            if not pid_set or (d["source"] in pid_set or d["target"] in pid_set)
+        ]
+
+        for c in shared_concepts:
+            for pid in c["papers"]:
+                paper_hits[pid] = paper_hits.get(pid, 0) + 1
+        for r in shared_citations:
+            for pid in r["papers"]:
+                paper_hits[pid] = paper_hits.get(pid, 0) + 2
+        if not terms or (not shared_concepts and not shared_citations):
+            for d in direct_citations:
+                paper_hits[d["source"]] = paper_hits.get(d["source"], 0) + 2
+                paper_hits[d["target"]] = paper_hits.get(d["target"], 0) + 2
+        else:
+            direct_citations = [
+                d for d in direct_citations
+                if d["source"] in paper_hits and d["target"] in paper_hits
+            ]
+
+        matched_papers = [pid for pid, _ in sorted(paper_hits.items(), key=lambda x: (-x[1], x[0]))]
+        return {
+            "shared_concepts": shared_concepts,
+            "shared_citations": shared_citations,
+            "direct_citations": direct_citations,
+            "matched_papers": matched_papers,
+        }
 
 
 def connect_backend() -> GraphBackend:

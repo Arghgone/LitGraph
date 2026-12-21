@@ -99,6 +99,7 @@ class Settings:
     # Parser
     parser_mode: str             # "hybrid" | "local"
     vram_swap: bool              # True on GPU profile, False on CPU profile
+    hybrid_warm_idle_s: int
 
     # Local LLM (llama-server)
     llama_server_bin: Path | None
@@ -117,6 +118,16 @@ class Settings:
     embedding_model: str
     top_k: int
     max_context_chars: int
+
+    # Cross-encoder reranker (CPU ONNX via FastEmbed)
+    reranker_enabled: bool
+    reranker_model: str
+    reranker_candidate_pool: int
+
+    # Sub-query decomposition & reranker page diversity
+    decompose_enabled: bool
+    decompose_use_llm: bool
+    reranker_max_per_page: int
 
     # Neo4j (optional; LocalBackend used if unreachable/unset)
     neo4j_uri: str
@@ -166,6 +177,7 @@ def get_settings() -> Settings:
         vram_mb=vram_mb,
         parser_mode=parser_mode,
         vram_swap=_parse_bool(os.getenv("VRAM_SWAP"), default=is_gpu),
+        hybrid_warm_idle_s=max(30, _parse_int(os.getenv("HYBRID_WARM_IDLE_S"), 180)),
         llama_server_bin=_discover_llama_server(),
         llm_model_path=model_path,
         llm_host=host,
@@ -180,6 +192,12 @@ def get_settings() -> Settings:
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip(),
         top_k=_parse_int(os.getenv("RETRIEVAL_TOP_K"), 6 if is_gpu else 3),
         max_context_chars=_parse_int(os.getenv("MAX_CONTEXT_CHARS"), 14000 if is_gpu else 5500),
+        reranker_enabled=_parse_bool(os.getenv("RERANKER_ENABLED"), default=True),
+        reranker_model=os.getenv("RERANKER_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2").strip() or "Xenova/ms-marco-MiniLM-L-6-v2",
+        reranker_candidate_pool=_parse_int(os.getenv("RERANKER_CANDIDATE_POOL"), 18 if is_gpu else 10),
+        decompose_enabled=_parse_bool(os.getenv("DECOMPOSE_ENABLED"), default=True),
+        decompose_use_llm=_parse_bool(os.getenv("DECOMPOSE_USE_LLM"), default=False),
+        reranker_max_per_page=max(1, _parse_int(os.getenv("RERANKER_MAX_PER_PAGE"), 2)),
         neo4j_uri=os.getenv("NEO4J_URI", "").strip(),
         neo4j_user=os.getenv("NEO4J_USER", "").strip(),
         neo4j_password=os.getenv("NEO4J_PASSWORD", "").strip(),

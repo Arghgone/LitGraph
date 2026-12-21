@@ -1,4 +1,4 @@
-"""Grounded synthesis against local llama-server with deduplicated tables & fair GLOBAL budgeting."""
+"""Grounded synthesis against local llama-server with wide-table linearization & fair GLOBAL budgeting."""
 
 from __future__ import annotations
 
@@ -17,9 +17,190 @@ SYSTEM_PROMPT = (
     "Rules:\n"
     "1. Cite facts inline using exact provenance format: [filename.pdf, Page N].\n"
     "2. Synthesize information across all relevant excerpts and tables; when comparing multiple papers, address each paper explicitly.\n"
-    "3. When quoting numbers from a table, verify the exact row AND column header carefully.\n"
-    "4. Only state that the uploaded documents lack the answer if none of the provided excerpts address it."
+    "3. When quoting numbers from a table (Markdown or linearized 'Row -> Column: Value' format), verify the exact row label AND column header carefully.\n"
+    "4. Only state that the uploaded documents lack the answer if none of the provided excerpts address it.\n"
+    "5. When a [Cross-Paper Knowledge Graph] block is provided, report all listed shared concepts, shared citations, and paper links accurately using the exact filenames shown, then support your explanation with page-cited excerpts."
 )
+
+SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
+NUM_CELL_RE = re.compile(r"^[-+]?\d+(?:[.,]\d+)?%?(?:\s*\([-+]?\d+(?:[.,]\d+)?\))?$")
+BOOL_CELLS = {"yes", "no", "true", "false", "n/a", "na", "-", "✓", "✗", "*", "**"}
+
+
+def _split_md_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    cells = re.split(r"(?<!\\)\|", stripped)
+    return [c.replace("\\|", "|").strip() for c in cells]
+
+
+def _is_sep_row(cells: list[str]) -> bool:
+    return bool(cells) and all(SEP_CELL_RE.match(c) for c in cells if c) and any(cells)
+
+
+def _looks_like_subheader(header: list[str], first_row: list[str], body_len: int) -> bool:
+    """Detect a stacked second header row (only when primary header has gaps/duplicates)."""
+    if body_len < 2 or not first_row:
+        return False
+    tail_h = header[1:]
+    has_header_gaps = any(not c for c in tail_h) or (len(set(c.lower() for c in tail_h if c)) < len([c for c in tail_h if c]))
+    if not has_header_gaps:
+        return False
+    non_empty = [c for c in first_row if c]
+    if len(non_empty) < 2:
+        return False
+    if any(NUM_CELL_RE.match(c) for c in non_empty):
+        return False
+    if any(c.lower() in BOOL_CELLS for c in non_empty):
+        return False
+    avg_len = sum(len(c) for c in non_empty) / len(non_empty)
+    return avg_len <= 24
+
+
+def _linearize_single_table(block: str, *, min_cols: int = 4) -> tuple[str, bool]:
+    """Convert a wide (>= min_cols) Markdown table into row-labeled 'Col: Value' lines."""
+    lines = [ln.rstrip() for ln in block.splitlines() if ln.strip()]
+    if not lines:
+        return block, False
+
+    caption_lines: list[str] = []
+    pipe_lines: list[str] = []
+    trailing_lines: list[str] = []
+    seen_pipe = False
+    for ln in lines:
+        if "|" in ln:
+            seen_pipe = True
+            pipe_lines.append(ln)
+        elif not seen_pipe:
+            caption_lines.append(ln)
+        else:
+            trailing_lines.append(ln)
+
+    if len(pipe_lines) < 2:
+        return block, False
+
+    parsed = [_split_md_row(ln) for ln in pipe_lines]
+    col_count = max(len(r) for r in parsed)
+    if col_count < min_cols:
+        return block, False
+
+    # Normalize column widths
+    rows = [r + [""] * (col_count - len(r)) for r in parsed]
+
+    # Locate header vs. body using the separator row if present
+    sep_idx = next((i for i, r in enumerate(rows) if _is_sep_row(r)), None)
+    if sep_idx is not None and sep_idx >= 1:
+        header = rows[sep_idx - 1]
+        body = rows[sep_idx + 1 :]
+    else:
+        header = rows[0]
+        body = rows[1:]
+
+    if not body:
+        return block, False
+
+    # Merge stacked 2-row headers when present
+    if _looks_like_subheader(header, body[0], len(body)):
+        sub = body[0]
+        merged: list[str] = []
+        for h, s in zip(header, sub):
+            if h and s and h.lower() != s.lower():
+                merged.append(f"{h} / {s}")
+            else:
+                merged.append(s or h)
+        header = merged
+        body = body[1:]
+
+    col_names = [h if h else f"Col{i + 1}" for i, h in enumerate(header)]
+    row_key_header = header[0].strip()
+
+    out_lines: list[str] = []
+    if caption_lines:
+        out_lines.extend(caption_lines)
+    out_lines.append(f"Columns: {', '.join(col_names[1:])}")
+
+    for row_idx, r in enumerate(body, start=1):
+        if _is_sep_row(r):
+            continue
+        row_label = r[0].strip()
+        value_pairs = [
+            f"{col_names[c]}: {r[c].strip()}"
+            for c in range(1, col_count)
+            if r[c].strip()
+        ]
+
+        # Section divider inside table (label only, no cell values)
+        if row_label and not value_pairs:
+            out_lines.append(f"[Section: {row_label}]")
+            continue
+        if not row_label and not value_pairs:
+            continue
+
+        if row_label:
+            prefix = f"{row_key_header}={row_label}" if row_key_header else row_label
+        else:
+            prefix = f"Row {row_idx}"
+        out_lines.append(f"- {prefix} -> " + " | ".join(value_pairs))
+
+    if trailing_lines:
+        out_lines.extend(trailing_lines)
+    return "\n".join(out_lines), True
+
+
+def _truncate_table_head_tail(text: str, cap: int) -> str:
+    """Preserve caption, top rows, and bottom summary/total rows when capping table chars."""
+    if len(text) <= cap:
+        return text
+    lines = text.splitlines()
+    if len(lines) <= 4:
+        return text[:cap] + "\n...(table truncated)"
+
+    head_budget = int(cap * 0.55)
+    tail_budget = int(cap * 0.40)
+
+    head: list[str] = []
+    used = 0
+    head_end = 0
+    for idx, ln in enumerate(lines):
+        if used + len(ln) + 1 > head_budget and head:
+            break
+        head.append(ln)
+        used += len(ln) + 1
+        head_end = idx + 1
+
+    tail: list[str] = []
+    used_tail = 0
+    tail_start = len(lines)
+    for idx in range(len(lines) - 1, head_end - 1, -1):
+        ln = lines[idx]
+        if used_tail + len(ln) + 1 > tail_budget and tail:
+            break
+        tail.append(ln)
+        used_tail += len(ln) + 1
+        tail_start = idx
+
+    tail.reverse()
+    omitted = max(0, tail_start - head_end)
+    if omitted == 0:
+        return "\n".join(lines)[:cap]
+    return "\n".join([*head, f"... ({omitted} middle row(s) omitted) ...", *tail])
+
+
+def format_tables_for_llm(raw_table_md: str, *, table_cap: int, min_cols: int = 4) -> tuple[str, int]:
+    """Linearize wide tables inside a possibly multi-table string and apply head/tail cap."""
+    blocks = [b.strip() for b in re.split(r"\n{2,}", raw_table_md.strip()) if b.strip()]
+    formatted: list[str] = []
+    linearized_cnt = 0
+    for blk in blocks:
+        out, did_lin = _linearize_single_table(blk, min_cols=min_cols)
+        if did_lin:
+            linearized_cnt += 1
+        formatted.append(out)
+    combined = "\n\n".join(formatted)
+    return _truncate_table_head_tail(combined, table_cap), linearized_cnt
 
 
 def _strip_think_stream(chunks, stats: dict | None = None):
@@ -93,10 +274,9 @@ class LitGraphSynthesizer:
         t0 = time.perf_counter()
         base_budget = budget_override or self.settings.max_context_chars
         is_gpu = self.settings.profile == "gpu"
-        # Allow slightly wider headroom on GPU (8192-token context) for dense tables / multi-paper comparisons
         budget = max(base_budget, 16500) if (is_gpu and budget_override is None) else base_budget
         neighbor_cap = 320 if is_gpu else 180
-        table_cap = 5500 if is_gpu else 1800
+        table_cap = 5500 if is_gpu else 2000
 
         summary_recs = [r for r in records if r.get("mode") == "GLOBAL"]
         local_recs = [r for r in records if r.get("mode") != "GLOBAL"]
@@ -105,7 +285,6 @@ class LitGraphSynthesizer:
         used = 0
         dropped = 0
 
-        # Fair per-paper allocation for GLOBAL summary cards so ALL papers fit
         if summary_recs:
             boost_reserve = min(3200, budget // 4) if local_recs else 0
             avail_summaries = max(budget - boost_reserve, int(budget * 0.72))
@@ -125,6 +304,7 @@ class LitGraphSynthesizer:
             if r.get("chunk_index") is not None
         }
         seen_tables: dict[str, int] = {}
+        linearized_tables = 0
 
         for offset, r in enumerate(local_recs, start=1):
             idx = len(summary_recs) + offset
@@ -152,8 +332,10 @@ class LitGraphSynthesizer:
                     parts.append(f"[Table on Page {r.get('page_no')} already included in Excerpt {seen_tables[norm_key]}]")
                 else:
                     seen_tables[norm_key] = idx
-                    tbl = raw_tbl if len(raw_tbl) <= table_cap else (raw_tbl[:table_cap] + "\n...(table truncated)")
-                    parts.append(f"[Attached Table on Page {r.get('page_no')}]:\n{tbl}")
+                    tbl, lin_cnt = format_tables_for_llm(raw_tbl, table_cap=table_cap)
+                    linearized_tables += lin_cnt
+                    label = "Linearized Table" if lin_cnt else "Attached Table"
+                    parts.append(f"[{label} on Page {r.get('page_no')}]:\n{tbl}")
 
             if r.get("figure_captions"):
                 caps = "; ".join(r["figure_captions"][:2])
@@ -180,6 +362,7 @@ class LitGraphSynthesizer:
             "records_total": len(records),
             "records_dropped": dropped,
             "unique_tables_included": len(seen_tables),
+            "tables_linearized": linearized_tables,
         }
         return context, meta
 

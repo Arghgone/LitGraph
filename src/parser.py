@@ -22,7 +22,7 @@ TARGET_CHUNK_CHARS = 850
 MAX_CHUNK_CHARS = 1400
 MIN_CHUNK_CHARS = 120
 
-REF_SECTION_RE = re.compile(r"^\s*(\d+\.?\s*)?(references|bibliography|works cited)\b", re.I)
+REF_SECTION_RE = re.compile(r"^\s*(\d+\.?\s*)?(bibliographical\s+)?(references|bibliography|works cited)\b", re.I)
 ABSTRACT_RE = re.compile(r"\babstract\b", re.I)
 FIGURE_CAPTION_RE = re.compile(r"^\s*(?:figure|fig\.?)\s+\d+\s*[:.\-–]", re.I)
 TABLE_CAPTION_RE = re.compile(r"^\s*table\s+(?:\d+|[ivxlc]+)\s*[:.\-–]", re.I)
@@ -458,6 +458,34 @@ def _run_opendataloader(
     quiet = not verbose
 
     if mode == "hybrid" and hasattr(opendataloader_pdf, "HybridServer"):
+        from src.hybrid_manager import get_warm_hybrid_url, touch_hybrid_server
+
+        warm_url = get_warm_hybrid_url(do_ocr=do_ocr)
+        if warm_url:
+            print(f"[Parser] Reusing warm HybridServer at {warm_url} (0s boot). Converting {len(pdf_files)} PDF(s)...", flush=True)
+            with timed_span(
+                "parser.odl_convert",
+                include_hw=True,
+                mode="hybrid",
+                hybrid_mode=hybrid_mode,
+                file_count=len(pdf_files),
+                warm_reuse=True,
+            ):
+                opendataloader_pdf.convert(
+                    input_path=input_paths,
+                    output_dir=str(output_dir),
+                    format="json",
+                    hybrid="docling-fast",
+                    hybrid_mode=hybrid_mode,
+                    hybrid_url=warm_url,
+                    hybrid_fallback=True,
+                    image_output="off",
+                    reading_order="xycut",
+                    quiet=quiet,
+                )
+            touch_hybrid_server()
+            return "hybrid"
+
         offline_cached = _enable_offline_hf_if_cached()
         server_args = ["--device", "auto", "--force-ocr" if do_ocr else "--no-ocr"]
         server_obj = None

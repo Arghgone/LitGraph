@@ -9,6 +9,7 @@ import sys
 import time
 
 from src.config import get_settings
+from src.hybrid_manager import stop_hybrid_server
 from src.paths import DOCLING_CACHE, RAW_PDFS, ROOT, ensure_dirs
 from src.server_manager import start_llm_server, stop_llm_server
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
@@ -150,6 +151,7 @@ def main() -> int:
         pass
     finally:
         print("\nShutting down LitGraph background services...")
+        stop_hybrid_server()
         stop_llm_server()
         if neo4j_process is not None:
             if os.name == "nt":

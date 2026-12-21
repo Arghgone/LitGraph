@@ -18,6 +18,11 @@ from PIL import Image, ImageDraw
 import streamlit as st
 
 from src.config import get_settings
+from src.hybrid_manager import (
+    is_hybrid_server_online,
+    start_hybrid_server,
+    stop_hybrid_server,
+)
 from src.indexer import Neo4jIndexer
 from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
 from src.retriever import LitGraphRetriever
@@ -162,6 +167,20 @@ with st.sidebar:
         value=(settings.vram_swap and resolved_mode == "hybrid"),
         help="Turn OFF for fast 'local' Java parses so Qwen stays loaded in VRAM.",
     )
+    keep_hybrid_warm = False
+    if resolved_mode == "hybrid":
+        keep_hybrid_warm = st.toggle(
+            "Keep HybridServer warm (multi-upload batch)",
+            value=False,
+            help="Avoids the ~14s Docling boot between consecutive uploads. Auto-stops before LLM chat.",
+        )
+    if is_hybrid_server_online():
+        if st.button("Finish Batch & Reload LLM", use_container_width=True):
+            with st.spinner("Stopping warm HybridServer and restoring LLM..."):
+                stop_hybrid_server()
+                resume_after_ingestion(timeout=45)
+            st.toast("HybridServer stopped; LLM restored.")
+            st.rerun()
     verbose_logs = st.toggle(
         "Verbose OpenDataLoader/Docling logs",
         value=True,
@@ -178,6 +197,8 @@ with st.sidebar:
             step=500,
         )
         strip_think_val = st.toggle("Strip <think> blocks", value=settings.disable_thinking)
+        rerank_val = st.toggle("Cross-encoder reranker (CPU ONNX)", value=settings.reranker_enabled)
+        decompose_val = st.toggle("Sub-query decomposition", value=settings.decompose_enabled)
         temp_val = st.slider("Temperature", min_value=0.0, max_value=0.7, value=0.15, step=0.05)
 
     if uploaded_files and st.button("Parse & Index Batch", use_container_width=True, type="primary"):
@@ -235,6 +256,14 @@ with st.sidebar:
             saved_paths.append(dest)
             _emit(f"Saved upload: {uploaded.name} ({round(len(uploaded.getvalue()) / (1024 ** 2), 2)} MB)")
 
+        # 2b. Optional warm HybridServer boot (0s boot on subsequent uploads)
+        warm_active = False
+        if resolved_mode == "hybrid" and keep_hybrid_warm:
+            _emit("Ensuring warm HybridServer is running...")
+            warm_url = start_hybrid_server(do_ocr=use_ocr)
+            warm_active = bool(warm_url)
+            _emit(f"Warm HybridServer ready at {warm_url}." if warm_url else "WARNING: warm boot failed; falling back to per-batch server.")
+
         # 3. Stream subprocess stdout/stderr live
         cmd = [
             sys.executable,
@@ -284,8 +313,10 @@ with st.sidebar:
         if proc.returncode != 0:
             _emit(f"ERROR: ingestion exited with code {proc.returncode}")
 
-        # 4. Reload LLM only if evicted or offline
-        if did_evict or not is_server_online():
+        # 4. Reload LLM only if evicted or offline (skip while keeping HybridServer warm for batching)
+        if warm_active:
+            _emit("Warm HybridServer kept alive for next upload (click 'Finish Batch & Reload LLM' when done).")
+        elif did_evict or not is_server_online():
             _emit("Restoring local LLM into memory/VRAM...")
             ok = resume_after_ingestion(timeout=45)
             _emit("LLM server online." if ok else "WARNING: LLM server did not come online.")
@@ -394,6 +425,8 @@ def _render_provenance(payload: dict, msg_idx: int) -> None:
         if not records:
             st.warning("No indexed chunks matched this query.")
             return
+        if len(payload.get("sub_queries") or []) > 1:
+            st.caption("Sub-queries: " + " · ".join(f"`{sq}`" for sq in payload["sub_queries"]))
         for r_idx, r in enumerate(records):
             pid = r.get("paper_id") or "unknown.pdf"
             pno = r.get("page_no") or 1
@@ -442,12 +475,15 @@ with col_chat:
             st.markdown(query)
 
         with st.chat_message("assistant"):
+            if is_hybrid_server_online() and settings.vram_swap:
+                with st.spinner("Stopping warm HybridServer to free VRAM..."):
+                    stop_hybrid_server()
             if not is_server_online():
                 with st.spinner("Starting local LLM server..."):
                     start_llm_server(timeout=45)
 
             t_ret = time.perf_counter()
-            payload = retriever.retrieve(query, top_k=top_k_val)
+            payload = retriever.retrieve(query, top_k=top_k_val, rerank=rerank_val, decompose=decompose_val)
             ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
 
             box = st.empty()
