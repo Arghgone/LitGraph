@@ -1,4 +1,4 @@
-"""Tri-mode paper-aware retriever: LOCAL, filename/topic MULTI_PAPER, and GLOBAL summaries."""
+"""Tri-mode document-aware retriever: LOCAL, MULTI_PAPER, GRAPH, and GLOBAL summaries."""
 
 from __future__ import annotations
 
@@ -16,37 +16,34 @@ from src.telemetry import log_event
 
 GLOBAL_PATTERNS = [
     r"\b(all|every|each|across)\b.*\b(papers?|documents?|(?<!\.)pdfs?|files?|studies|corpus)\b",
-    r"\b(compare|contrast|comparison)\b.*\b(all|every|uploaded|indexed)\b.*\b(papers?|documents?|(?<!\.)pdfs?|studies)?\b",
+    r"\b(compare|contrast|comparison)\b.*\b(all|every|uploaded|indexed)\b",
     r"\b(summarize|overview|list)\b.*\b(all|every|uploaded|indexed)\b",
     r"\bliterature review\b|\bliterature survey\b|\bcorpus overview\b",
 ]
 
 GRAPH_PATTERNS = [
-    r"\b(which|what)\s+(?:uploaded\s+|indexed\s+)?(papers?|documents?|studies)\b.*\b(share|common|cite|citing|connect|overlap|both\s+use|also\s+use)\b",
-    r"\b(shared|common)\s+(datasets?|corpora|benchmarks?|methods?|metrics?|references?|citations?)\b",
     r"\b(citation\s+graph|knowledge\s+graph|bibliographic|cross-paper\s+connections?)\b",
-    r"\b(cite|citing|cited)\s+[A-Z][a-z]+\b",
+    r"\b(shared|common)\s+(concepts?|references?|citations?)\b",
 ]
 
 COMPARATIVE_RE = re.compile(
-    r"\b(compare|contrast|comparison|versus|vs\.?|between|both|differ(?:ence|s|ing)?)\b",
+    r"\b(compare|contrast|comparison|versus|vs\.?|between|differ(?:ence|s|ing)?)\b",
     re.I,
 )
 
+# Pure English and generic document function words only (no domain vocabulary).
 GENERIC_ACADEMIC_STOP = STOPWORDS | {
-    "paper", "papers", "study", "studies", "document", "documents", "model", "models",
-    "method", "methods", "approach", "approaches", "system", "systems", "task", "tasks",
-    "using", "based", "learning", "neural", "data", "dataset", "datasets", "analysis",
-    "result", "results", "evaluation", "benchmark", "benchmarks", "compare", "contrast",
-    "comparison", "versus", "between", "both", "work", "novel", "new", "proposed",
-    "framework", "algorithm", "algorithms", "experiment", "experiments", "performance",
+    "paper", "papers", "study", "studies", "document", "documents",
+    "file", "files", "article", "articles", "work", "works",
+    "using", "based", "analysis", "result", "results", "compare",
+    "contrast", "comparison", "versus", "between", "both",
 }
 
 ACRONYM_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9\-]{1,15}\b")
 
 
 def extract_mentioned_papers(query: str, paper_ids: set[str]) -> list[str]:
-    """Detect explicitly named papers (filename or stem) in order of appearance."""
+    """Detect explicitly named documents (filename or stem) in order of appearance."""
     q_low = query.lower()
     found: list[tuple[int, str]] = []
     for pid in sorted(paper_ids):
@@ -64,7 +61,6 @@ def extract_mentioned_papers(query: str, paper_ids: set[str]) -> list[str]:
 
 
 def _extract_acronyms(text: str) -> set[str]:
-    """Extract acronyms / CamelCase / alphanumeric tags (e.g. LRP, TDIUC, CoSaL, UG18)."""
     out: set[str] = set()
     for tok in ACRONYM_RE.findall(text or ""):
         upper_cnt = sum(1 for c in tok if c.isupper())
@@ -94,10 +90,10 @@ def infer_papers_by_topic(
     query: str,
     catalog: list[dict],
     *,
-    min_score: float = 2.4,
+    min_score: float = 2.0,
     max_papers: int = 4,
 ) -> list[tuple[str, float]]:
-    """Match papers by IDF-weighted title tokens, title bigrams, and rare acronyms."""
+    """Rank candidate documents using IDF-weighted title tokens, bigrams, and acronyms."""
     if len(catalog) < 2:
         return []
 
@@ -109,8 +105,8 @@ def infer_papers_by_topic(
     n_docs = len(catalog)
 
     profiles: list[dict] = []
-    df_title_tok: Counter[str] = Counter()
-    df_title_bg: Counter[tuple[str, str]] = Counter()
+    df_tok: Counter[str] = Counter()
+    df_bg: Counter[tuple[str, str]] = Counter()
     df_acro: Counter[str] = Counter()
 
     for entry in catalog:
@@ -120,9 +116,9 @@ def infer_papers_by_topic(
         acros = _extract_acronyms(f"{entry.get('title') or ''} {entry.get('findings') or ''}")
 
         for t in t_tok_set:
-            df_title_tok[t] += 1
+            df_tok[t] += 1
         for bg in t_bg_set:
-            df_title_bg[bg] += 1
+            df_bg[bg] += 1
         for ac in acros:
             df_acro[ac] += 1
 
@@ -138,29 +134,12 @@ def infer_papers_by_topic(
     scored: list[tuple[str, float]] = []
     for prof in profiles:
         score = 0.0
-
-        # 1. Title bigram matches (highest precision signal)
         for bg in q_bg_set.intersection(prof["t_bg_set"]):
-            df = df_title_bg[bg]
-            score += 4.0 if df == 1 else (1.5 if df <= max(2, n_docs // 3) else 0.0)
-
-        # 2. Rare/unique acronym matches (e.g. LRP, TDIUC, CoSaL, DMV, MSTParser)
+            score += math.log((n_docs + 1) / (df_bg[bg] + 1)) + 1.0
         for ac in q_tok_set.intersection(prof["acros"]):
-            df = df_acro[ac]
-            if df == 1:
-                score += 3.5
-            elif df <= max(2, n_docs // 3):
-                score += 1.2
-
-        # 3. Distinctive title token matches (IDF-weighted)
+            score += math.log((n_docs + 1) / (df_acro[ac] + 1)) + 1.0
         for tok in q_tok_set.intersection(prof["t_tok_set"]):
-            df = df_title_tok[tok]
-            if df == 1 and len(tok) >= 4:
-                score += 2.2
-            elif df == 1:
-                score += 1.5
-            elif df / n_docs <= 0.35:
-                score += 0.75
+            score += math.log((n_docs + 1) / (df_tok[tok] + 1))
 
         if score >= min_score:
             scored.append((prof["paper_id"], round(score, 2)))
@@ -198,19 +177,19 @@ def _format_kg_record(kg_res: dict, title: str = "Cross-Paper Knowledge Graph") 
     if kg_res.get("shared_citations"):
         cite_lines = [
             f"- {r['label']}: {', '.join(r['papers'])}"
-            for r in kg_res["shared_citations"][:15]
+            for r in kg_res["shared_citations"]
         ]
         parts.append("Shared / Matched Citations:\n" + "\n".join(cite_lines))
     if kg_res.get("shared_concepts"):
         concept_lines = [
             f"- {c['name']} ({c['kind']}): {', '.join(c['papers'])}"
-            for c in kg_res["shared_concepts"][:20]
+            for c in kg_res["shared_concepts"]
         ]
         parts.append("Shared / Matched Concepts:\n" + "\n".join(concept_lines))
     if kg_res.get("direct_citations"):
         direct_lines = [
             f"- {d['source']} -> {d['target']} ({d.get('via') or 'cites'})"
-            for d in kg_res["direct_citations"][:15]
+            for d in kg_res["direct_citations"]
         ]
         parts.append("Direct Paper-to-Paper Citations:\n" + "\n".join(direct_lines))
     if not parts:
@@ -247,6 +226,8 @@ def route_query(
         return "MULTI_PAPER"
     if paper_count <= 1:
         return "LOCAL"
+    if _is_graph_query(query):
+        return "GRAPH"
     if _is_global_query(query):
         return "GLOBAL"
     if inferred_count >= 2 and COMPARATIVE_RE.search(query):
@@ -276,7 +257,7 @@ class LitGraphRetriever:
         cand_k: int,
         paper_ids: set[str] | None,
     ) -> list[dict]:
-        """Run backend retrieval across 1+ sub-queries and merge unique chunks by best WRRF score."""
+        """Run backend retrieval across 1+ sub-queries and merge unique chunks by best score."""
         if len(sub_queries) == 1:
             return self.backend.retrieve_local(
                 sub_queries[0],
@@ -320,6 +301,7 @@ class LitGraphRetriever:
         *,
         rerank: bool | None = None,
         decompose: bool | None = None,
+        active_paper_ids: list[str] | None = None,
     ) -> dict:
         t0 = time.perf_counter()
         settings = get_settings()
@@ -331,41 +313,36 @@ class LitGraphRetriever:
         paper_count = len(all_papers)
 
         mentioned = extract_mentioned_papers(query, all_papers)
+        if not mentioned and active_paper_ids:
+            mentioned = [pid for pid in active_paper_ids if pid in all_papers]
+
         inferred_scored: list[tuple[str, float]] = []
-        if not mentioned and paper_count > 1 and not _is_global_query(query) and COMPARATIVE_RE.search(query):
-            catalog = self.backend.paper_catalog()
-            inferred_scored = infer_papers_by_topic(query, catalog)
+        if not mentioned and paper_count > 1 and not _is_global_query(query) and not _is_graph_query(query):
+            if COMPARATIVE_RE.search(query):
+                catalog = self.backend.paper_catalog()
+                inferred_scored = infer_papers_by_topic(query, catalog)
 
         inferred_ids = [pid for pid, _ in inferred_scored]
-        if not mentioned and paper_count > 1 and not _is_global_query(query) and _is_graph_query(query):
-            mode = "GRAPH"
-        else:
-            mode = route_query(
-                query,
-                paper_count=paper_count,
-                mentioned_count=len(mentioned),
-                inferred_count=len(inferred_ids),
-            )
+        mode = route_query(
+            query,
+            paper_count=paper_count,
+            mentioned_count=len(mentioned),
+            inferred_count=len(inferred_ids),
+        )
 
-        # Decompose compound/multi-part queries (skip for GLOBAL corpus summaries)
         sub_queries_raw = [query] if mode == "GLOBAL" else decompose_query(query, enabled=use_decompose)
         if not sub_queries_raw:
             sub_queries_raw = [query]
 
-        # Strip explicit filenames per sub-query, keeping topic words intact
         clean_subs = [_strip_paper_names(sq, mentioned) if mentioned else sq for sq in sub_queries_raw]
         sub_embs = embed_texts(self.embedder, clean_subs)
         q_emb = sub_embs[0]
 
         if mode == "GRAPH":
             q_terms = tokenize(query, drop_stopwords=True)
-            is_open_overview = bool(
-                re.search(r"\b(shared|common)\b", query, re.I)
-                and not re.search(r"\b(cite|citing|cited)\b", query, re.I)
-            )
-            kg_res = self.backend.query_cross_paper_graph([] if is_open_overview else q_terms)
+            kg_res = self.backend.query_cross_paper_graph(q_terms)
             kg_rec = _format_kg_record(kg_res, title="Cross-Paper Knowledge Graph")
-            records = [kg_rec] if kg_rec else []
+            records: list[dict] = [kg_rec] if kg_rec else []
 
             targets = kg_res.get("matched_papers")[:4] if kg_res.get("matched_papers") else sorted(all_papers)[:4]
             if targets:
@@ -393,7 +370,7 @@ class LitGraphRetriever:
 
         elif mode == "GLOBAL":
             cards = self.backend.retrieve_global()
-            records: list[dict] = []
+            records = []
             for card in cards:
                 parts = [f"Title: {card.get('title') or card.get('paper_id')}"]
                 if card.get("findings"):
@@ -436,9 +413,8 @@ class LitGraphRetriever:
             targets = mentioned if len(mentioned) >= 2 else inferred_ids
             per_paper_k = max(2, math.ceil(k / len(targets)))
             per_paper_pool = max(per_paper_k * 3, 8) if use_rerank else per_paper_k
-            buckets: list[list[dict]] = []
+            buckets = []
             for pid in targets:
-                # Paper-targeted sub-queries: if specific sub-queries name this paper, use only those
                 matched_idxs = [
                     i for i, raw_sq in enumerate(sub_queries_raw)
                     if pid in extract_mentioned_papers(raw_sq, {pid})
@@ -470,7 +446,6 @@ class LitGraphRetriever:
                     if slot < len(bucket):
                         records.append(bucket[slot])
 
-            # Attach concise shared KG context when comparing 2+ papers
             kg_res = self.backend.query_cross_paper_graph([], paper_ids=set(targets))
             kg_rec = _format_kg_record(kg_res, title="Shared Graph Context")
             if kg_rec:
@@ -535,7 +510,7 @@ class LitGraphRetriever:
 if __name__ == "__main__":
     import sys
 
-    q = " ".join(sys.argv[1:]) or "Compare the LRP paper and the TDIUC paper on evaluation methods"
+    q = " ".join(sys.argv[1:]) or "Summarize all uploaded documents"
     r = LitGraphRetriever()
     try:
         payload = r.retrieve(q)

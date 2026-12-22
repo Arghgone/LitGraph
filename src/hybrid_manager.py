@@ -101,6 +101,18 @@ def get_warm_hybrid_url(*, do_ocr: bool = False) -> str | None:
     return None
 
 
+def _hidden_win_kwargs() -> dict:
+    if os.name != "nt":
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    return {
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+        "startupinfo": si,
+    }
+
+
 def stop_hybrid_server() -> bool:
     """Stop any managed warm HybridServer daemon and reclaim GPU VRAM."""
     state = _read_state()
@@ -111,12 +123,18 @@ def stop_hybrid_server() -> bool:
     with timed_span("hybrid_warm.stop", include_hw=True, pid=pid) as meta:
         if pid:
             if os.name == "nt":
-                res = subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(pid)],
-                    capture_output=True,
-                    text=True,
-                )
-                stopped = res.returncode == 0
+                try:
+                    res = subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        **_hidden_win_kwargs(),
+                    )
+                    stopped = res.returncode == 0
+                except subprocess.TimeoutExpired:
+                    stopped = False
+                    meta["timeout"] = True
             else:
                 try:
                     os.kill(int(pid), 15)
@@ -153,7 +171,7 @@ def start_hybrid_server(*, do_ocr: bool = False, idle_s: int | None = None, time
 
     ensure_dirs()
     log_path = LOGS_DIR / "hybrid_server.log"
-    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    win_kw = _hidden_win_kwargs()
     with timed_span("hybrid_warm.boot", include_hw=True, do_ocr=do_ocr, idle_s=idle_timeout) as meta:
         with open(log_path, "ab") as log_f:
             proc = subprocess.Popen(
@@ -162,7 +180,7 @@ def start_hybrid_server(*, do_ocr: bool = False, idle_s: int | None = None, time
                 stdout=log_f,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
-                creationflags=creationflags,
+                **win_kw,
             )
         t0 = time.time()
         while time.time() - t0 < timeout:

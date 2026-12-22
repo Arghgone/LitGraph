@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 import pymupdf
@@ -26,6 +27,7 @@ REF_SECTION_RE = re.compile(r"^\s*(\d+\.?\s*)?(bibliographical\s+)?(references|b
 ABSTRACT_RE = re.compile(r"\babstract\b", re.I)
 FIGURE_CAPTION_RE = re.compile(r"^\s*(?:figure|fig\.?)\s+\d+\s*[:.\-–]", re.I)
 TABLE_CAPTION_RE = re.compile(r"^\s*table\s+(?:\d+|[ivxlc]+)\s*[:.\-–]", re.I)
+NUMBERED_SECTION_RE = re.compile(r"^\s*(?:[-•]\s*)?\d{1,2}\s+[A-Z][A-Za-z]")
 BENCHMARK_RE = re.compile(
     r"\b(benchmark|dataset|accuracy|f1|bleu|rouge|teds|latency|throughput|baseline|sota|table\s+\d+|metric|evaluation)\b",
     re.I,
@@ -100,6 +102,33 @@ def _merge_bboxes(bboxes: list[list[float]]) -> list[float] | None:
         max(b[2] for b in valid),
         max(b[3] for b in valid),
     ]
+
+
+def _union_elem_bboxes(elem: dict, page_no: int, heights: dict[int, float]) -> list[float] | None:
+    """Compute tight union bbox covering an element and all nested text kids/list items on the same page."""
+    collected: list[list[float]] = []
+
+    def _walk(obj: dict) -> None:
+        obj_type = (obj.get("type") or "").lower().strip()
+        if obj_type in GRAPHIC_TYPES:
+            return
+        obj_page = int(obj.get("page number") or page_no)
+        if obj_page == page_no:
+            bb = _to_top_left_bbox(obj.get("bounding box"), page_no, heights)
+            if bb and (bb[3] - bb[1]) <= 320.0:
+                collected.append(bb)
+        for key in ("kids", "list items"):
+            children = obj.get(key)
+            if isinstance(children, list) and len(children) <= 200:
+                for child in children:
+                    if isinstance(child, dict):
+                        _walk(child)
+
+    _walk(elem)
+    if collected:
+        merged = _merge_bboxes(collected)
+        return [round(v, 2) for v in merged] if merged else None
+    return _to_top_left_bbox(elem.get("bounding box"), page_no, heights)
 
 
 def _is_plot_noise(text: str) -> bool:
@@ -177,6 +206,34 @@ def _extract_graphic_caption(node: dict) -> str:
     return ""
 
 
+def _is_valid_table(md: str, bbox: list[float] | None = None) -> bool:
+    """Reject tiny single-cell diagram labels and sparse fake cluster tables."""
+    lines = [ln.strip() for ln in (md or "").splitlines() if ln.strip() and not ln.strip().startswith("**")]
+    pipe_lines = [ln for ln in lines if "|" in ln]
+    if len(pipe_lines) < 3:
+        return False
+    rows = []
+    for ln in pipe_lines:
+        stripped = ln.strip("|")
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", stripped)]
+        if cells and all(re.match(r"^:?-{2,}:?$", c) for c in cells if c):
+            continue
+        if any(cells):
+            rows.append(cells)
+    if len(rows) < 2:
+        return False
+    col_count = max(len(r) for r in rows)
+    if col_count < 2:
+        return False
+    total_cells = sum(col_count for _ in rows)
+    non_empty = sum(1 for r in rows for c in r if c)
+    if total_cells == 0 or (non_empty / total_cells) < 0.30:
+        return False
+    if (non_empty / len(rows)) < 1.5:
+        return False
+    return True
+
+
 def _table_to_markdown(node: dict) -> str:
     rows_raw = node.get("rows")
     if not isinstance(rows_raw, list) or not rows_raw:
@@ -213,13 +270,22 @@ def _iter_elements(nodes: list[dict]):
         if not isinstance(node, dict):
             continue
         ntype = (node.get("type") or "").lower().strip()
-        if ntype in {"header", "footer"}:
+        pno = int(node.get("page number") or 1)
+        if ntype == "footer" or (ntype == "header" and pno > 1):
             continue
         if ntype in GRAPHIC_TYPES:
             yield node
             continue
         if ntype in {"text block", "section", "document", "page"} and isinstance(node.get("kids"), list):
             yield from _iter_elements(node["kids"])
+        elif ntype == "list":
+            children = node.get("list items") or node.get("kids") or []
+            raw_bb = node.get("bounding box")
+            is_tall = isinstance(raw_bb, list) and len(raw_bb) == 4 and abs(float(raw_bb[3]) - float(raw_bb[1])) > 240.0
+            if is_tall and isinstance(children, list) and children:
+                yield from _iter_elements(children)
+            else:
+                yield node
         else:
             yield node
 
@@ -251,6 +317,131 @@ def _split_oversized(text: str, limit: int = MAX_CHUNK_CHARS) -> list[str]:
     return [s for s in out if s]
 
 
+def _merge_adjacent_bboxes(boxes: list[list[float]], *, max_gap_y: float = 36.0) -> list[list[float]]:
+    """Merge only vertically adjacent, horizontally overlapping boxes; keep distinct regions tight."""
+    valid = [b for b in boxes if isinstance(b, list) and len(b) == 4]
+    if not valid:
+        return []
+    merged: list[list[float]] = [list(valid[0])]
+    for b in valid[1:]:
+        prev = merged[-1]
+        x_overlap = min(prev[2], b[2]) - max(prev[0], b[0])
+        y_gap = b[1] - prev[3]
+        new_h = max(prev[3], b[3]) - min(prev[1], b[1])
+        if x_overlap > 0 and y_gap <= max_gap_y and y_gap >= -8 and new_h <= 240.0:
+            merged[-1] = [
+                round(min(prev[0], b[0]), 2),
+                round(min(prev[1], b[1]), 2),
+                round(max(prev[2], b[2]), 2),
+                round(max(prev[3], b[3]), 2),
+            ]
+        else:
+            merged.append([round(b[0], 2), round(b[1], 2), round(b[2], 2), round(b[3], 2)])
+    return merged
+
+
+TITLE_BANNER_RE = re.compile(
+    r"^\s*(?:arxiv:\s*\d|published\s+as\s+a\s+conference|provided\s+proper\s+attribution|"
+    r"preprint\b|under\s+review\b|proceedings\s+of\b|accepted\s+(?:at|to)\b|"
+    r"permission\s+to\s+make\s+digital|copyright\b|workshop\s+track\b)",
+    re.I,
+)
+
+
+def _is_banner_text(text: str) -> bool:
+    t = re.sub(r"\s+", " ", (text or "")).strip()
+    if not t or len(t) < 6:
+        return True
+    if TITLE_BANNER_RE.match(t):
+        return True
+    if re.search(r"arxiv:\s*\d{4}\.\d{4,5}", t, re.I) and len(t) < 80:
+        return True
+    return False
+
+
+def extract_pdf_title(pdf_file: Path) -> str:
+    """Extract real paper title from page 1 via PyMuPDF largest-font text, skipping banners."""
+    try:
+        with pymupdf.open(str(pdf_file)) as doc:
+            if len(doc) == 0:
+                return pdf_file.stem
+            page = doc[0]
+            page_h = float(page.rect.height or 792.0)
+            data = page.get_text("dict")
+            words_p1 = page.get_text("words")
+    except Exception:
+        return pdf_file.stem
+
+    # Collect (font_size, line_bbox, line_text) from top 65% of page 1
+    spans_by_line: list[tuple[float, list[float], str]] = []
+
+    def _words_in_bbox(bb: list[float]) -> str:
+        x0, y0, x1, y1 = bb
+        cy_pad = 3.0
+        hit = [
+            w for w in (words_p1 or [])
+            if w[0] >= x0 - 4.0 and w[2] <= x1 + 4.0 and w[1] >= y0 - cy_pad and w[3] <= y1 + cy_pad
+        ]
+        hit.sort(key=lambda w: w[0])
+        return unicodedata.normalize("NFKC", " ".join(w[4] for w in hit)).strip()
+
+    for block in data.get("blocks") or []:
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines") or []:
+            bbox = list(line.get("bbox") or [0, 0, 0, 0])
+            if bbox[1] > page_h * 0.65:
+                continue
+            pieces: list[str] = []
+            max_sz = 0.0
+            for sp in line.get("spans") or []:
+                txt = unicodedata.normalize("NFKC", sp.get("text") or "").strip()
+                if not txt:
+                    continue
+                sz = float(sp.get("size") or 0.0)
+                if sz > max_sz:
+                    max_sz = sz
+                pieces.append(txt)
+            # Prefer MuPDF word-boundary text (avoids small-caps span splitting)
+            line_text = _words_in_bbox(bbox) or re.sub(r"\s+", " ", " ".join(pieces)).strip()
+            line_text = re.sub(r"\s+:", ":", line_text)
+            line_text = re.sub(r"\s+-\s+", "-", line_text)
+            if not line_text or _is_banner_text(line_text):
+                continue
+            if len(re.findall(r"[A-Za-z]", line_text)) < 4:
+                continue
+            spans_by_line.append((max_sz, bbox, line_text))
+
+    if not spans_by_line:
+        return pdf_file.stem
+
+    best_sz = max(sz for sz, _, _ in spans_by_line)
+    title_lines = [
+        (bb[1], txt)
+        for sz, bb, txt in spans_by_line
+        if sz >= best_sz - 1.2
+    ]
+    title_lines.sort(key=lambda x: x[0])
+
+    # Keep only vertically contiguous lines at the top-most title cluster
+    picked: list[str] = []
+    prev_y: float | None = None
+    for y, txt in title_lines:
+        if prev_y is not None and (y - prev_y) > max(36.0, best_sz * 2.4):
+            break
+        if _is_banner_text(txt):
+            continue
+        picked.append(txt)
+        prev_y = y
+
+    joined = re.sub(r"\s+", " ", " ".join(picked)).strip()
+    joined = re.sub(r"([A-Za-z])-\s+([A-Za-z])", r"\1\2", joined)
+    joined = re.sub(r"\s+:", ":", joined)
+    if 6 <= len(joined) <= 260:
+        return joined
+    return pdf_file.stem
+
+
 def _flush_buffer(buf: list[dict], chunks: list[dict], *, force: bool = False) -> None:
     if not buf:
         return
@@ -263,7 +454,10 @@ def _flush_buffer(buf: list[dict], chunks: list[dict], *, force: bool = False) -
 
     first_page = buf[0]["page_no"]
     same_page_boxes = [item["bbox"] for item in buf if item["page_no"] == first_page and item.get("bbox")]
-    bbox = _merge_bboxes(same_page_boxes) or buf[0].get("bbox")
+    tight_bboxes = _merge_adjacent_bboxes(same_page_boxes)
+    bbox = tight_bboxes[0] if tight_bboxes else (_merge_bboxes(same_page_boxes) or buf[0].get("bbox"))
+    if len(tight_bboxes) > 1:
+        bbox = _merge_bboxes(tight_bboxes) or bbox
     section = buf[0].get("section") or ""
 
     for part in _split_oversized(combined, MAX_CHUNK_CHARS):
@@ -275,6 +469,7 @@ def _flush_buffer(buf: list[dict], chunks: list[dict], *, force: bool = False) -
                 "text": part,
                 "page_no": first_page,
                 "bbox": bbox,
+                "bboxes": tight_bboxes if tight_bboxes else ([bbox] if bbox else []),
                 "section": section,
                 "label": "section_chunk",
             }
@@ -335,7 +530,7 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
         if ntype == "table":
             _flush_buffer(buf, ast_data["text_chunks"], force=True)
             md = _table_to_markdown(elem)
-            if md:
+            if md and _is_valid_table(md, bbox):
                 if pending_table_caption:
                     md = f"**{pending_table_caption}**\n{md}"
                     pending_table_caption = ""
@@ -358,6 +553,7 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
         text = _extract_text(elem)
         if not text:
             continue
+        bbox = _union_elem_bboxes(elem, page_no, heights) or bbox
         if _is_plot_noise(text):
             noise_dropped += 1
             continue
@@ -381,8 +577,9 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
             _flush_buffer(buf, ast_data["text_chunks"], force=True)
             level = int(elem.get("heading level") or 1)
             if not title_captured and page_no == 1 and level == 1 and len(text) < 240:
-                ast_data["title"] = text
-                title_captured = True
+                if not _is_banner_text(text):
+                    ast_data["title"] = text
+                    title_captured = True
                 continue
             current_section = text
             in_abstract = bool(ABSTRACT_RE.search(text))
@@ -416,8 +613,27 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
             finding_parts.append(text)
 
         current_len = sum(len(item["text"]) for item in buf)
-        if buf and current_len + len(text) + 1 > MAX_CHUNK_CHARS:
-            _flush_buffer(buf, ast_data["text_chunks"], force=True)
+        if buf:
+            should_flush = current_len + len(text) + 1 > MAX_CHUNK_CHARS
+            if not should_flush and NUMBERED_SECTION_RE.match(text):
+                should_flush = True
+            if not should_flush and page_no != buf[0]["page_no"]:
+                should_flush = True
+            if not should_flush and bbox and buf[-1].get("bbox"):
+                prev_bb = buf[-1]["bbox"]
+                if bbox[1] - prev_bb[3] > 36.0:
+                    should_flush = True
+                same_page_boxes = [item["bbox"] for item in buf if item["page_no"] == page_no and item.get("bbox")]
+                if same_page_boxes:
+                    merged_bb = _merge_bboxes([*same_page_boxes, bbox])
+                    if merged_bb and (merged_bb[3] - merged_bb[1]) > 240.0:
+                        should_flush = True
+                    buf_x0 = min(b[0] for b in same_page_boxes)
+                    buf_x1 = max(b[2] for b in same_page_boxes)
+                    if min(buf_x1, bbox[2]) - max(buf_x0, bbox[0]) <= 0:
+                        should_flush = True
+            if should_flush:
+                _flush_buffer(buf, ast_data["text_chunks"], force=True)
 
         buf.append({"text": text, "page_no": page_no, "bbox": bbox, "section": current_section})
 
@@ -431,6 +647,11 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
         if len(first_line) >= 12:
             ast_data["title"] = first_line
 
+    # Prefer PyMuPDF largest-font page-1 title extraction (avoids ODL mis-tagging author lines as H1)
+    pdf_title = extract_pdf_title(pdf_file)
+    if pdf_title and pdf_title != pdf_file.stem and len(pdf_title) >= 10:
+        ast_data["title"] = pdf_title
+
     overview = " ".join(abstract_parts) or " ".join(c["text"] for c in ast_data["text_chunks"][:2])
     ast_data["summary_card"] = {
         "findings": overview[:800],
@@ -439,6 +660,363 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
         "key_findings": (" ".join(finding_parts)[:750]) if finding_parts else "",
     }
     ast_data["noise_blocks_dropped"] = noise_dropped
+    ast_data = _apply_coverage_guard_and_links(ast_data, pdf_file)
+    return _cap_tall_chunk_bboxes(ast_data, pdf_file, max_h=260.0)
+
+
+def _cap_tall_chunk_bboxes(ast_data: dict, pdf_file: Path, *, max_h: float = 260.0) -> dict:
+    """Tighten any non-table text chunk bbox taller than max_h using real PyMuPDF line coords."""
+    chunks = ast_data.get("text_chunks") or []
+    tall_indices = [
+        i for i, c in enumerate(chunks)
+        if isinstance(c.get("bbox"), list) and len(c["bbox"]) == 4 and abs(float(c["bbox"][3]) - float(c["bbox"][1])) > max_h
+    ]
+    if not tall_indices or not pdf_file.exists():
+        return ast_data
+
+    tok_re = re.compile(r"[a-z0-9]{3,}")
+
+    def _toks(s: str) -> set[str]:
+        return set(tok_re.findall(unicodedata.normalize("NFKC", s or "").lower()))
+
+    lines_by_page: dict[int, list[tuple[list[float], set[str]]]] = {}
+    with pymupdf.open(str(pdf_file)) as doc:
+        needed_pages = {int(chunks[i].get("page_no") or 1) for i in tall_indices}
+        for pno in needed_pages:
+            if 1 <= pno <= len(doc):
+                page = doc[pno - 1]
+                plines: list[tuple[list[float], set[str]]] = []
+                for blk in (page.get_text("dict").get("blocks") or []):
+                    if blk.get("type") != 0:
+                        continue
+                    for ln in blk.get("lines") or []:
+                        bb = list(ln.get("bbox") or [])
+                        if len(bb) != 4:
+                            continue
+                        txt = " ".join((sp.get("text") or "") for sp in (ln.get("spans") or []))
+                        tset = _toks(txt)
+                        if tset:
+                            plines.append(([float(v) for v in bb], tset))
+                plines.sort(key=lambda x: (x[0][1], x[0][0]))
+                lines_by_page[pno] = plines
+
+    for i in tall_indices:
+        c = chunks[i]
+        orig_bb = [float(v) for v in c["bbox"]]
+        pno = int(c.get("page_no") or 1)
+        ctoks = _toks(c.get("text") or "")
+        plines = lines_by_page.get(pno) or []
+        in_region = [
+            (bb, tset) for bb, tset in plines
+            if bb[2] >= orig_bb[0] - 6 and bb[0] <= orig_bb[2] + 6 and bb[3] >= orig_bb[1] - 6 and bb[1] <= orig_bb[3] + 6
+        ]
+        scored: list[tuple[list[float], int]] = []
+        for bb, tset in in_region:
+            ov = len(tset & ctoks)
+            if ov > 0:
+                scored.append((bb, ov))
+
+        new_bb: list[float] | None = None
+        if scored:
+            # Find highest-scoring vertical window with height <= max_h
+            best_score = -1
+            best_window: list[list[float]] = []
+            for start_idx in range(len(scored)):
+                y_top = scored[start_idx][0][1]
+                win_boxes: list[list[float]] = []
+                win_score = 0
+                for end_idx in range(start_idx, len(scored)):
+                    b_cur, sc = scored[end_idx]
+                    if win_boxes and (max(b_cur[3], max(wb[3] for wb in win_boxes)) - min(y_top, b_cur[1]) > max_h):
+                        break
+                    win_boxes.append(b_cur)
+                    win_score += sc
+                if win_boxes and win_score > best_score:
+                    best_score = win_score
+                    best_window = win_boxes
+            if best_window:
+                merged = _merge_bboxes(best_window)
+                if merged:
+                    new_bb = [round(v, 2) for v in merged]
+
+        if new_bb is None or (new_bb[3] - new_bb[1]) > max_h:
+            # Fallback: hard-clamp height to max_h around center
+            mid_y = (orig_bb[1] + orig_bb[3]) / 2.0
+            y0 = max(orig_bb[1], mid_y - max_h / 2.0)
+            y1 = min(orig_bb[3], y0 + max_h)
+            new_bb = [round(orig_bb[0], 2), round(y0, 2), round(orig_bb[2], 2), round(y1, 2)]
+
+        c["bbox"] = new_bb
+        c["bboxes"] = [new_bb]
+    return ast_data
+
+
+def _extract_page_links_and_blocks(pdf_file: Path) -> tuple[dict[int, list[str]], dict[int, list[dict]]]:
+    """Extract embedded URI hyperlinks and visible text blocks per page via PyMuPDF."""
+    links_by_page: dict[int, list[str]] = {}
+    blocks_by_page: dict[int, list[dict]] = {}
+    with pymupdf.open(str(pdf_file)) as doc:
+        for pno, page in enumerate(doc, start=1):
+            seen_uris: set[str] = set()
+            page_links: list[str] = []
+            for lnk in page.get_links() or []:
+                uri = (lnk.get("uri") or "").strip()
+                if not uri or uri in seen_uris:
+                    continue
+                seen_uris.add(uri)
+                anchor = ""
+                rect = lnk.get("from")
+                if rect:
+                    try:
+                        anchor = " ".join((page.get_textbox(rect) or "").split()).strip()[:80]
+                    except Exception:
+                        anchor = ""
+                page_links.append(f"{anchor} -> {uri}" if anchor and anchor not in uri else uri)
+            if page_links:
+                links_by_page[pno] = page_links
+
+            p_blocks: list[dict] = []
+            for b in page.get_text("blocks") or []:
+                if len(b) < 7 or int(b[6]) != 0:
+                    continue
+                txt = " ".join(str(b[4]).split()).strip()
+                if len(txt) < 30:
+                    continue
+                bbox = [round(float(b[0]), 2), round(float(b[1]), 2), round(float(b[2]), 2), round(float(b[3]), 2)]
+                p_blocks.append({"text": txt, "bbox": bbox})
+            if p_blocks:
+                blocks_by_page[pno] = p_blocks
+    return links_by_page, blocks_by_page
+
+
+def _bbox_overlap_ratio(inner: list[float], outer: list[float]) -> float:
+    ix0, iy0, ix1, iy1 = inner
+    ox0, oy0, ox1, oy1 = outer
+    inter_w = max(0.0, min(ix1, ox1) - max(ix0, ox0))
+    inter_h = max(0.0, min(iy1, oy1) - max(iy0, oy0))
+    inner_area = max(1.0, (ix1 - ix0) * (iy1 - iy0))
+    return (inter_w * inter_h) / inner_area
+
+
+def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
+    """Recover genuinely missed blocks (<30% overlap), recover missed booktabs tables, and attach real URI links."""
+    links_by_page, blocks_by_page = _extract_page_links_and_blocks(pdf_file)
+    chunks = ast_data.setdefault("text_chunks", [])
+    tables = ast_data.setdefault("tables", [])
+    figures = ast_data.get("figures") or []
+    references = ast_data.get("references") or []
+
+    # Build ONE NFKC-normalized full-page token set from ALL OpenDataLoader outputs
+    tok_re = re.compile(r"[a-z]{3,}")
+    existing_by_page: dict[int, set[str]] = {}
+    fig_boxes_by_page: dict[int, list[list[float]]] = {}
+    tbl_pages: set[int] = set()
+
+    def _norm_toks(s: str) -> list[str]:
+        return tok_re.findall(unicodedata.normalize("NFKC", s or "").lower())
+
+    for c in chunks:
+        pno = int(c.get("page_no") or 1)
+        existing_by_page.setdefault(pno, set()).update(_norm_toks(c.get("text") or ""))
+    for t in tables:
+        pno = int(t.get("page_no") or 1)
+        tbl_pages.add(pno)
+        existing_by_page.setdefault(pno, set()).update(_norm_toks(t.get("markdown") or ""))
+    for f in figures:
+        pno = int(f.get("page_no") or 1)
+        existing_by_page.setdefault(pno, set()).update(_norm_toks(f.get("caption") or ""))
+        if isinstance(f.get("bbox"), list) and len(f["bbox"]) == 4:
+            fig_boxes_by_page.setdefault(pno, []).append(f["bbox"])
+    for r in references:
+        pno = int(r.get("page_no") or 1)
+        existing_by_page.setdefault(pno, set()).update(_norm_toks(r.get("text") or ""))
+
+    # 1. Coverage guard: recover only genuinely missed prose blocks (<30% alpha token overlap)
+    recovered = 0
+    for pno, p_blocks in sorted(blocks_by_page.items()):
+        page_toks = existing_by_page.get(pno, set())
+        fig_boxes = fig_boxes_by_page.get(pno, [])
+        missing_blks: list[dict] = []
+        for blk in sorted(p_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0])):
+            b_toks = set(_norm_toks(blk["text"]))
+            # Skip numeric/axis/tick noise
+            if len(b_toks) < 4:
+                continue
+            # Skip blocks sitting inside an already-captured figure region
+            if any(_bbox_overlap_ratio(blk["bbox"], fb) > 0.50 for fb in fig_boxes):
+                continue
+            overlap = len(b_toks & page_toks) / len(b_toks)
+            if overlap < 0.30:
+                missing_blks.append(blk)
+                page_toks.update(b_toks)
+                recovered += 1
+
+        groups: list[list[dict]] = []
+        for blk in missing_blks:
+            bb = blk["bbox"]
+            if groups:
+                prev_grp = groups[-1]
+                prev_last = prev_grp[-1]["bbox"]
+                grp_x0 = min(x["bbox"][0] for x in prev_grp)
+                grp_x1 = max(x["bbox"][2] for x in prev_grp)
+                grp_y0 = min(x["bbox"][1] for x in prev_grp)
+                grp_y1 = max(x["bbox"][3] for x in prev_grp)
+                x_overlap = min(grp_x1, bb[2]) - max(grp_x0, bb[0])
+                y_gap = bb[1] - prev_last[3]
+                merged_h = max(grp_y1, bb[3]) - min(grp_y0, bb[1])
+                if x_overlap > 0 and -4 <= y_gap <= 16.0 and merged_h <= 150.0:
+                    prev_grp.append(blk)
+                    continue
+            groups.append([blk])
+
+        for grp in groups:
+            grp_boxes = [x["bbox"] for x in grp]
+            union_bb = _merge_bboxes(grp_boxes) or grp_boxes[0]
+            chunks.append(
+                {
+                    "chunk_index": len(chunks),
+                    "text": "\n".join(x["text"] for x in grp),
+                    "page_no": pno,
+                    "bbox": [round(v, 2) for v in union_bb],
+                    "bboxes": grp_boxes,
+                    "section": f"Page {pno} (Recovered)",
+                    "label": "coverage_guard",
+                }
+            )
+
+    # 1b. Ingest-time table completeness guard: in local mode, compare PyMuPDF find_tables()
+    # against overlapping OpenDataLoader tables on any page of any PDF and keep whichever has
+    # strictly more non-empty rows/cells; also recover missed borderless tables on table-mentioning pages.
+    def _table_md_counts(md_text: str) -> tuple[int, int]:
+        rows_cnt = 0
+        cells_cnt = 0
+        for ln in (md_text or "").splitlines():
+            s = ln.strip()
+            if "|" not in s or s.startswith("**"):
+                continue
+            parts = [c.strip() for c in re.split(r"(?<!\\)\|", s.strip("|"))]
+            if parts and all(re.match(r"^:?-{2,}:?$", c) for c in parts if c):
+                continue
+            non_empty = sum(1 for c in parts if c)
+            if non_empty > 0:
+                rows_cnt += 1
+                cells_cnt += non_empty
+        return rows_cnt, cells_cnt
+
+    def _rows_to_md(raw_rows: list) -> tuple[str, int, int] | None:
+        clean_rows = [
+            [str(cell or "").replace("\n", " ").replace("|", "\\|").strip() for cell in r]
+            for r in raw_rows
+            if r and any(str(cell or "").strip() for cell in r)
+        ]
+        if len(clean_rows) < 2:
+            return None
+        col_count = max(len(r) for r in clean_rows)
+        if col_count < 2:
+            return None
+        norm = [r + [""] * (col_count - len(r)) for r in clean_rows]
+        md = "\n".join([
+            "| " + " | ".join(norm[0]) + " |",
+            "| " + " | ".join(["---"] * col_count) + " |",
+            *["| " + " | ".join(r) + " |" for r in norm[1:]],
+        ])
+        rc, cc = _table_md_counts(md)
+        return md, rc, cc
+
+    table_mention_re = re.compile(r"\bTable\s+\d+\b", re.I)
+    pages_mentioning_table = {
+        int(c.get("page_no") or 1)
+        for c in chunks
+        if table_mention_re.search(c.get("text") or "")
+    }
+    missing_tbl_pages = pages_mentioning_table - tbl_pages
+    is_local_mode = (ast_data.get("parser_mode") or "").lower() == "local"
+    pages_to_scan = sorted(set(blocks_by_page.keys()) if is_local_mode else missing_tbl_pages)
+    if pages_to_scan:
+        try:
+            with pymupdf.open(str(pdf_file)) as doc:
+                for pno in pages_to_scan:
+                    if pno < 1 or pno > len(doc):
+                        continue
+                    page = doc[pno - 1]
+                    if not hasattr(page, "find_tables"):
+                        continue
+                    page_odl_idxs = [i for i, t in enumerate(tables) if int(t.get("page_no") or 1) == pno]
+                    try:
+                        # Use line-based detection to verify overlapping ODL tables; fallback to text-vertical on missing pages
+                        strategy_sets = (
+                            [{}] if pno not in missing_tbl_pages else [{"vertical_strategy": "text", "horizontal_strategy": "lines"}]
+                        )
+                        for kwargs in strategy_sets:
+                            found = page.find_tables(**kwargs)
+                            for tbl in getattr(found, "tables", []) or []:
+                                built = _rows_to_md(tbl.extract() or [])
+                                if built is None:
+                                    continue
+                                md, pym_rows, pym_cells = built
+                                tb = tbl.bbox
+                                tbbox = (
+                                    [round(float(tb[0]), 2), round(float(tb[1]), 2), round(float(tb[2]), 2), round(float(tb[3]), 2)]
+                                    if tb
+                                    else None
+                                )
+                                if not _is_valid_table(md, tbbox):
+                                    continue
+
+                                if pno in missing_tbl_pages:
+                                    tables.append({
+                                        "markdown": md,
+                                        "page_no": pno,
+                                        "bbox": tbbox,
+                                        "section": f"Page {pno}",
+                                    })
+                                    page_odl_idxs.append(len(tables) - 1)
+                                elif tbbox:
+                                    for ti in page_odl_idxs:
+                                        ob = tables[ti].get("bbox")
+                                        if not (isinstance(ob, list) and len(ob) == 4):
+                                            continue
+                                        ov = max(
+                                            _bbox_overlap_ratio(tbbox, ob),
+                                            _bbox_overlap_ratio(ob, tbbox),
+                                        )
+                                        if ov > 0.35:
+                                            odl_rows, odl_cells = _table_md_counts(tables[ti].get("markdown") or "")
+                                            if pym_rows > odl_rows or (pym_rows == odl_rows and pym_cells > odl_cells):
+                                                old_md = tables[ti].get("markdown") or ""
+                                                cap_line = old_md.splitlines()[0] if old_md.startswith("**") else ""
+                                                tables[ti]["markdown"] = f"{cap_line}\n{md}" if cap_line else md
+                                                tables[ti]["bbox"] = tbbox
+                                            break
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+    # 2. Hyperlink injection: append real embedded PDF URI annotations per page
+    for pno, link_lines in sorted(links_by_page.items()):
+        link_block = f"[Embedded Links on Page {pno}]:\n" + "\n".join(f"- {ln}" for ln in link_lines)
+        page_chunks = [c for c in chunks if int(c.get("page_no") or 1) == pno]
+        if page_chunks:
+            target = page_chunks[-1]
+            if "[Embedded Links on Page" not in (target.get("text") or ""):
+                target["text"] = f"{target['text'].rstrip()}\n\n{link_block}"
+        else:
+            chunks.append(
+                {
+                    "chunk_index": len(chunks),
+                    "text": link_block,
+                    "page_no": pno,
+                    "bbox": [0.0, 0.0, 100.0, 100.0],
+                    "section": f"Page {pno} Links",
+                    "label": "pdf_links",
+                }
+            )
+
+    if recovered:
+        ast_data["coverage_guard_recovered"] = recovered
+    if links_by_page:
+        ast_data["embedded_links_count"] = sum(len(v) for v in links_by_page.values())
     return ast_data
 
 
@@ -566,6 +1144,133 @@ def _run_opendataloader(
     return "local"
 
 
+def _parse_with_pymupdf(pdf_file: Path) -> dict:
+    """Zero-dependency pure-Python fallback parser producing the canonical LitGraph AST."""
+    text_chunks: list[dict] = []
+    tables: list[dict] = []
+    figures: list[dict] = []
+    references: list[dict] = []
+    in_references = False
+    abstract_parts: list[str] = []
+    method_parts: list[str] = []
+    benchmark_parts: list[str] = []
+    finding_parts: list[str] = []
+    title = pdf_file.stem
+
+    with pymupdf.open(str(pdf_file)) as doc:
+        for page_idx, page in enumerate(doc, start=1):
+            blocks = page.get_text("blocks") or []
+            blocks.sort(key=lambda b: (round(float(b[1]), 1), round(float(b[0]), 1)))
+
+            if page_idx == 1 and blocks:
+                for b in blocks[:4]:
+                    cand = " ".join(str(b[4]).split()).strip()
+                    if 12 <= len(cand) <= 180 and not cand.lower().startswith("arxiv"):
+                        title = cand
+                        break
+
+            buf_text: list[str] = []
+            buf_boxes: list[list[float]] = []
+
+            def _flush_pymupdf() -> None:
+                if not buf_text:
+                    return
+                joined = "\n".join(buf_text).strip()
+                if len(joined) < 40:
+                    buf_text.clear()
+                    buf_boxes.clear()
+                    return
+                x0 = min(bb[0] for bb in buf_boxes)
+                y0 = min(bb[1] for bb in buf_boxes)
+                x1 = max(bb[2] for bb in buf_boxes)
+                y1 = max(bb[3] for bb in buf_boxes)
+                bbox = [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)]
+                for part in _split_oversized(joined, MAX_CHUNK_CHARS):
+                    text_chunks.append(
+                        {
+                            "chunk_index": len(text_chunks),
+                            "text": part,
+                            "page_no": page_idx,
+                            "bbox": bbox,
+                            "section": f"Page {page_idx}",
+                            "label": "pymupdf_block",
+                        }
+                    )
+                    if page_idx <= 2 and len(abstract_parts) < 3:
+                        abstract_parts.append(part[:320])
+                    if BENCHMARK_RE.search(part) and len(benchmark_parts) < 4:
+                        benchmark_parts.append(part[:300])
+                buf_text.clear()
+                buf_boxes.clear()
+
+            for b in blocks:
+                if len(b) < 7 or int(b[6]) != 0:
+                    continue
+                txt = str(b[4]).strip()
+                if not txt:
+                    continue
+                bbox = [round(float(b[0]), 2), round(float(b[1]), 2), round(float(b[2]), 2), round(float(b[3]), 2)]
+                first_line = txt.splitlines()[0].strip()
+                if REF_SECTION_RE.match(first_line):
+                    _flush_pymupdf()
+                    in_references = True
+                    continue
+                if in_references:
+                    references.append({"text": " ".join(txt.split())[:350], "page_no": page_idx})
+                    continue
+                if FIGURE_CAPTION_RE.match(first_line):
+                    figures.append({"caption": " ".join(txt.split())[:400], "page_no": page_idx, "bbox": bbox, "section": ""})
+                    continue
+                buf_text.append(txt)
+                buf_boxes.append(bbox)
+                if sum(len(x) for x in buf_text) >= TARGET_CHUNK_CHARS:
+                    _flush_pymupdf()
+
+            _flush_pymupdf()
+
+            if hasattr(page, "find_tables"):
+                try:
+                    found = page.find_tables()
+                    for tbl in getattr(found, "tables", []) or []:
+                        rows = tbl.extract() or []
+                        clean_rows = [
+                            [str(c or "").replace("\n", " ").replace("|", "\\|").strip() for c in r]
+                            for r in rows
+                            if r and any(str(c or "").strip() for c in r)
+                        ]
+                        if len(clean_rows) < 2:
+                            continue
+                        col_count = max(len(r) for r in clean_rows)
+                        norm = [r + [""] * (col_count - len(r)) for r in clean_rows]
+                        md = "\n".join([
+                            "| " + " | ".join(norm[0]) + " |",
+                            "| " + " | ".join(["---"] * col_count) + " |",
+                            *["| " + " | ".join(r) + " |" for r in norm[1:]],
+                        ])
+                        tb = tbl.bbox
+                        tbbox = [round(float(tb[0]), 2), round(float(tb[1]), 2), round(float(tb[2]), 2), round(float(tb[3]), 2)] if tb else []
+                        tables.append({"markdown": md, "page_no": page_idx, "bbox": tbbox, "section": f"Page {page_idx}"})
+                except Exception:
+                    pass
+
+    return {
+        "file_name": pdf_file.name,
+        "title": title,
+        "parser_mode": "pymupdf",
+        "text_chunks": text_chunks,
+        "tables": tables,
+        "figures": figures,
+        "references": references[:150],
+        "noise_blocks_dropped": 0,
+        "summary_card": {
+            "methodology": " ".join(method_parts)[:600],
+            "benchmarks": " ".join(benchmark_parts)[:600],
+            "key_findings": " ".join(finding_parts)[:600],
+            "findings": " ".join(abstract_parts)[:700],
+        },
+    }
+
+
 def parse_pdfs(
     pdf_paths: list[str | Path],
     *,
@@ -574,10 +1279,18 @@ def parse_pdfs(
     hybrid_mode: str = "auto",
     verbose: bool = True,
 ) -> list[Path]:
-    """Parse one or more PDFs in a single JVM batch and save canonical AST JSONs."""
+    """Parse one or more PDFs in a single JVM batch (or pure-Python PyMuPDF fallback) and save canonical AST JSONs."""
     ensure_dirs()
-    with timed_span("parser.check_java"):
-        _check_runtime()
+    resolved_mode = (mode or get_settings().parser_mode).lower().strip()
+    use_pymupdf = resolved_mode == "pymupdf"
+    if not use_pymupdf:
+        try:
+            with timed_span("parser.check_java"):
+                _check_runtime()
+        except RuntimeError as exc:
+            use_pymupdf = True
+            log_event("parser.java_missing_fallback", "pymupdf", error=str(exc), status="warn")
+            print(f"[Parser] {exc} Falling back to pure-Python PyMuPDF parser.", flush=True)
 
     staged: list[Path] = []
     heights_map: dict[str, dict[int, float]] = {}
@@ -600,8 +1313,32 @@ def parse_pdfs(
     if not staged:
         return []
 
-    resolved_mode = (mode or get_settings().parser_mode).lower().strip()
     out_files: list[Path] = []
+
+    if use_pymupdf:
+        for pdf_file in staged:
+            t_ast = time.perf_counter()
+            ast_data = _apply_coverage_guard_and_links(_parse_with_pymupdf(pdf_file), pdf_file)
+            out_file = DOCLING_CACHE / f"{pdf_file.stem}.json"
+            out_file.write_text(json.dumps(ast_data, indent=2, ensure_ascii=False), encoding="utf-8")
+            chunks = ast_data["text_chunks"]
+            tables = ast_data["tables"]
+            figs = ast_data["figures"]
+            log_event(
+                "parser.ast_built",
+                "ok",
+                file=pdf_file.name,
+                requested_mode=resolved_mode,
+                actual_mode="pymupdf",
+                pages=len(heights_map[pdf_file.name]),
+                chunks=len(chunks),
+                tables=len(tables),
+                figures=len(figs),
+                elapsed_ms=round((time.perf_counter() - t_ast) * 1000, 1),
+            )
+            print(f"Saved AST (pymupdf): {out_file.name} [{len(chunks)} chunks, {len(tables)} tables, {len(figs)} figures]", flush=True)
+            out_files.append(out_file)
+        return out_files
 
     with tempfile.TemporaryDirectory(prefix="litgraph_odl_") as tmp:
         tmp_dir = Path(tmp)
@@ -673,7 +1410,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Batch-parse PDFs with OpenDataLoader PDF")
     parser.add_argument("--pdf", action="append", dest="pdfs", help="Single PDF path (repeatable)")
     parser.add_argument("--pdfs", nargs="+", dest="pdf_list", help="Multiple PDF paths in one batch")
-    parser.add_argument("--mode", choices=["hybrid", "local"], default=None, help="Override parser mode")
+    parser.add_argument("--mode", choices=["hybrid", "local", "pymupdf"], default=None, help="Override parser mode")
     parser.add_argument("--hybrid-mode", choices=["auto", "full"], default="auto", help="Hybrid triage mode")
     parser.add_argument("--ocr", action="store_true", help="Force OCR in hybrid mode")
     parser.add_argument("--quiet", action="store_true", help="Suppress OpenDataLoader verbose logs")

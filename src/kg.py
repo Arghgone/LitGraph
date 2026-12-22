@@ -263,19 +263,48 @@ def extract_citations(data: dict) -> list[dict[str, Any]]:
     return sorted(refs_map.values(), key=lambda r: r["key"])
 
 
+def _norm_ref_text(text: str) -> str:
+    s = (text or "").lower()
+    s = s.replace("\u2013", "-").replace("\u2014", "-").replace("\u00ad", "")
+    s = re.sub(r"-\s+", "", s)  # rejoin line-break hyphenated words inside refs
+    s = re.sub(r"[^a-z0-9:\-\s]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def detect_internal_paper_citations(
     source_paper_id: str,
     source_data: dict,
     source_citations: list[dict[str, Any]],
     catalog: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
-    """Find verified (source_paper)-[:CITES_PAPER]->(target_paper) links per individual ref line."""
+    """Find verified (source_paper)-[:CITES_PAPER]->(target_paper) links per individual ref entry."""
     edges: list[dict[str, str]] = []
-    ref_lines = [
-        (r.get("text") or "").strip().lower()
+    raw_refs = [
+        (r.get("text") or "").strip()
         for r in (source_data.get("references") or [])
         if (r.get("text") or "").strip()
     ]
+    # Also scan chunks inside/after References sections when parsed references list is sparse
+    if len(raw_refs) < 5:
+        in_ref_tail = False
+        for c in source_data.get("text_chunks") or []:
+            sec = (c.get("section") or "").lower()
+            txt = (c.get("text") or "").strip()
+            if "reference" in sec or "bibliograph" in sec:
+                in_ref_tail = True
+            if in_ref_tail and txt:
+                raw_refs.append(txt)
+
+    # Split merged multi-citation blocks on "[12] " boundaries so matching stays per-entry
+    ref_lines: list[tuple[str, set[str]]] = []
+    for block in raw_refs:
+        parts = re.split(r"(?m)(?:^|\n)\s*\[\d+\]\s+", block)
+        for p in parts:
+            norm = _norm_ref_text(p)
+            if len(norm) >= 16:
+                toks = set(tokenize(norm, drop_stopwords=True))
+                ref_lines.append((norm, toks))
+
     cited_arxivs = {c["arxiv_id"] for c in source_citations if c.get("arxiv_id")}
 
     for target in catalog:
@@ -290,22 +319,32 @@ def detect_internal_paper_citations(
             continue
 
         # 2. High-precision title match against a SINGLE reference entry
-        t_title = (target.get("title") or "").strip().lower()
-        t_toks = {t for t in tokenize(t_title, drop_stopwords=True) if len(t) >= 4}
-        if len(t_toks) < 4 or not ref_lines:
+        raw_title = (target.get("title") or "").strip()
+        if not raw_title or re.match(r"^\s*arxiv:\s*\d", raw_title, re.I):
+            continue
+        t_norm = _norm_ref_text(raw_title)
+        t_toks = {t for t in tokenize(t_norm, drop_stopwords=True) if len(t) >= 4}
+        if len(t_toks) < 2 or not ref_lines:
             continue
 
-        matched_single = False
-        for line in ref_lines:
-            if len(t_title) >= 24 and t_title in line:
-                matched_single = True
+        phrases: list[str] = []
+        if len(t_norm) >= 18:
+            phrases.append(t_norm)
+        if ":" in raw_title:
+            main_part = _norm_ref_text(raw_title.split(":", 1)[0])
+            if len(main_part) >= 16 and main_part not in phrases:
+                phrases.append(main_part)
+
+        matched_via = ""
+        for norm_line, line_toks in ref_lines:
+            if any(ph in norm_line for ph in phrases):
+                matched_via = "title_phrase"
                 break
-            line_toks = set(tokenize(line, drop_stopwords=True))
-            if len(t_toks.intersection(line_toks)) / len(t_toks) >= 0.85:
-                matched_single = True
+            if len(t_toks) >= 4 and len(t_toks.intersection(line_toks)) / len(t_toks) >= 0.85:
+                matched_via = "title_overlap"
                 break
 
-        if matched_single:
-            edges.append({"target_id": t_pid, "via": "title_match"})
+        if matched_via:
+            edges.append({"target_id": t_pid, "via": matched_via})
 
     return edges

@@ -21,6 +21,14 @@ data/
 web/node_modules/
 web/.next/
 
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
 eval_pdfs/
 eval_data/
 run_holdout.py
+bench_e2e_v3.py
+bench_chaos_v3.py
+stress_pdfs/
+bench_rounds_v3.py

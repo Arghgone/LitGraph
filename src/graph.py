@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -33,12 +34,12 @@ UNICODE_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 def _embedder() -> TextEmbedding:
     model_name = get_settings().embedding_model
-    threads = min(4, max(1, (os.cpu_count() or 4) // 2))
+    threads = min(4, max(2, (os.cpu_count() or 4) // 2))
     with timed_span("embed.model_load", model=model_name, threads=threads):
         return TextEmbedding(model_name=model_name, threads=threads)
 
 
-def embed_texts(embedder: TextEmbedding, texts: list[str], *, batch_size: int = 8) -> list[list[float]]:
+def embed_texts(embedder: TextEmbedding, texts: list[str], *, batch_size: int = 16) -> list[list[float]]:
     if not texts:
         return []
     t0 = time.perf_counter()
@@ -98,10 +99,14 @@ class GraphBackend:
     def indexed_paper_ids(self) -> set[str]:
         raise NotImplementedError
 
+    def existing_embeddings_by_hash(self) -> dict[str, list[float]]:
+        """Return cached chunk text SHA-1 -> embedding vector when available."""
+        return {}
+
     def paper_catalog(self) -> list[dict]:
         raise NotImplementedError
 
-    def index_json(self, data: dict) -> None:
+    def index_json(self, data: dict, *, save: bool = True) -> None:
         raise NotImplementedError
 
     def retrieve_local(
@@ -128,6 +133,9 @@ class GraphBackend:
         return
 
     def clear_all(self) -> None:
+        raise NotImplementedError
+
+    def delete_paper(self, paper_id: str) -> None:
         raise NotImplementedError
 
     def close(self) -> None:
@@ -189,6 +197,14 @@ class Neo4jBackend(GraphBackend):
                     "DETACH DELETE n"
                 )
 
+    def delete_paper(self, paper_id: str) -> None:
+        with timed_span("neo4j.delete_paper", paper_id=paper_id):
+            with self.driver.session() as s:
+                for rel in ("CONTAINS", "HAS_TABLE", "HAS_FIGURE", "HAS_SUMMARY", "CITES"):
+                    s.run(f"MATCH (p:Paper {{id: $id}})-[:{rel}]->(n) DETACH DELETE n", id=paper_id)
+                s.run("MATCH (p:Paper {id: $id}) DETACH DELETE p", id=paper_id)
+                s.run("MATCH (n) WHERE (n:Concept OR n:CitationRef) AND NOT ()-->(n) DELETE n")
+
     def indexed_paper_ids(self) -> set[str]:
         with self.driver.session() as s:
             rows = s.run("MATCH (p:Paper) RETURN p.id AS id")
@@ -208,7 +224,7 @@ class Neo4jBackend(GraphBackend):
             )
             return [r.data() for r in rows]
 
-    def index_json(self, data: dict) -> None:
+    def index_json(self, data: dict, *, save: bool = True) -> None:
         file_name = data["file_name"]
         chunks = data.get("text_chunks") or []
         tables = data.get("tables") or []
@@ -978,12 +994,46 @@ class LocalBackend(GraphBackend):
             self.emb_path.unlink(missing_ok=True)
             self._rebuild_search_caches()
 
+    def delete_paper(self, paper_id: str) -> None:
+        with timed_span("local_store.delete_paper", paper_id=paper_id):
+            self.data["papers"].pop(paper_id, None)
+            keep_idxs = [i for i, c in enumerate(self.data["chunks"]) if c.get("paper_id") != paper_id]
+            self.data["chunks"] = [self.data["chunks"][i] for i in keep_idxs]
+            if keep_idxs and self._emb_raw.shape[0] > 0:
+                self._emb_raw = self._emb_raw[keep_idxs]
+            else:
+                self._emb_raw = np.empty((0, EMBED_DIM), dtype=np.float32)
+            self.data["tables"] = [t for t in self.data["tables"] if t.get("paper_id") != paper_id]
+            self.data["figures"] = [f for f in self.data["figures"] if f.get("paper_id") != paper_id]
+            (self.data.get("paper_concepts") or {}).pop(paper_id, None)
+            (self.data.get("paper_citations") or {}).pop(paper_id, None)
+            self.data["paper_links"] = [
+                lnk for lnk in (self.data.get("paper_links") or [])
+                if lnk.get("source") != paper_id and lnk.get("target") != paper_id
+            ]
+            self._save()
+            self._rebuild_search_caches()
+
     def init_schema(self) -> None:
         ensure_dirs()
         print("Local offline tri-index store ready (Neo4j not active).", flush=True)
 
     def indexed_paper_ids(self) -> set[str]:
         return set(self.data["papers"].keys())
+
+    def existing_embeddings_by_hash(self) -> dict[str, list[float]]:
+        chunks = self.data.get("chunks") or []
+        if not chunks or self._emb_raw.shape[0] != len(chunks):
+            return {}
+        out: dict[str, list[float]] = {}
+        for idx, c in enumerate(chunks):
+            txt = c.get("text") or ""
+            if not txt:
+                continue
+            h = hashlib.sha1(txt.encode("utf-8")).hexdigest()
+            if h not in out:
+                out[h] = self._emb_raw[idx].tolist()
+        return out
 
     def paper_catalog(self) -> list[dict]:
         return [
@@ -995,7 +1045,7 @@ class LocalBackend(GraphBackend):
             for pid, p in sorted(self.data["papers"].items())
         ]
 
-    def index_json(self, data: dict) -> None:
+    def index_json(self, data: dict, *, save: bool = True) -> None:
         file_name = data["file_name"]
         keep_idxs = [i for i, c in enumerate(self.data["chunks"]) if c.get("paper_id") != file_name]
         self.data["chunks"] = [self.data["chunks"][i] for i in keep_idxs]
@@ -1025,6 +1075,7 @@ class LocalBackend(GraphBackend):
                     "text": c["text"],
                     "page_no": int(c.get("page_no") or 1),
                     "bbox": c.get("bbox") or [],
+                    "bboxes": c.get("bboxes") or [],
                     "section": c.get("section") or "",
                 }
             )
@@ -1072,8 +1123,9 @@ class LocalBackend(GraphBackend):
             links.append({"source": file_name, "target": e["target_id"], "via": e["via"]})
         self.data["paper_links"] = links
 
-        self._save()
-        self._rebuild_search_caches()
+        if save:
+            self._save()
+            self._rebuild_search_caches()
         print(
             f"Indexed to local store: {file_name} "
             f"[{len(data.get('text_chunks') or [])} chunks, "
@@ -1133,6 +1185,7 @@ class LocalBackend(GraphBackend):
                     "text": c["text"],
                     "page_no": c["page_no"],
                     "bbox": c.get("bbox") or [],
+                    "bboxes": c.get("bboxes") or [],
                     "section": c.get("section") or "",
                     "paper_id": c["paper_id"],
                     "paper_title": paper.get("title") or c["paper_id"],
@@ -1398,6 +1451,9 @@ class LocalBackend(GraphBackend):
 
 def connect_backend() -> GraphBackend:
     s = get_settings()
+    if not s.use_neo4j:
+        log_event("backend.connect", "local_default", reason="use_neo4j_false")
+        return LocalBackend()
     if not (s.neo4j_uri and s.neo4j_user and s.neo4j_password):
         log_event("backend.connect", "local", reason="neo4j_env_unset")
         return LocalBackend()

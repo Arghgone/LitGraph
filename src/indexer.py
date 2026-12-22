@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 from src.graph import GraphBackend, _embedder, connect_backend, embed_texts
 from src.paths import DOCLING_CACHE, ensure_dirs
-from src.telemetry import timed_span
+from src.telemetry import log_event, timed_span
 
 
 class Neo4jIndexer:
@@ -30,18 +31,98 @@ class Neo4jIndexer:
             meta["chunks"] = len(chunks)
             meta["tables"] = len(data.get("tables") or [])
 
-            embed_inputs = []
-            for c in chunks:
-                sec = (c.get("section") or "").strip()
-                prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
-                embed_inputs.append(f"{prefix}{c['text']}")
+            existing_map = self.backend.existing_embeddings_by_hash()
+            embed_inputs: list[str] = []
+            missing_indices: list[int] = []
+            resolved_embeddings: list[list[float] | None] = [None] * len(chunks)
+            reused_count = 0
 
-            embeddings = embed_texts(self.embedder, embed_inputs)
-            for chunk, emb in zip(chunks, embeddings):
+            for idx, c in enumerate(chunks):
+                txt = c.get("text") or ""
+                h = hashlib.sha1(txt.encode("utf-8")).hexdigest()
+                cached_vec = existing_map.get(h)
+                if cached_vec is not None:
+                    resolved_embeddings[idx] = cached_vec
+                    reused_count += 1
+                else:
+                    sec = (c.get("section") or "").strip()
+                    prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
+                    embed_inputs.append(f"{prefix}{txt}")
+                    missing_indices.append(idx)
+
+            if embed_inputs:
+                new_vecs = embed_texts(self.embedder, embed_inputs)
+                for idx, vec in zip(missing_indices, new_vecs):
+                    resolved_embeddings[idx] = vec
+
+            for chunk, emb in zip(chunks, resolved_embeddings):
                 chunk["embedding"] = emb
+
+            meta["reused_embeddings"] = reused_count
+            meta["encoded_embeddings"] = len(embed_inputs)
+            log_event(
+                "indexer.embeddings",
+                "ok",
+                file=Path(json_path).name,
+                reused_embeddings=reused_count,
+                encoded_embeddings=len(embed_inputs),
+            )
 
             data["text_chunks"] = chunks
             self.backend.index_json(data)
+
+    def index_files(self, json_paths: list[str | Path]) -> int:
+        """Batch-embed all uncached chunks across multiple AST JSONs in one FastEmbed pass."""
+        if not json_paths:
+            return 0
+        existing_map = self.backend.existing_embeddings_by_hash()
+        docs: list[dict] = []
+        pending_texts: list[str] = []
+        pending_refs: list[tuple[int, int]] = []  # (doc_idx, chunk_idx)
+        reused_total = 0
+
+        for d_idx, jp in enumerate(json_paths):
+            data = json.loads(Path(jp).read_text(encoding="utf-8"))
+            title = (data.get("title") or data.get("file_name") or "").strip()
+            chunks = data.get("text_chunks") or []
+            for c_idx, c in enumerate(chunks):
+                txt = c.get("text") or ""
+                h = hashlib.sha1(txt.encode("utf-8")).hexdigest()
+                cached_vec = existing_map.get(h)
+                if cached_vec is not None:
+                    c["embedding"] = cached_vec
+                    reused_total += 1
+                else:
+                    sec = (c.get("section") or "").strip()
+                    prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
+                    pending_texts.append(f"{prefix}{txt}")
+                    pending_refs.append((d_idx, c_idx))
+            docs.append(data)
+
+        if pending_texts:
+            new_vecs = embed_texts(self.embedder, pending_texts, batch_size=16)
+            for (d_idx, c_idx), vec in zip(pending_refs, new_vecs):
+                docs[d_idx]["text_chunks"][c_idx]["embedding"] = vec
+
+        log_event(
+            "indexer.batch_embeddings",
+            "ok",
+            files=len(docs),
+            reused_embeddings=reused_total,
+            encoded_embeddings=len(pending_texts),
+        )
+
+        is_local = self.backend.name == "local"
+        for data in docs:
+            if is_local:
+                self.backend.index_json(data, save=False)
+            else:
+                self.backend.index_json(data)
+
+        if is_local and docs:
+            self.backend._save()
+            self.backend._rebuild_search_caches()
+        return len(docs)
 
     def sync_cache(self, *, force: bool = False) -> int:
         with timed_span("indexer.sync_cache", force=force, backend=self.backend.name) as meta:

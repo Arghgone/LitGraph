@@ -113,9 +113,35 @@ def _win_process_rss_mb() -> float | None:
     return None
 
 
+def _hidden_win_kwargs() -> dict:
+    if os.name != "nt":
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    return {
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+        "startupinfo": si,
+    }
+
+
 def snapshot_hw(*, include_gpu: bool = True) -> dict[str, Any]:
-    """Capture a lightweight RAM / process RSS / NVIDIA VRAM snapshot."""
+    """Capture a lightweight RAM / process RSS / power state / NVIDIA VRAM snapshot."""
     snap: dict[str, Any] = {}
+    try:
+        import psutil
+
+        batt = psutil.sensors_battery()
+        if batt is not None:
+            snap["power_plugged"] = bool(batt.power_plugged)
+            snap["battery_pct"] = round(float(batt.percent), 1)
+        else:
+            snap["power_plugged"] = None
+            snap["battery_pct"] = None
+    except Exception:
+        snap["power_plugged"] = None
+        snap["battery_pct"] = None
+
     if os.name == "nt":
         try:
             snap.update(_win_ram_snapshot())
@@ -138,6 +164,7 @@ def snapshot_hw(*, include_gpu: bool = True) -> dict[str, Any]:
                     stderr=subprocess.DEVNULL,
                     text=True,
                     timeout=2.5,
+                    **_hidden_win_kwargs(),
                 ).strip()
                 if out:
                     parts = [p.strip() for p in out.splitlines()[0].split(",")]
@@ -311,7 +338,7 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
     java_bin = shutil.which("java")
     if java_bin:
         try:
-            jv = subprocess.run([java_bin, "-version"], capture_output=True, text=True, timeout=5)
+            jv = subprocess.run([java_bin, "-version"], capture_output=True, text=True, timeout=5, **_hidden_win_kwargs())
             ver_line = ((jv.stderr or "") + "\n" + (jv.stdout or "")).strip().splitlines()[0]
             probe["runtimes"]["java"] = {"path": java_bin, "version": ver_line}
         except Exception as exc:
@@ -480,6 +507,12 @@ def _fmt_hw(hw: dict[str, Any] | None) -> str:
     if not hw:
         return ""
     bits = []
+    if hw.get("power_plugged") is True:
+        pct = hw.get("battery_pct")
+        bits.append(f"AC ({pct}%)" if pct is not None else "AC")
+    elif hw.get("power_plugged") is False:
+        pct = hw.get("battery_pct")
+        bits.append(f"Battery ({pct}%)" if pct is not None else "Battery")
     if "vram_used_mb" in hw and "vram_total_mb" in hw:
         bits.append(f"VRAM {hw['vram_used_mb']}/{hw['vram_total_mb']}MB")
     if "ram_used_mb" in hw and "ram_total_mb" in hw:

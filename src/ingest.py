@@ -45,9 +45,8 @@ def ingest_batch(
         try:
             with timed_span("ingest.init_schema", backend=indexer.backend.name):
                 indexer.init_schema()
-            for jp in json_paths:
-                print(f"[Ingest] Embedding & indexing {jp.name} -> {indexer.backend.name}...", flush=True)
-                indexer.index_json(str(jp))
+            print(f"[Ingest] Batch-embedding & indexing {len(json_paths)} file(s) -> {indexer.backend.name}...", flush=True)
+            indexer.index_files([str(jp) for jp in json_paths])
             total_meta["backend"] = indexer.backend.name
             total_meta["indexed"] = len(json_paths)
         finally:

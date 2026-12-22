@@ -113,6 +113,7 @@ class Settings:
     llm_threads: int
     llm_flash_attn: bool
     disable_thinking: bool
+    llm_idle_timeout_s: int
 
     # Embeddings & Retrieval
     embedding_model: str
@@ -129,7 +130,8 @@ class Settings:
     decompose_use_llm: bool
     reranker_max_per_page: int
 
-    # Neo4j (optional; LocalBackend used if unreachable/unset)
+    # Neo4j (optional; LocalBackend used by default when use_neo4j=False)
+    use_neo4j: bool
     neo4j_uri: str
     neo4j_user: str
     neo4j_password: str
@@ -185,19 +187,21 @@ def get_settings() -> Settings:
         llm_base_url=base_url,
         llm_model_name=os.getenv("PRIMARY_MODEL", default_model_name).strip(),
         llm_n_gpu_layers=_parse_int(os.getenv("LLM_GPU_LAYERS"), 99 if is_gpu else 0),
-        llm_ctx_size=_parse_int(os.getenv("LLM_CTX_SIZE"), 8192 if is_gpu else 4096),
+        llm_ctx_size=_parse_int(os.getenv("LLM_CTX_SIZE"), 10240 if is_gpu else 4096),
         llm_threads=_parse_int(os.getenv("LLM_THREADS"), default_threads),
         llm_flash_attn=_parse_bool(os.getenv("LLM_FLASH_ATTN"), default=is_gpu),
         disable_thinking=_parse_bool(os.getenv("LLM_DISABLE_THINKING"), default=True),
+        llm_idle_timeout_s=max(0, _parse_int(os.getenv("LLM_IDLE_TIMEOUT_S"), 300)),
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip(),
         top_k=_parse_int(os.getenv("RETRIEVAL_TOP_K"), 6 if is_gpu else 3),
         max_context_chars=_parse_int(os.getenv("MAX_CONTEXT_CHARS"), 14000 if is_gpu else 5500),
         reranker_enabled=_parse_bool(os.getenv("RERANKER_ENABLED"), default=True),
         reranker_model=os.getenv("RERANKER_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2").strip() or "Xenova/ms-marco-MiniLM-L-6-v2",
-        reranker_candidate_pool=_parse_int(os.getenv("RERANKER_CANDIDATE_POOL"), 18 if is_gpu else 10),
+        reranker_candidate_pool=_parse_int(os.getenv("RERANKER_CANDIDATE_POOL"), 10),
         decompose_enabled=_parse_bool(os.getenv("DECOMPOSE_ENABLED"), default=True),
         decompose_use_llm=_parse_bool(os.getenv("DECOMPOSE_USE_LLM"), default=False),
         reranker_max_per_page=max(1, _parse_int(os.getenv("RERANKER_MAX_PER_PAGE"), 2)),
+        use_neo4j=_parse_bool(os.getenv("USE_NEO4J"), default=False),
         neo4j_uri=os.getenv("NEO4J_URI", "").strip(),
         neo4j_user=os.getenv("NEO4J_USER", "").strip(),
         neo4j_password=os.getenv("NEO4J_PASSWORD", "").strip(),

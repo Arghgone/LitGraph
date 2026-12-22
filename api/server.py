@@ -1,0 +1,959 @@
+"""FastAPI SSE backend for LitGraph v3.0 (chat streaming, live ingest, PDF serving, KG API)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.config import get_settings
+from src.hybrid_manager import (
+    is_hybrid_server_online,
+    start_hybrid_server,
+    stop_hybrid_server,
+)
+from src.indexer import Neo4jIndexer
+from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
+from src.retriever import LitGraphRetriever
+from src.server_manager import (
+    evict_for_ingestion,
+    is_server_online,
+    resume_after_ingestion,
+    start_llm_server,
+    stop_llm_server,
+)
+from src.synthesizer import LitGraphSynthesizer
+from src.telemetry import (
+    append_raw_log,
+    build_markdown_report,
+    clear_logs,
+    log_event,
+    new_run_id,
+    run_probe,
+    save_report,
+    set_run_id,
+    timed_span,
+)
+
+SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
+
+
+def _hidden_win_kwargs() -> dict[str, Any]:
+    if os.name != "nt":
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    return {
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+        "startupinfo": si,
+    }
+
+
+def _dedupe_provenance_records(records: list[dict[str, Any]], *, max_items: int = 6) -> list[dict[str, Any]]:
+    """Deduplicate provenance sources by (paper_id, page_no) and cap displayed count to <= max_items."""
+    seen: set[tuple[str, int]] = set()
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        pid = str(rec.get("paper_id") or "")
+        pno = int(rec.get("page_no") or 1)
+        key = (pid, pno)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rec)
+        if len(out) >= max_items:
+            break
+    return out
+
+
+class LocateBBoxRequest(BaseModel):
+    page_no: int = Field(default=1, ge=1)
+    snippet: str = Field(default="")
+    fallback_bbox: list[float] | None = None
+
+
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+class AppState:
+    def __init__(self) -> None:
+        self.retriever: LitGraphRetriever | None = None
+        self.synthesizer: LitGraphSynthesizer | None = None
+        self.store_lock = asyncio.Lock()
+        self.llm_lock = asyncio.Lock()
+        self.last_llm_activity: float = time.time()
+        self.active_requests: int = 0
+
+
+state = AppState()
+
+
+async def _llm_idle_watchdog() -> None:
+    while True:
+        await asyncio.sleep(30)
+        try:
+            s = get_settings()
+            if s.llm_idle_timeout_s <= 0:
+                continue
+            if state.active_requests > 0:
+                continue
+            idle_s = time.time() - state.last_llm_activity
+            if idle_s >= s.llm_idle_timeout_s and await asyncio.to_thread(is_server_online):
+                await asyncio.to_thread(stop_llm_server)
+                log_event(
+                    "api.llm_idle_evict",
+                    "ok",
+                    idle_s=round(idle_s, 1),
+                    timeout_s=s.llm_idle_timeout_s,
+                )
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            log_event("api.llm_idle_evict", "error", error=f"{type(exc).__name__}: {exc}", status="warn")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ensure_dirs()
+    t0 = time.perf_counter()
+    state.retriever = LitGraphRetriever()
+    state.synthesizer = LitGraphSynthesizer()
+    state.last_llm_activity = time.time()
+    watchdog = asyncio.create_task(_llm_idle_watchdog())
+    log_event(
+        "api.startup",
+        "ok",
+        backend=state.retriever.store_name,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
+    try:
+        yield
+    finally:
+        watchdog.cancel()
+        try:
+            await watchdog
+        except (asyncio.CancelledError, Exception):
+            pass
+        if state.retriever is not None:
+            try:
+                state.retriever.backend.close()
+            except Exception:
+                pass
+
+
+app = FastAPI(title="LitGraph API", version="3.0.0-alpha", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8501",
+        "http://127.0.0.1:8501",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _require_services() -> tuple[LitGraphRetriever, LitGraphSynthesizer]:
+    if state.retriever is None or state.synthesizer is None:
+        raise HTTPException(status_code=503, detail="LitGraph services are still initializing.")
+    return state.retriever, state.synthesizer
+
+
+def _list_corpus_items() -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for pdf in sorted(RAW_PDFS.glob("*.pdf")):
+        cache_path = DOCLING_CACHE / f"{pdf.stem}.json"
+        meta: dict[str, Any] = {
+            "paper_id": pdf.name,
+            "title": pdf.stem,
+            "size_mb": round(pdf.stat().st_size / (1024 ** 2), 2),
+            "parser_mode": "unparsed",
+            "chunks": 0,
+            "tables": 0,
+            "figures": 0,
+            "cached": cache_path.exists(),
+        }
+        if cache_path.exists():
+            try:
+                d = json.loads(cache_path.read_text(encoding="utf-8"))
+                meta["title"] = d.get("title") or pdf.stem
+                meta["parser_mode"] = d.get("parser_mode") or "unknown"
+                meta["chunks"] = len(d.get("text_chunks") or [])
+                meta["tables"] = len(d.get("tables") or [])
+                meta["figures"] = len(d.get("figures") or [])
+            except Exception:
+                pass
+        items.append(meta)
+    return items
+
+
+class ChatRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    top_k: int | None = Field(default=None, ge=1, le=12)
+    max_context_chars: int | None = Field(default=None, ge=2000, le=28000)
+    temperature: float = Field(default=0.15, ge=0.0, le=1.0)
+    rerank: bool | None = None
+    decompose: bool | None = None
+    disable_thinking: bool | None = None
+    history: list[dict[str, str]] = Field(default_factory=list)
+    active_paper_ids: list[str] = Field(default_factory=list)
+
+
+FOLLOWUP_ANAPHORA_RE = re.compile(
+    r"\b(it|its|this|that|they|them|their|the\s+(?:pdf|paper|doc|document|file))\b",
+    re.I,
+)
+CITED_PDF_RE = re.compile(r"([A-Za-z0-9._\-]+\.pdf)", re.I)
+
+
+def _infer_followup_scope(req: ChatRequest, all_papers: set[str]) -> list[str]:
+    """Infer target paper(s) for follow-up/anaphoric queries when none is explicitly named."""
+    q = req.query.strip()
+    is_followup = bool(FOLLOWUP_ANAPHORA_RE.search(q)) or len(q.split()) <= 5
+    if not is_followup:
+        return []
+    # Check the immediately preceding assistant turn FIRST so hard topic pivots stick
+    for turn in reversed(req.history[-6:]):
+        if turn.get("role") == "assistant":
+            cited = CITED_PDF_RE.findall(turn.get("content") or "")
+            resolved = []
+            for name in cited:
+                for pid in all_papers:
+                    if pid.lower() == name.lower() and pid not in resolved:
+                        resolved.append(pid)
+            if resolved:
+                return resolved[:2]
+            break
+    if req.active_paper_ids:
+        return [pid for pid in req.active_paper_ids if pid in all_papers]
+    return []
+
+
+class HybridActionRequest(BaseModel):
+    ocr: bool = False
+    reload_llm: bool = True
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    return {"ok": True}
+
+
+@app.get("/api/status")
+def get_status() -> dict[str, Any]:
+    retriever, _ = _require_services()
+    s = get_settings()
+    corpus = _list_corpus_items()
+    return {
+        "profile": s.profile,
+        "has_gpu": s.has_gpu,
+        "vram_mb": s.vram_mb,
+        "parser_mode": s.parser_mode,
+        "vram_swap": s.vram_swap,
+        "use_neo4j": s.use_neo4j,
+        "llm_idle_timeout_s": s.llm_idle_timeout_s,
+        "store": retriever.store_name,
+        "llm_online": is_server_online(),
+        "llm_model": s.llm_model_name,
+        "hybrid_warm_online": is_hybrid_server_online(),
+        "corpus_count": len(corpus),
+        "defaults": {
+            "top_k": s.top_k,
+            "max_context_chars": s.max_context_chars,
+            "disable_thinking": s.disable_thinking,
+            "reranker_enabled": s.reranker_enabled,
+            "reranker_model": s.reranker_model,
+            "decompose_enabled": s.decompose_enabled,
+            "hybrid_warm_idle_s": s.hybrid_warm_idle_s,
+        },
+    }
+
+
+@app.get("/api/corpus")
+def get_corpus() -> dict[str, Any]:
+    retriever, _ = _require_services()
+    return {
+        "store": retriever.store_name,
+        "papers": _list_corpus_items(),
+    }
+
+
+@app.delete("/api/corpus")
+async def wipe_corpus() -> dict[str, Any]:
+    retriever, _ = _require_services()
+    async with state.store_lock:
+        rid = new_run_id("clear_corpus")
+        set_run_id(rid)
+        removed_files = 0
+        for folder in (RAW_PDFS, DOCLING_CACHE):
+            for fp in folder.glob("*"):
+                if fp.is_file():
+                    fp.unlink(missing_ok=True)
+                    removed_files += 1
+        await asyncio.to_thread(retriever.backend.clear_all)
+        await asyncio.to_thread(retriever.reload_store)
+        log_event("api.clear_corpus", "ok", run_id=rid, backend=retriever.store_name, removed_files=removed_files)
+    return {"ok": True, "removed_files": removed_files, "store": retriever.store_name}
+
+
+@app.delete("/api/corpus/{paper_id}")
+async def delete_corpus_item(paper_id: str) -> dict[str, Any]:
+    retriever, _ = _require_services()
+    safe_name = Path(paper_id).name
+    if not safe_name.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail=f"Invalid paper_id: {safe_name}")
+    async with state.store_lock:
+        rid = new_run_id("delete_paper")
+        set_run_id(rid)
+        pdf_path = (RAW_PDFS / safe_name).resolve()
+        if pdf_path.parent == RAW_PDFS.resolve():
+            pdf_path.unlink(missing_ok=True)
+        cache_path = (DOCLING_CACHE / f"{Path(safe_name).stem}.json").resolve()
+        if cache_path.parent == DOCLING_CACHE.resolve():
+            cache_path.unlink(missing_ok=True)
+        await asyncio.to_thread(retriever.backend.delete_paper, safe_name)
+        await asyncio.to_thread(retriever.reload_store)
+        log_event("api.delete_paper", "ok", run_id=rid, paper_id=safe_name, backend=retriever.store_name)
+    return {"ok": True, "deleted": safe_name, "store": retriever.store_name}
+
+
+@app.api_route("/api/pdfs/{paper_id}", methods=["GET", "HEAD"])
+def serve_pdf(paper_id: str) -> FileResponse:
+    safe_name = Path(paper_id).name
+    target = (RAW_PDFS / safe_name).resolve()
+    if target.parent != RAW_PDFS.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
+        raise HTTPException(status_code=404, detail=f"PDF not found: {safe_name}")
+    return FileResponse(path=str(target), media_type="application/pdf", filename=safe_name)
+
+
+@app.post("/api/pdf/{paper_id}/locate")
+def locate_pdf_snippet(paper_id: str, req: LocateBBoxRequest) -> dict[str, Any]:
+    """Locate the tightest line/row bbox for a cited snippet on a PDF page using PyMuPDF."""
+    import pymupdf
+
+    safe_name = Path(paper_id).name
+    target = (RAW_PDFS / safe_name).resolve()
+    fallback = req.fallback_bbox if (isinstance(req.fallback_bbox, list) and len(req.fallback_bbox) == 4) else None
+    if target.parent != RAW_PDFS.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
+        return {"bbox": fallback, "exact": False, "page_no": req.page_no}
+
+    snippet = re.sub(r"\[[^\[\]]+?\.pdf,\s*Page\s+\d+\]", " ", req.snippet or "", flags=re.I)
+    snippet = re.sub(r"[*_`#>\[\]()]+", " ", snippet)
+    snippet = re.sub(r"\s+", " ", snippet).strip()
+    if not snippet:
+        return {"bbox": fallback, "exact": False, "page_no": req.page_no}
+
+    try:
+        with pymupdf.open(str(target)) as doc:
+            pno = max(1, min(int(req.page_no), len(doc)))
+            page = doc[pno - 1]
+
+            # 1. Build high-signal exact phrases (URLs, emails, quoted terms, proper names, numbers, 2-4 word spans)
+            phrases: list[str] = []
+            seen_ph: set[str] = set()
+
+            def _add_ph(p: str) -> None:
+                p_clean = re.sub(r"\s+", " ", p).strip(" ,.;:")
+                if len(p_clean) >= 4 and p_clean.lower() not in seen_ph:
+                    seen_ph.add(p_clean.lower())
+                    phrases.append(p_clean)
+
+            # Highest priority: URLs (full + host/domain stem for PDF line-break resilience)
+            for u in re.findall(r"https?://[^\s\)\]>\"',;]+", snippet, flags=re.I):
+                u_clean = u.rstrip(".,;:)")
+                _add_ph(u_clean)
+                host = re.sub(r"^https?://", "", u_clean, flags=re.I).split("/", 1)[0]
+                if len(host) >= 5:
+                    _add_ph(host)
+            for dom in re.findall(r"\b[a-z0-9\-]+\.(?:vercel\.app|github\.com|huggingface\.co|edu|org|io|ai|com)\b", snippet, flags=re.I):
+                _add_ph(dom)
+            # Emails
+            for em in re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", snippet):
+                _add_ph(em)
+            # Quoted terms
+            for qt in re.findall(r'["“]([^"”]{3,60})["”]', snippet):
+                _add_ph(qt)
+            # Proper names / multi-word capitalized phrases
+            for nm in re.findall(r"\b[A-Z][a-zA-Z0-9]+\s+[A-Z][a-zA-Z0-9]+\b", snippet):
+                _add_ph(nm)
+            words = [w for w in snippet.split() if len(w) >= 2]
+            for span_n in (4, 3, 2):
+                for i in range(0, max(0, len(words) - span_n + 1)):
+                    ph = " ".join(words[i : i + span_n])
+                    if any(ch.isupper() or ch.isdigit() or "@" in ch for ch in ph):
+                        _add_ph(ph)
+                    if len(phrases) >= 28:
+                        break
+                if len(phrases) >= 28:
+                    break
+            for num in re.findall(r"\b\d+(?:[.,]\d+)?%?\b", snippet):
+                if len(num) >= 2:
+                    _add_ph(num)
+
+            hit_rects: list[list[float]] = []
+            for ph in phrases:
+                rects = page.search_for(ph) or []
+                for r in rects[:3]:
+                    hit_rects.append([float(r.x0), float(r.y0), float(r.x1), float(r.y1)])
+                # Lock onto the very first exact URL/email hit band immediately
+                if hit_rects and ("@" in ph or "http" in ph.lower() or "." in ph and len(ph) >= 8):
+                    break
+                if len(hit_rects) >= 12:
+                    break
+
+            if hit_rects:
+                # Cluster rects within 60 pt vertically and pick the densest band
+                best_cluster: list[list[float]] = []
+                for anchor in hit_rects:
+                    ay = (anchor[1] + anchor[3]) / 2.0
+                    cluster = [rc for rc in hit_rects if abs(((rc[1] + rc[3]) / 2.0) - ay) <= 60.0]
+                    if len(cluster) > len(best_cluster):
+                        best_cluster = cluster
+                x0 = min(r[0] for r in best_cluster) - 3.0
+                y0 = min(r[1] for r in best_cluster) - 2.0
+                x1 = max(r[2] for r in best_cluster) + 3.0
+                y1 = max(r[3] for r in best_cluster) + 2.0
+                if (y1 - y0) > 140.0:
+                    mid = (y0 + y1) / 2.0
+                    y0, y1 = max(0.0, mid - 70.0), mid + 70.0
+                return {
+                    "bbox": [round(max(0.0, x0), 2), round(max(0.0, y0), 2), round(x1, 2), round(y1, 2)],
+                    "exact": True,
+                    "page_no": pno,
+                }
+
+            # 2. Fallback: score PyMuPDF text lines by token overlap with snippet
+            stop = {"the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "has", "have", "page"}
+            q_toks = {t for t in re.findall(r"[a-z0-9@._\-]{2,}", snippet.lower()) if t not in stop}
+            lines: list[tuple[int, list[float]]] = []
+            for blk in (page.get_text("dict").get("blocks") or []):
+                if blk.get("type") != 0:
+                    continue
+                for ln in blk.get("lines") or []:
+                    bb = list(ln.get("bbox") or [])
+                    if len(bb) != 4:
+                        continue
+                    txt = " ".join(sp.get("text") or "" for sp in (ln.get("spans") or []))
+                    l_toks = set(re.findall(r"[a-z0-9@._\-]{2,}", txt.lower()))
+                    ov = len(q_toks & l_toks)
+                    if ov > 0:
+                        lines.append((ov, [float(v) for v in bb]))
+
+            if lines:
+                lines.sort(key=lambda x: (-x[0], x[1][1]))
+                top_ov, anchor = lines[0]
+                ay = (anchor[1] + anchor[3]) / 2.0
+                picked = [
+                    bb for ov, bb in lines
+                    if ov >= max(1, top_ov - 1) and abs(((bb[1] + bb[3]) / 2.0) - ay) <= 50.0
+                ]
+                x0 = min(r[0] for r in picked) - 3.0
+                y0 = min(r[1] for r in picked) - 2.0
+                x1 = max(r[2] for r in picked) + 3.0
+                y1 = max(r[3] for r in picked) + 2.0
+                if (y1 - y0) > 140.0:
+                    y1 = y0 + 140.0
+                return {
+                    "bbox": [round(max(0.0, x0), 2), round(max(0.0, y0), 2), round(x1, 2), round(y1, 2)],
+                    "exact": False,
+                    "page_no": pno,
+                }
+    except Exception:
+        pass
+
+    return {"bbox": fallback, "exact": False, "page_no": req.page_no}
+
+
+@app.get("/api/graph")
+def get_knowledge_graph(min_shared: int = Query(default=2, ge=1, le=10)) -> dict[str, Any]:
+    retriever, _ = _require_services()
+    catalog = retriever.backend.paper_catalog()
+    snap = retriever.backend.graph_snapshot(min_shared=min_shared)
+
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+    seen_nodes: set[str] = set()
+
+    for entry in catalog:
+        pid = entry["paper_id"]
+        nid = f"paper::{pid}"
+        seen_nodes.add(nid)
+        nodes.append(
+            {
+                "id": nid,
+                "type": "paper",
+                "label": pid,
+                "title": entry.get("title") or pid,
+                "paper_id": pid,
+            }
+        )
+
+    for c in snap.get("shared_concepts") or []:
+        cid = f"concept::{c['kind']}::{c['name'].lower()}"
+        if cid not in seen_nodes:
+            seen_nodes.add(cid)
+            nodes.append(
+                {
+                    "id": cid,
+                    "type": "concept",
+                    "kind": c["kind"],
+                    "label": c["name"],
+                    "paper_count": len(c.get("papers") or []),
+                }
+            )
+        for pid in c.get("papers") or []:
+            edges.append({"source": f"paper::{pid}", "target": cid, "type": "USES_CONCEPT", "label": c["kind"]})
+
+    for r in snap.get("shared_citations") or []:
+        rid = f"citation::{r['key']}"
+        if rid not in seen_nodes:
+            seen_nodes.add(rid)
+            nodes.append(
+                {
+                    "id": rid,
+                    "type": "citation",
+                    "label": r["label"],
+                    "paper_count": len(r.get("papers") or []),
+                }
+            )
+        for pid in r.get("papers") or []:
+            edges.append({"source": f"paper::{pid}", "target": rid, "type": "CITES_REF", "label": "cites"})
+
+    for dc in snap.get("direct_citations") or []:
+        edges.append(
+            {
+                "source": f"paper::{dc['source']}",
+                "target": f"paper::{dc['target']}",
+                "type": "CITES_PAPER",
+                "label": dc.get("via") or "cites",
+            }
+        )
+
+    return {
+        "store": retriever.store_name,
+        "stats": {
+            "papers": len(catalog),
+            "shared_concepts": len(snap.get("shared_concepts") or []),
+            "shared_citations": len(snap.get("shared_citations") or []),
+            "direct_citations": len(snap.get("direct_citations") or []),
+            "nodes": len(nodes),
+            "edges": len(edges),
+        },
+        "nodes": nodes,
+        "edges": edges,
+        "raw": snap,
+    }
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest) -> StreamingResponse:
+    retriever, synthesizer = _require_services()
+    settings = get_settings()
+    run_id = new_run_id("query")
+    set_run_id(run_id)
+
+    async def event_gen():
+        t_q = time.perf_counter()
+        state.active_requests += 1
+        state.last_llm_activity = time.time()
+        try:
+            async with state.llm_lock:
+                # Ensure clean GPU VRAM before LLM inference
+                if is_hybrid_server_online() and settings.vram_swap:
+                    yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
+                    await asyncio.to_thread(stop_hybrid_server)
+                if not await asyncio.to_thread(is_server_online):
+                    yield _sse("status", {"message": "Starting local LLM server..."})
+                    ok = await asyncio.to_thread(start_llm_server, 45)
+                    if not ok:
+                        yield _sse("error", {"message": "Local LLM server failed to start."})
+                        return
+
+                t_ret = time.perf_counter()
+                all_papers = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
+                scope_ids = _infer_followup_scope(req, all_papers)
+                payload = await asyncio.to_thread(
+                    lambda: retriever.retrieve(
+                        req.query,
+                        req.top_k,
+                        rerank=req.rerank,
+                        decompose=req.decompose,
+                        active_paper_ids=scope_ids or None,
+                    )
+                )
+                ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
+
+                yield _sse(
+                    "meta",
+                    {
+                        "run_id": run_id,
+                        "store": retriever.store_name,
+                        "mode": payload.get("mode"),
+                        "mentioned": payload.get("mentioned") or [],
+                        "inferred": payload.get("inferred") or [],
+                        "sub_queries": payload.get("sub_queries") or [],
+                        "retrieval_ms": ret_ms,
+                        "records": _dedupe_provenance_records(payload.get("records") or [], max_items=6),
+                    },
+                )
+
+                # Stream tokens from worker thread without blocking asyncio loop
+                loop = asyncio.get_running_loop()
+                token_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+                def _producer() -> None:
+                    try:
+                        for piece in synthesizer.stream_response(
+                            payload,
+                            max_context_chars=req.max_context_chars,
+                            disable_thinking=req.disable_thinking,
+                            temperature=req.temperature,
+                            history=req.history[-6:],
+                        ):
+                            loop.call_soon_threadsafe(token_queue.put_nowait, ("token", piece))
+                        loop.call_soon_threadsafe(token_queue.put_nowait, ("eof", None))
+                    except Exception as exc:
+                        loop.call_soon_threadsafe(token_queue.put_nowait, ("error", str(exc)))
+
+                threading.Thread(target=_producer, daemon=True).start()
+
+                total_chars = 0
+                while True:
+                    kind, val = await token_queue.get()
+                    if kind == "token":
+                        total_chars += len(val)
+                        state.last_llm_activity = time.time()
+                        yield _sse("token", {"text": val})
+                    elif kind == "error":
+                        yield _sse("error", {"message": val})
+                        return
+                    else:
+                        break
+
+                elapsed_ms = round((time.perf_counter() - t_q) * 1000, 1)
+                log_event(
+                    "api.query_complete",
+                    "ok",
+                    run_id=run_id,
+                    retrieval_ms=ret_ms,
+                    elapsed_ms=elapsed_ms,
+                    store=retriever.store_name,
+                    mode=payload.get("mode"),
+                    hits=len(payload.get("records") or []),
+                )
+                await asyncio.to_thread(save_report)
+                yield _sse("done", {"run_id": run_id, "elapsed_ms": elapsed_ms, "total_chars": total_chars})
+        except Exception as exc:
+            yield _sse("error", {"message": f"{type(exc).__name__}: {exc}"})
+        finally:
+            state.active_requests = max(0, state.active_requests - 1)
+            state.last_llm_activity = time.time()
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@app.post("/api/ingest/stream")
+async def ingest_stream(
+    files: list[UploadFile] = File(...),
+    mode: str = Form(default="auto"),
+    hybrid_mode: str = Form(default="auto"),
+    ocr: bool = Form(default=False),
+    vram_swap: bool | None = Form(default=None),
+    keep_hybrid_warm: bool = Form(default=False),
+    verbose: bool = Form(default=True),
+) -> StreamingResponse:
+    retriever, _ = _require_services()
+    settings = get_settings()
+
+    # Validate & persist uploads BEFORE smart triage & returning StreamingResponse
+    saved_paths: list[Path] = []
+    file_meta: list[dict[str, Any]] = []
+    rejected: list[str] = []
+    for uf in files:
+        safe_name = Path(uf.filename or "document.pdf").name
+        if not safe_name.lower().endswith(".pdf"):
+            rejected.append(f"{safe_name}: not a .pdf")
+            continue
+        raw = await uf.read()
+        if not raw or len(raw) < 5 or not raw[:1024].lstrip().startswith(b"%PDF-"):
+            rejected.append(f"{safe_name}: empty or invalid PDF header")
+            continue
+        dest = RAW_PDFS / safe_name
+        dest.write_bytes(raw)
+        saved_paths.append(dest)
+        file_meta.append({"name": safe_name, "size_mb": round(len(raw) / (1024 ** 2), 2)})
+
+    if not saved_paths:
+        detail = "No valid PDF files provided." + (f" Rejected: {'; '.join(rejected)}" if rejected else "")
+        raise HTTPException(status_code=400, detail=detail)
+
+    if mode == "auto":
+        # Smart born-digital vs scanned triage (~20ms): keep LLM alive for clean text PDFs
+        from src.parser import _inspect_pdf
+
+        has_scanned = False
+        for sp in saved_paths:
+            try:
+                _, st_info = _inspect_pdf(sp)
+            except Exception as exc:
+                sp.unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail=f"Corrupt or unreadable PDF '{sp.name}': {exc}") from exc
+            if st_info.get("likely_scanned_pages", 0) > 0:
+                has_scanned = True
+                break
+        resolved_mode = "hybrid" if has_scanned else "local"
+    else:
+        resolved_mode = mode.lower().strip()
+
+    if resolved_mode not in {"local", "hybrid", "pymupdf"}:
+        raise HTTPException(status_code=400, detail=f"Invalid parser mode: {mode}")
+
+    should_swap = (settings.vram_swap and resolved_mode == "hybrid") if vram_swap is None else (vram_swap and resolved_mode == "hybrid")
+
+    run_id = new_run_id("upload")
+    set_run_id(run_id)
+
+    async def event_gen():
+        t_batch = time.perf_counter()
+        recent_lines: deque[str] = deque(maxlen=80)
+
+        def _stamp(msg: str) -> str:
+            line = f"[+{time.perf_counter() - t_batch:6.2f}s] {msg}"
+            recent_lines.append(line)
+            append_raw_log(run_id, line)
+            return line
+
+        async with state.store_lock:
+            log_event(
+                "api.upload_start",
+                "ok",
+                run_id=run_id,
+                include_hw=True,
+                files=file_meta,
+                parser_mode=resolved_mode,
+                hybrid_mode=hybrid_mode,
+                ocr=ocr,
+                vram_swap=should_swap,
+                keep_hybrid_warm=keep_hybrid_warm,
+            )
+            yield _sse("log", {"line": _stamp(f"Run ID: {run_id} | mode={resolved_mode} | swap={should_swap} | warm={keep_hybrid_warm}")})
+
+            did_evict = False
+            if should_swap:
+                yield _sse("log", {"line": _stamp("Evicting llama-server from VRAM...")})
+                did_evict = await asyncio.to_thread(evict_for_ingestion, force=True)
+                yield _sse("log", {"line": _stamp("llama-server stopped." if did_evict else "VRAM eviction skipped.")})
+
+            if resolved_mode == "hybrid" and keep_hybrid_warm:
+                yield _sse("log", {"line": _stamp("Ensuring warm HybridServer daemon is online...")})
+                warm_url = await asyncio.to_thread(start_hybrid_server, do_ocr=ocr)
+                yield _sse("log", {"line": _stamp(f"Warm HybridServer ready at {warm_url}" if warm_url else "Warm daemon unavailable; falling back to per-batch server.")})
+
+            cmd = [
+                sys.executable,
+                "-u",
+                "-m",
+                "src.ingest",
+                "--pdfs",
+                *[str(p) for p in saved_paths],
+                "--mode",
+                resolved_mode,
+                "--hybrid-mode",
+                hybrid_mode,
+                "--run-id",
+                run_id,
+            ]
+            if ocr and resolved_mode == "hybrid":
+                cmd.append("--ocr")
+            if not verbose:
+                cmd.append("--quiet")
+
+            child_env = os.environ.copy()
+            child_env["PYTHONUNBUFFERED"] = "1"
+            child_env["PYTHONIOENCODING"] = "utf-8"
+            child_env["LITGRAPH_RUN_ID"] = run_id
+
+            loop = asyncio.get_running_loop()
+            line_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+            def _run_subprocess() -> None:
+                try:
+                    with timed_span("api.ingest_subprocess", run_id=run_id, include_hw=True) as sub_meta:
+                        proc = subprocess.Popen(
+                            cmd,
+                            cwd=str(ROOT),
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            env=child_env,
+                            bufsize=1,
+                            **_hidden_win_kwargs(),
+                        )
+                        assert proc.stdout is not None
+                        for raw_line in proc.stdout:
+                            clean = raw_line.rstrip("\r\n")
+                            if clean:
+                                loop.call_soon_threadsafe(line_queue.put_nowait, ("line", clean))
+                        proc.wait()
+                        sub_meta["returncode"] = proc.returncode
+                        loop.call_soon_threadsafe(line_queue.put_nowait, ("rc", proc.returncode))
+                except Exception as exc:
+                    loop.call_soon_threadsafe(line_queue.put_nowait, ("err", str(exc)))
+
+            threading.Thread(target=_run_subprocess, daemon=True).start()
+
+            rc = 0
+            while True:
+                kind, val = await line_queue.get()
+                if kind == "line":
+                    yield _sse("log", {"line": _stamp(val)})
+                elif kind == "err":
+                    rc = 1
+                    yield _sse("error", {"message": val})
+                    break
+                else:
+                    rc = int(val)
+                    break
+
+            if resolved_mode == "hybrid" and keep_hybrid_warm:
+                yield _sse("log", {"line": _stamp("HybridServer kept warm for next upload. Reload LLM when ready to chat.")})
+            elif did_evict or not await asyncio.to_thread(is_server_online):
+                yield _sse("log", {"line": _stamp("Restoring local LLM into memory/VRAM...")})
+                ok = await asyncio.to_thread(resume_after_ingestion, 45)
+                yield _sse("log", {"line": _stamp("LLM server online." if ok else "WARNING: LLM server did not come online.")})
+
+            await asyncio.to_thread(retriever.reload_store)
+            total_s = round(time.perf_counter() - t_batch, 2)
+            log_event(
+                "api.upload_complete",
+                "ok" if rc == 0 else "error",
+                run_id=run_id,
+                include_hw=True,
+                elapsed_ms=round(total_s * 1000, 1),
+                returncode=rc,
+                parser_mode=resolved_mode,
+            )
+            await asyncio.to_thread(save_report)
+            yield _sse("log", {"line": _stamp(f"=== Batch finished in {total_s:.2f}s (rc={rc}) ===")})
+            yield _sse(
+                "done",
+                {
+                    "run_id": run_id,
+                    "returncode": rc,
+                    "elapsed_s": total_s,
+                    "corpus": _list_corpus_items(),
+                },
+            )
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@app.post("/api/llm/start")
+async def api_start_llm() -> dict[str, Any]:
+    state.last_llm_activity = time.time()
+    ok = await asyncio.to_thread(is_server_online)
+    if not ok:
+        if is_hybrid_server_online() and get_settings().vram_swap:
+            await asyncio.to_thread(stop_hybrid_server)
+        ok = await asyncio.to_thread(start_llm_server, 45)
+    log_event("api.llm_start", "ok" if ok else "error", llm_online=ok)
+    return {"ok": bool(ok), "llm_online": bool(ok)}
+
+
+@app.post("/api/llm/stop")
+async def api_stop_llm() -> dict[str, Any]:
+    await asyncio.to_thread(stop_llm_server)
+    online = await asyncio.to_thread(is_server_online)
+    log_event("api.llm_stop", "ok", llm_online=online)
+    return {"ok": True, "llm_online": online}
+
+
+@app.post("/api/hybrid/start")
+async def api_start_hybrid(req: HybridActionRequest) -> dict[str, Any]:
+    settings = get_settings()
+    if settings.vram_swap and await asyncio.to_thread(is_server_online):
+        await asyncio.to_thread(evict_for_ingestion, force=True)
+    url = await asyncio.to_thread(start_hybrid_server, do_ocr=req.ocr)
+    return {"ok": bool(url), "url": url, "llm_online": is_server_online()}
+
+
+@app.post("/api/hybrid/stop")
+async def api_stop_hybrid(req: HybridActionRequest) -> dict[str, Any]:
+    stopped = await asyncio.to_thread(stop_hybrid_server)
+    llm_ok = is_server_online()
+    if req.reload_llm and not llm_ok:
+        llm_ok = await asyncio.to_thread(start_llm_server, 45)
+    return {"ok": True, "hybrid_stopped": stopped, "llm_online": llm_ok}
+
+
+@app.post("/api/sync")
+async def api_sync_cache() -> dict[str, Any]:
+    retriever, _ = _require_services()
+    async with state.store_lock:
+        rid = new_run_id("sync")
+        set_run_id(rid)
+
+        def _do_sync() -> int:
+            idx = Neo4jIndexer()
+            try:
+                return idx.sync_cache(force=True)
+            finally:
+                idx.close()
+
+        synced = await asyncio.to_thread(_do_sync)
+        await asyncio.to_thread(retriever.reload_store)
+        await asyncio.to_thread(save_report)
+    return {"ok": True, "synced": synced, "store": retriever.store_name}
+
+
+@app.post("/api/diagnostics/probe")
+async def api_run_probe() -> dict[str, Any]:
+    probe = await asyncio.to_thread(run_probe, save=True)
+    return probe
+
+
+@app.get("/api/diagnostics/report", response_class=PlainTextResponse)
+def api_get_report() -> str:
+    return build_markdown_report(limit_runs=6, include_probe=True, include_raw_tail=100)
+
+
+@app.delete("/api/diagnostics/logs")
+def api_clear_logs() -> dict[str, Any]:
+    return {"ok": True, "removed": clear_logs()}
+
+
+# Optional production static serve if Next.js static export exists at frontend/out
+FRONTEND_OUT = ROOT / "frontend" / "out"
+if FRONTEND_OUT.exists():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_OUT), html=True), name="frontend")

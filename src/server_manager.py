@@ -11,9 +11,23 @@ import urllib.request
 from functools import lru_cache
 
 from src.config import MODELS_DIR, get_settings
+from src.paths import LOGS_DIR, ensure_dirs
 from src.telemetry import log_event, timed_span
 
 SERVER_BAT = MODELS_DIR / "start_server.bat"
+LLAMA_LOG = LOGS_DIR / "llama_server.log"
+
+
+def _hidden_win_kwargs() -> dict:
+    if os.name != "nt":
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    return {
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+        "startupinfo": si,
+    }
 
 
 @lru_cache(maxsize=4)
@@ -24,6 +38,7 @@ def _server_help_text(binary: str) -> str:
             capture_output=True,
             text=True,
             timeout=5,
+            **_hidden_win_kwargs(),
         )
         return (proc.stdout or "") + "\n" + (proc.stderr or "")
     except Exception:
@@ -46,6 +61,9 @@ def _build_llama_cmd() -> list[str] | None:
         "-c", str(s.llm_ctx_size),
         "-ngl", str(s.llm_n_gpu_layers),
         "-t", str(s.llm_threads),
+        "-np", "1",
+        "-b", "512",
+        "-ub", "256",
     ]
 
     if s.llm_flash_attn:
@@ -53,9 +71,14 @@ def _build_llama_cmd() -> list[str] | None:
             cmd.extend(["-fa", "on"])
         elif "-fa" in help_text or "--flash-attn" in help_text:
             cmd.append("-fa")
+        if "--cache-type-k" in help_text or "-ctk" in help_text:
+            cmd.extend(["-ctk", "q8_0", "-ctv", "q8_0"])
 
     if s.disable_thinking and "--reasoning-budget" in help_text:
         cmd.extend(["--reasoning-budget", "0"])
+
+    if "--cache-reuse" in help_text:
+        cmd.extend(["--cache-reuse", "256"])
 
     return cmd
 
@@ -106,45 +129,65 @@ def stop_llm_server() -> None:
     """Terminate llama-server and allow GPU/host memory to reclaim."""
     with timed_span("llm.stop", include_hw=True) as meta:
         if os.name == "nt":
-            res = subprocess.run(
-                ["taskkill", "/F", "/IM", "llama-server.exe", "/T"],
-                capture_output=True,
-                text=True,
-            )
-            meta["taskkill_rc"] = res.returncode
-            meta["taskkill_msg"] = ((res.stdout or "") + " " + (res.stderr or "")).strip()[:200]
+            try:
+                res = subprocess.run(
+                    ["taskkill", "/F", "/IM", "llama-server.exe", "/T"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    **_hidden_win_kwargs(),
+                )
+                meta["taskkill_rc"] = res.returncode
+                meta["taskkill_msg"] = ((res.stdout or "") + " " + (res.stderr or "")).strip()[:200]
+            except subprocess.TimeoutExpired:
+                meta["taskkill_rc"] = -1
+                meta["taskkill_msg"] = "taskkill timed out after 10s"
         else:
-            res = subprocess.run(["pkill", "-f", "llama-server"], capture_output=True, text=True)
-            meta["pkill_rc"] = res.returncode
+            try:
+                res = subprocess.run(["pkill", "-f", "llama-server"], capture_output=True, text=True, timeout=10)
+                meta["pkill_rc"] = res.returncode
+            except subprocess.TimeoutExpired:
+                meta["pkill_rc"] = -1
         time.sleep(2)
 
 
 def start_llm_server(timeout: int = 45) -> bool:
-    """Boot llama-server using the active hardware profile (or fallback .bat)."""
+    """Boot llama-server silently using the active hardware profile (or fallback .bat)."""
     if is_server_online():
         log_event("llm.start", "already_online")
         return True
 
+    ensure_dirs()
     cmd = _build_llama_cmd()
-    creationflags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
+    win_kw = _hidden_win_kwargs()
 
     with timed_span("llm.start", include_hw=True, cmd=" ".join(cmd) if cmd else str(SERVER_BAT)) as meta:
         if cmd is not None:
-            subprocess.Popen(
-                cmd,
-                cwd=str(MODELS_DIR.resolve()),
-                creationflags=creationflags,
-            )
+            with open(LLAMA_LOG, "ab") as log_f:
+                subprocess.Popen(
+                    cmd,
+                    cwd=str(MODELS_DIR.resolve()),
+                    stdout=log_f,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    shell=False,
+                    **win_kw,
+                )
             ok = wait_for_server(timeout=timeout)
             meta["online"] = ok
             return ok
 
         if SERVER_BAT.exists():
-            subprocess.Popen(
-                [str(SERVER_BAT.resolve())],
-                cwd=str(SERVER_BAT.parent.resolve()),
-                creationflags=creationflags,
-            )
+            with open(LLAMA_LOG, "ab") as log_f:
+                subprocess.Popen(
+                    [str(SERVER_BAT.resolve())],
+                    cwd=str(SERVER_BAT.parent.resolve()),
+                    stdout=log_f,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    shell=False,
+                    **win_kw,
+                )
             ok = wait_for_server(timeout=timeout)
             meta["online"] = ok
             meta["used_bat"] = True
