@@ -15,7 +15,7 @@ import numpy as np
 from fastembed import TextEmbedding
 from rank_bm25 import BM25Okapi
 
-from src.config import get_settings
+from src.config import FASTEMBED_CACHE_DIR, get_settings
 from src.paths import LOCAL_GRAPH_DIR, ensure_dirs
 from src.telemetry import log_event, tcp_probe, timed_span
 
@@ -53,11 +53,25 @@ def _char_ngrams(text: str, *, n_min: int = 3, n_max: int = 5, max_grams: int = 
     return grams
 
 
-def _embedder() -> TextEmbedding:
-    model_name = get_settings().embedding_model
+def _embedder(model_name: str | None = None) -> TextEmbedding:
+    """Load query-time TextEmbedding strictly on CPU using persistent FastEmbed cache."""
+    resolved = model_name or get_settings().embed_model
+    FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     threads = min(4, max(2, (os.cpu_count() or 4) // 2))
-    with timed_span("embed.model_load", model=model_name, threads=threads):
-        return TextEmbedding(model_name=model_name, threads=threads)
+    with timed_span("embed.model_load", model=resolved, threads=threads, cuda=False):
+        try:
+            return TextEmbedding(
+                model_name=resolved,
+                cache_dir=str(FASTEMBED_CACHE_DIR),
+                threads=threads,
+                providers=["CPUExecutionProvider"],
+            )
+        except Exception:
+            return TextEmbedding(
+                model_name=resolved,
+                cache_dir=str(FASTEMBED_CACHE_DIR),
+                threads=threads,
+            )
 
 
 def embed_texts(embedder: TextEmbedding, texts: list[str], *, batch_size: int = 16) -> list[list[float]]:
@@ -246,6 +260,13 @@ class Neo4jBackend(GraphBackend):
             return [r.data() for r in rows]
 
     def index_json(self, data: dict, *, save: bool = True) -> None:
+        incoming_model = str(data.get("embed_model") or "").strip()
+        if incoming_model:
+            if self.data.get("chunks") and self.embed_model and incoming_model != self.embed_model:
+                self.data["chunks"] = []
+                self._emb_raw = np.empty((0, EMBED_DIM), dtype=np.float32)
+            self.embed_model = incoming_model
+            self.data["embed_model"] = self.embed_model
         file_name = data["file_name"]
         chunks = data.get("text_chunks") or []
         tables = data.get("tables") or []
@@ -937,7 +958,8 @@ class LocalBackend(GraphBackend):
         ensure_dirs()
         self.path = LOCAL_GRAPH_DIR / "store.json"
         self.emb_path = LOCAL_GRAPH_DIR / "embeddings.npy"
-        self.data: dict[str, Any] = {"papers": {}, "chunks": [], "tables": [], "figures": []}
+        self.embed_model: str = get_settings().embed_model
+        self.data: dict[str, Any] = {"papers": {}, "chunks": [], "tables": [], "figures": [], "embed_model": self.embed_model}
         self._emb_raw = np.empty((0, EMBED_DIM), dtype=np.float32)
         self._emb_norm = np.empty((0, EMBED_DIM), dtype=np.float32)
         self._by_pos: dict[tuple[str, int], dict] = {}
@@ -963,6 +985,12 @@ class LocalBackend(GraphBackend):
                 self.data.setdefault("paper_citations", {})
                 self.data.setdefault("paper_links", [])
                 chunks = self.data["chunks"]
+                stored_model = str(loaded.get("embed_model") or "").strip()
+                if chunks and stored_model:
+                    self.embed_model = stored_model
+                else:
+                    self.embed_model = get_settings().embed_model
+                self.data["embed_model"] = self.embed_model
 
                 if self.emb_path.exists():
                     arr = np.load(self.emb_path).astype(np.float32, copy=False)
@@ -1066,6 +1094,7 @@ class LocalBackend(GraphBackend):
                 os.fsync(fh.fileno())
             os.replace(emb_tmp, self.emb_path)
 
+            self.data["embed_model"] = self.embed_model
             payload = json.dumps(self.data, ensure_ascii=False)
             with json_tmp.open("w", encoding="utf-8") as fh:
                 fh.write(payload)
@@ -1115,9 +1144,11 @@ class LocalBackend(GraphBackend):
     def indexed_paper_ids(self) -> set[str]:
         return set(self.data["papers"].keys())
 
-    def existing_embeddings_by_hash(self) -> dict[str, list[float]]:
+    def existing_embeddings_by_hash(self, embed_model: str | None = None) -> dict[str, list[float]]:
         chunks = self.data.get("chunks") or []
         if not chunks or self._emb_raw.shape[0] != len(chunks):
+            return {}
+        if embed_model and self.embed_model and embed_model != self.embed_model:
             return {}
         out: dict[str, list[float]] = {}
         for idx, c in enumerate(chunks):
@@ -1143,6 +1174,13 @@ class LocalBackend(GraphBackend):
         ]
 
     def index_json(self, data: dict, *, save: bool = True) -> None:
+        incoming_model = str(data.get("embed_model") or "").strip()
+        if incoming_model:
+            if self.data.get("chunks") and self.embed_model and incoming_model != self.embed_model:
+                self.data["chunks"] = []
+                self._emb_raw = np.empty((0, EMBED_DIM), dtype=np.float32)
+            self.embed_model = incoming_model
+            self.data["embed_model"] = self.embed_model
         file_name = data["file_name"]
         keep_idxs = [i for i, c in enumerate(self.data["chunks"]) if c.get("paper_id") != file_name]
         self.data["chunks"] = [self.data["chunks"][i] for i in keep_idxs]

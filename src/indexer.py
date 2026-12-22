@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastembed import TextEmbedding
 
-from src.config import get_settings
+from src.config import FASTEMBED_CACHE_DIR, get_settings
 from src.graph import GraphBackend, connect_backend, embed_texts
 from src.paths import DOCLING_CACHE, ensure_dirs
 from src.telemetry import log_event, timed_span
@@ -65,28 +65,38 @@ def _available_ram_gb() -> float | None:
         return None
 
 
-def _encode_ram_aware(embedder, texts: list[str], base_batch_size: int) -> list[list[float]]:
-    """Length-sort, truncate to 1500 chars, and encode in RAM-aware micro-batches."""
+def _encode_ram_aware(
+    embedder,
+    texts: list[str],
+    base_batch_size: int,
+    *,
+    max_chars: int = 1500,
+    use_cuda: bool = False,
+) -> list[list[float]]:
+    """Length-sort, truncate to max_chars, and encode (batch_size=64 on CUDA, RAM-aware on CPU)."""
     if not texts:
         return []
-    truncated = [t[:1500] for t in texts]
+    truncated = [t[:max_chars] for t in texts]
     order = sorted(range(len(truncated)), key=lambda i: len(truncated[i]))
     sorted_texts = [truncated[i] for i in order]
 
     sorted_vecs: list[list[float]] = []
     idx = 0
     while idx < len(sorted_texts):
-        avail = _available_ram_gb()
-        if avail is None:
-            bs = max(1, int(base_batch_size))
-        elif avail >= 3.5:
-            bs = 32
-        elif avail >= 2.5:
-            bs = 16
-        elif avail >= 1.5:
-            bs = 8
+        if use_cuda:
+            bs = 64
         else:
-            bs = 4
+            avail = _available_ram_gb()
+            if avail is None:
+                bs = max(1, int(base_batch_size))
+            elif avail >= 3.5:
+                bs = 32
+            elif avail >= 2.5:
+                bs = 16
+            elif avail >= 1.5:
+                bs = 8
+            else:
+                bs = 4
         chunk = sorted_texts[idx : idx + bs]
         sorted_vecs.extend(embed_texts(embedder, chunk, batch_size=len(chunk)))
         idx += len(chunk)
@@ -101,10 +111,57 @@ class Neo4jIndexer:
     def __init__(self, backend: GraphBackend | None = None):
         ensure_dirs()
         self.backend = backend or connect_backend()
-        model_name = get_settings().embedding_model
+        settings = get_settings()
+        model_name = settings.embed_model
+        self.embed_model = model_name
+        self._max_embed_chars = 1000 if "minilm" in model_name.lower() else 1500
+        self._use_cuda = False
+        FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         threads = min(8, max(2, (os.cpu_count() or 4) // 2))
-        with timed_span("embed.model_load", model=model_name, threads=threads):
-            self.embedder = TextEmbedding(model_name=model_name, threads=threads)
+        cuda_available = False
+        if settings.llm_n_gpu_layers > 0:
+            try:
+                import onnxruntime as ort
+
+                try:
+                    ort.preload_dlls(directory="")
+                except Exception:
+                    pass
+                cuda_available = "CUDAExecutionProvider" in (ort.get_available_providers() or [])
+            except Exception:
+                cuda_available = False
+
+        with timed_span("embed.model_load", model=model_name, threads=threads, cuda=cuda_available):
+            if cuda_available:
+                try:
+                    self.embedder = TextEmbedding(
+                        model_name=model_name,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+                    )
+                    self._use_cuda = True
+                except Exception:
+                    self._use_cuda = False
+                    self.embedder = TextEmbedding(
+                        model_name=model_name,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        threads=threads,
+                        providers=["CPUExecutionProvider"],
+                    )
+            else:
+                try:
+                    self.embedder = TextEmbedding(
+                        model_name=model_name,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        threads=threads,
+                        providers=["CPUExecutionProvider"],
+                    )
+                except TypeError:
+                    self.embedder = TextEmbedding(
+                        model_name=model_name,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        threads=threads,
+                    )
 
     def init_schema(self) -> None:
         self.backend.init_schema()
@@ -120,7 +177,11 @@ class Neo4jIndexer:
             meta["chunks"] = len(chunks)
             meta["tables"] = len(data.get("tables") or [])
 
-            existing_map = self.backend.existing_embeddings_by_hash()
+            stored_model = getattr(self.backend, "embed_model", None)
+            if stored_model and stored_model != self.embed_model and getattr(self.backend, "data", {}).get("chunks"):
+                existing_map = {}
+            else:
+                existing_map = self.backend.existing_embeddings_by_hash()
             embed_inputs: list[str] = []
             missing_indices: list[int] = []
             resolved_embeddings: list[list[float] | None] = [None] * len(chunks)
@@ -141,7 +202,13 @@ class Neo4jIndexer:
 
             if embed_inputs:
                 base_bs = get_settings().embed_batch_size
-                new_vecs = _encode_ram_aware(self.embedder, embed_inputs, base_bs)
+                new_vecs = _encode_ram_aware(
+                    self.embedder,
+                    embed_inputs,
+                    base_bs,
+                    max_chars=self._max_embed_chars,
+                    use_cuda=self._use_cuda,
+                )
                 for idx, vec in zip(missing_indices, new_vecs):
                     resolved_embeddings[idx] = vec
 
@@ -150,6 +217,7 @@ class Neo4jIndexer:
 
             data["aliases"] = _extract_structural_aliases(data)
             data["urls"] = list(data.get("urls") or [])
+            data["embed_model"] = self.embed_model
 
             meta["reused_embeddings"] = reused_count
             meta["encoded_embeddings"] = len(embed_inputs)
@@ -168,7 +236,11 @@ class Neo4jIndexer:
         """Batch-embed all uncached chunks across multiple AST JSONs in one FastEmbed pass."""
         if not json_paths:
             return 0
-        existing_map = self.backend.existing_embeddings_by_hash()
+        stored_model = getattr(self.backend, "embed_model", None)
+        if stored_model and stored_model != self.embed_model and getattr(self.backend, "data", {}).get("chunks"):
+            existing_map = {}
+        else:
+            existing_map = self.backend.existing_embeddings_by_hash()
         docs: list[dict] = []
         pending_texts: list[str] = []
         pending_refs: list[tuple[int, int]] = []  # (doc_idx, chunk_idx)
@@ -192,11 +264,18 @@ class Neo4jIndexer:
                     pending_refs.append((d_idx, c_idx))
             data["aliases"] = _extract_structural_aliases(data)
             data["urls"] = list(data.get("urls") or [])
+            data["embed_model"] = self.embed_model
             docs.append(data)
 
         if pending_texts:
             base_bs = get_settings().embed_batch_size
-            new_vecs = _encode_ram_aware(self.embedder, pending_texts, base_bs)
+            new_vecs = _encode_ram_aware(
+                self.embedder,
+                pending_texts,
+                base_bs,
+                max_chars=self._max_embed_chars,
+                use_cuda=self._use_cuda,
+            )
             for (d_idx, c_idx), vec in zip(pending_refs, new_vecs):
                 docs[d_idx]["text_chunks"][c_idx]["embedding"] = vec
 

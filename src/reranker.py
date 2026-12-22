@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from typing import Any
 
-from src.config import get_settings
+from src.config import FASTEMBED_CACHE_DIR, get_settings
 from src.telemetry import log_event, timed_span
 
 MD_SEP_LINE_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
@@ -121,11 +121,24 @@ class LitGraphReranker:
             return self._encoder
 
         threads = min(4, max(1, (os.cpu_count() or 4) // 2))
+        FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         try:
             from fastembed.rerank.cross_encoder import TextCrossEncoder
 
             with timed_span("rerank.model_load", model=self.model_name, threads=threads):
-                self._encoder = TextCrossEncoder(model_name=self.model_name, threads=threads)
+                try:
+                    self._encoder = TextCrossEncoder(
+                        model_name=self.model_name,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        threads=threads,
+                        providers=["CPUExecutionProvider"],
+                    )
+                except TypeError:
+                    self._encoder = TextCrossEncoder(
+                        model_name=self.model_name,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        threads=threads,
+                    )
             return self._encoder
         except Exception as exc:
             self._load_failed = True

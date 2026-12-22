@@ -16,6 +16,8 @@ from src.paths import ROOT
 load_dotenv(ROOT / ".env")
 
 MODELS_DIR = ROOT / "models"
+FASTEMBED_CACHE_DIR = MODELS_DIR / "fastembed_cache"
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 HARDWARE_PROFILES: dict[str, dict[str, object]] = {
     "cpu_8gb": {
@@ -24,6 +26,7 @@ HARDWARE_PROFILES: dict[str, dict[str, object]] = {
         "rerank_enabled": False,
         "parser_mode": "local",
         "embed_batch_size": 8,
+        "embed_model": "sentence-transformers/all-MiniLM-L6-v2",
         "recommended_model_hint": "1.5B-3B Q4_K_M GGUF",
         "table_budget_ratio": 0.30,
     },
@@ -33,6 +36,7 @@ HARDWARE_PROFILES: dict[str, dict[str, object]] = {
         "rerank_enabled": True,
         "parser_mode": "local",
         "embed_batch_size": 16,
+        "embed_model": "BAAI/bge-small-en-v1.5",
         "recommended_model_hint": "7B Q4_K_M GGUF",
         "table_budget_ratio": 0.35,
     },
@@ -42,6 +46,7 @@ HARDWARE_PROFILES: dict[str, dict[str, object]] = {
         "rerank_enabled": True,
         "parser_mode": "hybrid",
         "embed_batch_size": 16,
+        "embed_model": "BAAI/bge-small-en-v1.5",
         "recommended_model_hint": "7B Q4_K_M GGUF",
         "table_budget_ratio": 0.40,
     },
@@ -203,6 +208,7 @@ class Settings:
     embed_batch_size: int = 16
     recommended_model_hint: str = "7B Q4_K_M GGUF"
     table_budget_ratio: float = 0.35
+    embed_model: str = "BAAI/bge-small-en-v1.5"
 
     # Neo4j (optional; LocalBackend used by default when use_neo4j=False)
     use_neo4j: bool = False
@@ -248,6 +254,13 @@ def get_settings() -> Settings:
     if parser_mode not in {"hybrid", "local"}:
         parser_mode = default_parser_mode
 
+    FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    embed_model = (
+        os.getenv("EMBED_MODEL", "").strip()
+        or os.getenv("EMBEDDING_MODEL", "").strip()
+        or str(preset["embed_model"])
+    )
+
     return Settings(
         profile=profile,
         has_gpu=has_gpu,
@@ -267,7 +280,7 @@ def get_settings() -> Settings:
         llm_flash_attn=_parse_bool(os.getenv("LLM_FLASH_ATTN"), default=is_gpu),
         disable_thinking=_parse_bool(os.getenv("LLM_DISABLE_THINKING"), default=True),
         llm_idle_timeout_s=max(0, _parse_int(os.getenv("LLM_IDLE_TIMEOUT_S"), 300)),
-        embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip(),
+        embedding_model=embed_model,
         top_k=_parse_int(os.getenv("RETRIEVAL_TOP_K"), 6 if is_gpu else 3),
         max_context_chars=_parse_int(os.getenv("MAX_CONTEXT_CHARS"), 14000 if is_gpu else 5500),
         reranker_enabled=_parse_bool(os.getenv("RERANKER_ENABLED"), default=bool(preset["rerank_enabled"])),
@@ -281,6 +294,7 @@ def get_settings() -> Settings:
         embed_batch_size=_parse_int(os.getenv("EMBED_BATCH_SIZE"), int(preset["embed_batch_size"])),
         recommended_model_hint=str(preset["recommended_model_hint"]),
         table_budget_ratio=float(preset["table_budget_ratio"]),
+        embed_model=embed_model,
         use_neo4j=_parse_bool(os.getenv("USE_NEO4J"), default=False),
         neo4j_uri=os.getenv("NEO4J_URI", "").strip(),
         neo4j_user=os.getenv("NEO4J_USER", "").strip(),
