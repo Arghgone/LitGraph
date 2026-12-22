@@ -36,6 +36,7 @@ from src.indexer import Neo4jIndexer
 from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
 from src.retriever import LitGraphRetriever
 from src.server_manager import (
+    disable_ecoqos_and_set_normal_priority,
     evict_for_ingestion,
     hidden_subprocess_kwargs,
     is_server_online,
@@ -151,6 +152,8 @@ async def _llm_idle_watchdog() -> None:
 async def lifespan(_app: FastAPI):
     ensure_dirs()
     t0 = time.perf_counter()
+    sched_api = disable_ecoqos_and_set_normal_priority()
+    log_event("api.scheduling", "ok" if sched_api.get("ecoqos_disabled") or sched_api.get("priority_set") else "noop", **sched_api)
     state.retriever = LitGraphRetriever()
     state.synthesizer = LitGraphSynthesizer()
     state.last_activity = time.monotonic()
@@ -875,6 +878,8 @@ async def ingest_stream(
                             bufsize=1,
                             **hidden_subprocess_kwargs(),
                         )
+                        sched_ing = disable_ecoqos_and_set_normal_priority(handle=int(getattr(proc, "_handle", 0)) or None)
+                        log_event("api.ingest_scheduling", "ok" if sched_ing.get("ecoqos_disabled") or sched_ing.get("priority_set") else "noop", run_id=run_id, **sched_ing)
                         assert proc.stdout is not None
                         for raw_line in proc.stdout:
                             clean = raw_line.rstrip("\r\n")

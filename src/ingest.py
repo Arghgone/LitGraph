@@ -7,6 +7,7 @@ from pathlib import Path
 
 from src.indexer import Neo4jIndexer
 from src.parser import parse_pdfs
+from src.server_manager import disable_ecoqos_and_set_normal_priority
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
 
 
@@ -70,6 +71,8 @@ def main() -> None:
     args = parser.parse_args()
 
     set_run_id(args.run_id or new_run_id("ingest"))
+    sched = disable_ecoqos_and_set_normal_priority()
+    log_event("ingest.scheduling", "ok" if sched.get("ecoqos_disabled") or sched.get("priority_set") else "noop", **sched)
 
     batch = [*(args.pdfs or []), *(args.pdf_list or [])]
     if not batch:

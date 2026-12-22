@@ -16,7 +16,11 @@ from pathlib import Path
 from src.config import get_settings
 from src.hybrid_manager import stop_hybrid_server
 from src.paths import DOCLING_CACHE, RAW_PDFS, ROOT, ensure_dirs
-from src.server_manager import hidden_subprocess_kwargs, stop_llm_server
+from src.server_manager import (
+    disable_ecoqos_and_set_normal_priority,
+    hidden_subprocess_kwargs,
+    stop_llm_server,
+)
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
 
 
@@ -210,6 +214,8 @@ def main() -> int:
     ensure_dirs()
     run_id = new_run_id("startup")
     set_run_id(run_id)
+    sched_self = disable_ecoqos_and_set_normal_priority()
+    log_event("startup.scheduling", "ok" if sched_self.get("ecoqos_disabled") or sched_self.get("priority_set") else "noop", **sched_self)
     settings = get_settings()
     py = _venv_python()
     t_boot = time.perf_counter()
@@ -268,6 +274,7 @@ def main() -> int:
                 **win_kw,
             )
             _assign_to_job(job_handle, server_process)
+            disable_ecoqos_and_set_normal_priority(handle=int(getattr(server_process, "_handle", 0)) or None)
             _wait_for_health(f"{app_url}/api/health", timeout=30)
 
             log_event(
