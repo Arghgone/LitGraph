@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
+from fastembed import TextEmbedding
+
 from src.config import get_settings
-from src.graph import GraphBackend, _embedder, connect_backend, embed_texts
+from src.graph import GraphBackend, connect_backend, embed_texts
 from src.paths import DOCLING_CACHE, ensure_dirs
 from src.telemetry import log_event, timed_span
 
@@ -63,22 +66,34 @@ def _available_ram_gb() -> float | None:
 
 
 def _encode_ram_aware(embedder, texts: list[str], base_batch_size: int) -> list[list[float]]:
-    """Encode texts in bounded micro-batches, stepping down batch size when free RAM < 2.5 GB."""
+    """Length-sort, truncate to 1500 chars, and encode in RAM-aware micro-batches."""
     if not texts:
         return []
-    out: list[list[float]] = []
+    truncated = [t[:1500] for t in texts]
+    order = sorted(range(len(truncated)), key=lambda i: len(truncated[i]))
+    sorted_texts = [truncated[i] for i in order]
+
+    sorted_vecs: list[list[float]] = []
     idx = 0
-    bs = max(1, int(base_batch_size))
-    while idx < len(texts):
+    while idx < len(sorted_texts):
         avail = _available_ram_gb()
-        if avail is not None:
-            if avail < 1.5:
-                bs = min(bs, 4)
-            elif avail < 2.5:
-                bs = min(bs, 8)
-        chunk = texts[idx : idx + bs]
-        out.extend(embed_texts(embedder, chunk, batch_size=len(chunk)))
+        if avail is None:
+            bs = max(1, int(base_batch_size))
+        elif avail >= 3.5:
+            bs = 32
+        elif avail >= 2.5:
+            bs = 16
+        elif avail >= 1.5:
+            bs = 8
+        else:
+            bs = 4
+        chunk = sorted_texts[idx : idx + bs]
+        sorted_vecs.extend(embed_texts(embedder, chunk, batch_size=len(chunk)))
         idx += len(chunk)
+
+    out: list[list[float]] = [[] for _ in range(len(texts))]
+    for orig_i, vec in zip(order, sorted_vecs):
+        out[orig_i] = vec
     return out
 
 
@@ -86,7 +101,10 @@ class Neo4jIndexer:
     def __init__(self, backend: GraphBackend | None = None):
         ensure_dirs()
         self.backend = backend or connect_backend()
-        self.embedder = _embedder()
+        model_name = get_settings().embedding_model
+        threads = min(8, max(2, (os.cpu_count() or 4) // 2))
+        with timed_span("embed.model_load", model=model_name, threads=threads):
+            self.embedder = TextEmbedding(model_name=model_name, threads=threads)
 
     def init_schema(self) -> None:
         self.backend.init_schema()

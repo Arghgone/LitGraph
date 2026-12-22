@@ -49,32 +49,32 @@ def _compact_table_for_ce(tbl: str, *, max_chars: int = 950) -> str:
     return f"{head}\n...\n{tail}"
 
 
-def _build_candidate_doc(rec: dict) -> str:
-    """Assemble a compact passage + table snippet for cross-encoder scoring."""
+def _build_candidate_doc(rec: dict, *, max_chars: int = 700) -> str:
+    """Assemble a compact passage + table snippet capped at 700 chars for fast CPU cross-attention."""
     parts: list[str] = []
     title = (rec.get("paper_title") or rec.get("paper_id") or "").strip()
     section = (rec.get("section") or "").strip()
     page_no = rec.get("page_no") or 1
 
-    header = f"Paper: {title}"
+    header = f"Paper: {title[:80]}"
     if section:
-        header += f" | Section: {section}"
+        header += f" | Section: {section[:50]}"
     header += f" | Page {page_no}"
     parts.append(header)
 
     text = (rec.get("text") or "").strip()
     if text:
-        parts.append(text[:850])
+        parts.append(text[:420])
 
     tbl = (rec.get("table_markdown") or "").strip()
     if tbl:
-        parts.append(f"Table:\n{_compact_table_for_ce(tbl, max_chars=950)}")
+        parts.append(f"Table:\n{_compact_table_for_ce(tbl, max_chars=260)}")
 
     figs = rec.get("figure_captions") or []
     if figs:
-        parts.append("Figures: " + "; ".join(figs[:2])[:200])
+        parts.append("Figures: " + "; ".join(figs[:1])[:100])
 
-    return "\n".join(parts)
+    return "\n".join(parts)[:max_chars]
 
 
 def _select_with_mmr(
@@ -176,26 +176,34 @@ class LitGraphReranker:
         if not valid_queries:
             return records[:top_k]
 
+        # Keep total CrossEncoder (query, doc) pairs <= 24 for fast CPU reranking
+        scored_queries = valid_queries
+        scored_records = records
+        if len(scored_queries) > 1 and len(scored_queries) * len(scored_records) > 24:
+            scored_queries = [scored_queries[0]]
+        if len(scored_records) > 24:
+            scored_records = scored_records[:24]
+
         t0 = time.perf_counter()
-        docs = [_build_candidate_doc(r) for r in records]
-        top1_before = f"{records[0].get('paper_id')}:p.{records[0].get('page_no')}"
+        docs = [_build_candidate_doc(r) for r in scored_records]
+        top1_before = f"{scored_records[0].get('paper_id')}:p.{scored_records[0].get('page_no')}"
 
         try:
-            score_matrix = [self._score_one(encoder, q, docs) for q in valid_queries]
+            score_matrix = [self._score_one(encoder, q, docs) for q in scored_queries]
         except Exception as exc:
             log_event(
                 "retrieve.rerank",
                 "error_fallback_wrrf",
                 model=self.model_name,
-                candidates=len(records),
-                queries=len(valid_queries),
+                candidates=len(scored_records),
+                queries=len(scored_queries),
                 error=f"{type(exc).__name__}: {exc}",
                 status="warn",
             )
             return _select_with_mmr(records, top_k=top_k)
 
         enriched: list[dict] = []
-        for idx, rec in enumerate(records):
+        for idx, rec in enumerate(scored_records):
             item = dict(rec)
             best_ce = max(q_scores[idx] for q_scores in score_matrix)
             conf = _sigmoid(best_ce)

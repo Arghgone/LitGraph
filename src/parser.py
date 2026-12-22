@@ -834,6 +834,7 @@ def _extract_page_links_and_blocks(
     with pymupdf.open(str(pdf_file)) as doc:
         for pno, page in enumerate(doc, start=1):
             seen_uris: set[str] = set()
+            link_uris_on_page: set[str] = set()
             page_links: list[str] = []
             for lnk in page.get_links() or []:
                 raw_uri = (lnk.get("uri") or "").strip()
@@ -849,6 +850,7 @@ def _extract_page_links_and_blocks(
                 if not uri or uri in seen_uris:
                     continue
                 seen_uris.add(uri)
+                link_uris_on_page.add(uri.rstrip("/").lower())
                 anchor = ""
                 if rect:
                     try:
@@ -862,7 +864,8 @@ def _extract_page_links_and_blocks(
             joined_text = re.sub(r"([/-])\s*\n\s*", r"\1", raw_text)
             for m_uri in INLINE_URI_RE.findall(joined_text):
                 clean = m_uri.strip().rstrip(".,;:")
-                if clean in seen_global_urls:
+                clean_norm = clean.rstrip("/").lower()
+                if clean in seen_global_urls or clean_norm in link_uris_on_page:
                     continue
                 hit_bb: list[float] | None = None
                 try:
@@ -1119,6 +1122,12 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
                     if not hasattr(page, "find_tables"):
                         continue
                     page_odl_idxs = [i for i, t in enumerate(tables) if int(t.get("page_no") or 1) == pno]
+                    try:
+                        n_drawings = len(page.get_drawings())
+                    except Exception:
+                        n_drawings = 0
+                    if n_drawings > 800 or (n_drawings < 2 and not page_odl_idxs):
+                        continue
                     try:
                         found = page.find_tables()
                         for tbl in getattr(found, "tables", []) or []:
@@ -1456,28 +1465,33 @@ def _parse_with_pymupdf(pdf_file: Path) -> dict:
 
             if hasattr(page, "find_tables"):
                 try:
-                    found = page.find_tables()
-                    for tbl in getattr(found, "tables", []) or []:
-                        rows = tbl.extract() or []
-                        clean_rows = [
-                            [str(c or "").replace("\n", " ").replace("|", "\\|").strip() for c in r]
-                            for r in rows
-                            if r and any(str(c or "").strip() for c in r)
-                        ]
-                        if len(clean_rows) < 2:
-                            continue
-                        col_count = max(len(r) for r in clean_rows)
-                        norm = [r + [""] * (col_count - len(r)) for r in clean_rows]
-                        md = "\n".join([
-                            "| " + " | ".join(norm[0]) + " |",
-                            "| " + " | ".join(["---"] * col_count) + " |",
-                            *["| " + " | ".join(r) + " |" for r in norm[1:]],
-                        ])
-                        tb = tbl.bbox
-                        tbbox = [round(float(tb[0]), 2), round(float(tb[1]), 2), round(float(tb[2]), 2), round(float(tb[3]), 2)] if tb else []
-                        tables.append({"markdown": md, "page_no": page_idx, "bbox": tbbox, "section": f"Page {page_idx}"})
+                    n_drawings = len(page.get_drawings())
                 except Exception:
-                    pass
+                    n_drawings = 0
+                if 2 <= n_drawings <= 800:
+                    try:
+                        found = page.find_tables()
+                        for tbl in getattr(found, "tables", []) or []:
+                            rows = tbl.extract() or []
+                            clean_rows = [
+                                [str(c or "").replace("\n", " ").replace("|", "\\|").strip() for c in r]
+                                for r in rows
+                                if r and any(str(c or "").strip() for c in r)
+                            ]
+                            if len(clean_rows) < 2:
+                                continue
+                            col_count = max(len(r) for r in clean_rows)
+                            norm = [r + [""] * (col_count - len(r)) for r in clean_rows]
+                            md = "\n".join([
+                                "| " + " | ".join(norm[0]) + " |",
+                                "| " + " | ".join(["---"] * col_count) + " |",
+                                *["| " + " | ".join(r) + " |" for r in norm[1:]],
+                            ])
+                            tb = tbl.bbox
+                            tbbox = [round(float(tb[0]), 2), round(float(tb[1]), 2), round(float(tb[2]), 2), round(float(tb[3]), 2)] if tb else []
+                            tables.append({"markdown": md, "page_no": page_idx, "bbox": tbbox, "section": f"Page {page_idx}"})
+                    except Exception:
+                        pass
 
     return {
         "file_name": pdf_file.name,

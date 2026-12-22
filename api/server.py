@@ -43,7 +43,7 @@ from src.server_manager import (
     start_llm_server,
     stop_llm_server,
 )
-from src.synthesizer import LitGraphSynthesizer
+from src.synthesizer import LitGraphSynthesizer, validate_citations
 from src.telemetry import (
     append_raw_log,
     build_markdown_report,
@@ -107,7 +107,7 @@ class AppState:
         self.llm_lock = asyncio.Lock()
         self.gpu_state: GpuState = GpuState.IDLE
         self.gpu_error: str | None = None
-        self.last_llm_activity: float = time.time()
+        self.last_activity: float = time.monotonic()
         self.active_requests: int = 0
 
 
@@ -123,12 +123,12 @@ async def _llm_idle_watchdog() -> None:
                 continue
             if state.active_requests > 0 or state.llm_lock.locked():
                 continue
-            idle_s = time.time() - state.last_llm_activity
+            idle_s = time.monotonic() - state.last_activity
             if idle_s >= s.llm_idle_timeout_s and await asyncio.to_thread(is_server_online):
                 async with state.llm_lock:
                     if state.active_requests > 0:
                         continue
-                    if (time.time() - state.last_llm_activity) < s.llm_idle_timeout_s:
+                    if (time.monotonic() - state.last_activity) < s.llm_idle_timeout_s:
                         continue
                     await asyncio.to_thread(stop_llm_server)
                     state.gpu_state = GpuState.HYBRID_READY if is_hybrid_server_online() else GpuState.IDLE
@@ -153,7 +153,7 @@ async def lifespan(_app: FastAPI):
     t0 = time.perf_counter()
     state.retriever = LitGraphRetriever()
     state.synthesizer = LitGraphSynthesizer()
-    state.last_llm_activity = time.time()
+    state.last_activity = time.monotonic()
     watchdog = asyncio.create_task(_llm_idle_watchdog())
     log_event(
         "api.startup",
@@ -605,7 +605,7 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
     async def event_gen():
         t_q = time.perf_counter()
         state.active_requests += 1
-        state.last_llm_activity = time.time()
+        state.last_activity = time.monotonic()
         try:
             async with state.llm_lock:
                 # Ensure clean GPU VRAM before LLM inference
@@ -623,6 +623,7 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                         state.gpu_error = "Local LLM server failed to start."
                         yield _sse("error", {"message": state.gpu_error})
                         return
+                    state.last_activity = time.monotonic()
                 state.gpu_state = GpuState.LLM_READY
                 state.gpu_error = None
 
@@ -636,9 +637,14 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                         rerank=req.rerank,
                         decompose=req.decompose,
                         active_paper_ids=scope_ids or None,
+                        history=req.history[-6:],
                     )
                 )
                 ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
+                standalone_q = str(payload.get("standalone_query") or req.query)
+                low_conf = bool(payload.get("low_confidence"))
+                payload["standalone_query"] = standalone_q
+                payload["low_confidence"] = low_conf
 
                 yield _sse(
                     "meta",
@@ -646,6 +652,8 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                         "run_id": run_id,
                         "store": retriever.store_name,
                         "mode": payload.get("mode"),
+                        "standalone_query": standalone_q,
+                        "low_confidence": low_conf,
                         "mentioned": payload.get("mentioned") or [],
                         "inferred": payload.get("inferred") or [],
                         "sub_queries": payload.get("sub_queries") or [],
@@ -675,11 +683,13 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                 threading.Thread(target=_producer, daemon=True).start()
 
                 total_chars = 0
+                answer_parts: list[str] = []
                 while True:
                     kind, val = await token_queue.get()
                     if kind == "token":
                         total_chars += len(val)
-                        state.last_llm_activity = time.time()
+                        answer_parts.append(val)
+                        state.last_activity = time.monotonic()
                         yield _sse("token", {"text": val})
                     elif kind == "error":
                         yield _sse("error", {"message": val})
@@ -687,6 +697,8 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                     else:
                         break
 
+                full_answer = "".join(answer_parts)
+                validated_answer, citation_warnings = validate_citations(full_answer, payload.get("records") or [])
                 elapsed_ms = round((time.perf_counter() - t_q) * 1000, 1)
                 log_event(
                     "api.query_complete",
@@ -697,14 +709,23 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                     store=retriever.store_name,
                     mode=payload.get("mode"),
                     hits=len(payload.get("records") or []),
+                    citation_warnings=len(citation_warnings),
                 )
                 await asyncio.to_thread(save_report)
-                yield _sse("done", {"run_id": run_id, "elapsed_ms": elapsed_ms, "total_chars": total_chars})
+                done_payload: dict[str, Any] = {
+                    "run_id": run_id,
+                    "elapsed_ms": elapsed_ms,
+                    "total_chars": total_chars,
+                    "citation_warnings": citation_warnings,
+                }
+                if citation_warnings:
+                    done_payload["validated_text"] = validated_answer
+                yield _sse("done", done_payload)
         except Exception as exc:
             yield _sse("error", {"message": f"{type(exc).__name__}: {exc}"})
         finally:
             state.active_requests = max(0, state.active_requests - 1)
-            state.last_llm_activity = time.time()
+            state.last_activity = time.monotonic()
 
     return StreamingResponse(event_gen(), media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -889,7 +910,9 @@ async def ingest_stream(
                     yield _sse("log", {"line": _stamp("Restoring local LLM into memory/VRAM...")})
                     ok = await asyncio.to_thread(resume_after_ingestion, 45)
                     state.gpu_state = GpuState.LLM_READY if ok else GpuState.ERROR
-                    if not ok:
+                    if ok:
+                        state.last_activity = time.monotonic()
+                    else:
                         state.gpu_error = "LLM server did not come online after ingestion."
                     yield _sse("log", {"line": _stamp("LLM server online." if ok else "WARNING: LLM server did not come online.")})
 
@@ -922,7 +945,7 @@ async def ingest_stream(
 @app.post("/api/llm/start")
 async def api_start_llm() -> dict[str, Any]:
     async with state.llm_lock:
-        state.last_llm_activity = time.time()
+        state.last_activity = time.monotonic()
         ok = await asyncio.to_thread(is_server_online)
         if not ok:
             state.gpu_error = None
@@ -932,7 +955,9 @@ async def api_start_llm() -> dict[str, Any]:
             state.gpu_state = GpuState.LOADING_LLM
             ok = await asyncio.to_thread(start_llm_server, 45)
         state.gpu_state = GpuState.LLM_READY if ok else GpuState.ERROR
-        if not ok:
+        if ok:
+            state.last_activity = time.monotonic()
+        else:
             state.gpu_error = "Local LLM server failed to start."
         log_event("api.llm_start", "ok" if ok else "error", llm_online=ok, gpu_state=state.gpu_state.value)
         return {"ok": bool(ok), "llm_online": bool(ok), "gpu_state": state.gpu_state.value}
