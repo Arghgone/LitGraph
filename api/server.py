@@ -41,6 +41,7 @@ from src.server_manager import (
     hidden_subprocess_kwargs,
     is_server_online,
     resume_after_ingestion,
+    should_keep_llm_warm_after_upload,
     start_llm_server,
     stop_llm_server,
 )
@@ -908,6 +909,10 @@ async def ingest_stream(
 
             if resolved_mode == "hybrid" and keep_hybrid_warm:
                 yield _sse("log", {"line": _stamp("HybridServer kept warm for next upload. Reload LLM when ready to chat.")})
+            elif await asyncio.to_thread(lambda: should_keep_llm_warm_after_upload(did_evict=did_evict)):
+                state.last_activity = time.monotonic()
+                state.gpu_state = GpuState.LLM_READY
+                yield _sse("log", {"line": _stamp("LLM remained warm (skipping cold reload).")})
             elif did_evict or not await asyncio.to_thread(is_server_online):
                 async with state.llm_lock:
                     state.gpu_state = GpuState.LOADING_LLM

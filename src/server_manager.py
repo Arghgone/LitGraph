@@ -339,6 +339,45 @@ def evict_for_ingestion(*, force: bool | None = None) -> bool:
     return True
 
 
+def _free_vram_mb() -> int | None:
+    """Return free NVIDIA VRAM in MB if nvidia-smi is available, else None."""
+    import shutil
+
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return None
+    try:
+        out = subprocess.check_output(
+            [smi, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+            **hidden_subprocess_kwargs(),
+        ).strip()
+        if out:
+            return max(int(line.strip()) for line in out.splitlines() if line.strip().isdigit())
+    except Exception:
+        pass
+    return None
+
+
+def should_keep_llm_warm_after_upload(*, did_evict: bool, min_free_vram_mb: int = 800) -> bool:
+    """Return True when the already-running LLM should remain warm instead of cold-reloading."""
+    if did_evict:
+        return False
+    if not is_server_online():
+        return False
+    env_val = os.getenv("LITGRAPH_KEEP_LLM_WARM", "").strip().lower()
+    if env_val in {"1", "true", "yes", "on"}:
+        return True
+    if env_val in {"0", "false", "no", "off"}:
+        return False
+    free_mb = _free_vram_mb()
+    if free_mb is not None and free_mb < min_free_vram_mb:
+        return False
+    return True
+
+
 def resume_after_ingestion(timeout: int = 45) -> bool:
     """Reload LLM after GPU ingestion; no-op if already online."""
     if is_server_online():

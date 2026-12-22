@@ -1383,16 +1383,20 @@ def _run_opendataloader(
                         pass
 
     effective_quiet = quiet or (not sys.stdout.isatty())
+    explicit_odl_opts = os.environ.get("LITGRAPH_ODL_JAVA_OPTS", "").strip()
     prev_java_opts = os.environ.get("JAVA_TOOL_OPTIONS")
     applied_java_opts = prev_java_opts
-    if prev_java_opts is None:
-        applied_java_opts = "-XX:TieredStopAtLevel=1 -XX:+UseParallelGC"
-        os.environ["JAVA_TOOL_OPTIONS"] = applied_java_opts
+    injected = False
+    if explicit_odl_opts:
+        applied_java_opts = explicit_odl_opts
+        os.environ["JAVA_TOOL_OPTIONS"] = explicit_odl_opts
+        injected = True
 
     print(
         f"[Parser] Running OpenDataLoader Local (Java XY-Cut++) on {len(pdf_files)} PDF(s) (quiet={effective_quiet})...",
         flush=True,
     )
+    t_odl = time.perf_counter()
     try:
         with timed_span(
             "parser.odl_convert",
@@ -1401,7 +1405,7 @@ def _run_opendataloader(
             file_count=len(pdf_files),
             quiet=effective_quiet,
             java_opts=applied_java_opts,
-        ):
+        ) as odl_meta:
             opendataloader_pdf.convert(
                 input_path=input_paths,
                 output_dir=str(output_dir),
@@ -1411,9 +1415,13 @@ def _run_opendataloader(
                 reading_order="xycut",
                 quiet=effective_quiet,
             )
+            odl_meta["wall_ms"] = round((time.perf_counter() - t_odl) * 1000, 1)
     finally:
-        if prev_java_opts is None:
-            os.environ.pop("JAVA_TOOL_OPTIONS", None)
+        if injected:
+            if prev_java_opts is None:
+                os.environ.pop("JAVA_TOOL_OPTIONS", None)
+            else:
+                os.environ["JAVA_TOOL_OPTIONS"] = prev_java_opts
     return "local"
 
 
