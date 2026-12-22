@@ -51,7 +51,13 @@ export default function LitGraphWorkspace() {
   const [llmBusy, setLlmBusy] = useState(false);
 
   const [globalDrag, setGlobalDrag] = useState(false);
+  const dragDepthRef = useRef(0);
   const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+
+  const clearGlobalDrag = useCallback(() => {
+    dragDepthRef.current = 0;
+    setGlobalDrag(false);
+  }, []);
 
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [corpus, setCorpus] = useState<CorpusItem[]>([]);
@@ -200,19 +206,33 @@ export default function LitGraphWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Esc closes drawers & popovers back to pure 1-window chat view
+  // Esc closes drawers, popovers & drag overlay back to pure 1-window chat view
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        clearGlobalDrag();
         setLeftOpen(false);
         setRightOpen(false);
         setTuningOpen(false);
         setDiagOpen(false);
       }
     };
+    const onDragEnd = () => clearGlobalDrag();
+    const onBlur = () => clearGlobalDrag();
+    const onVisibilityChange = () => {
+      if (document.hidden) clearGlobalDrag();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    window.addEventListener("dragend", onDragEnd);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("dragend", onDragEnd);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [clearGlobalDrag]);
 
   const openLeftDrawer = (open: boolean) => {
     setLeftOpen(open);
@@ -444,19 +464,32 @@ export default function LitGraphWorkspace() {
   return (
     <div
       className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090b10]"
+      onDragEnter={(e) => {
+        const hasFiles = Array.from(e.dataTransfer?.types ?? []).includes("Files");
+        if (!hasFiles) return;
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setGlobalDrag(true);
+      }}
       onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes("Files")) {
-          e.preventDefault();
-          setGlobalDrag(true);
-        }
+        const hasFiles = Array.from(e.dataTransfer?.types ?? []).includes("Files");
+        if (!hasFiles) return;
+        e.preventDefault();
+        setGlobalDrag(true);
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setGlobalDrag(false);
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (!e.relatedTarget || dragDepthRef.current === 0) {
+          clearGlobalDrag();
+        }
+      }}
+      onDragEnd={() => {
+        clearGlobalDrag();
       }}
       onDrop={(e) => {
+        clearGlobalDrag();
         if (!e.dataTransfer?.files?.length) return;
         e.preventDefault();
-        setGlobalDrag(false);
         const pdfs = Array.from(e.dataTransfer.files).filter((f) =>
           f.name.toLowerCase().endsWith(".pdf")
         );
@@ -468,11 +501,14 @@ export default function LitGraphWorkspace() {
     >
       {/* Global drag-and-drop overlay */}
       {globalDrag && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#090b10]/85 backdrop-blur-sm">
-          <div className="rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-500/10 px-10 py-8 text-center">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#090b10]/85 backdrop-blur-sm"
+          onClick={clearGlobalDrag}
+        >
+          <div className="pointer-events-none rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-500/10 px-10 py-8 text-center">
             <Upload className="mx-auto mb-2 h-8 w-8 text-cyan-300" />
             <p className="text-sm font-semibold text-white">Drop PDF(s) to queue for ingestion</p>
-            <p className="mt-1 text-xs text-zinc-400">Opens Library drawer automatically</p>
+            <p className="mt-1 text-xs text-zinc-400">Opens Library drawer automatically · Click or press Esc to dismiss</p>
           </div>
         </div>
       )}

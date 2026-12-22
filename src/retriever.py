@@ -483,14 +483,17 @@ class LitGraphRetriever:
                     for rec in hits:
                         rec["mode"] = "GRAPH_EVIDENCE"
                     buckets.append(hits)
-                for slot in range(per_paper_k):
-                    for bucket in buckets:
-                        if slot < len(bucket):
-                            records.append(bucket[slot])
+                # Group evidence chunks contiguously by paper_id (after KG header)
+                for bucket in buckets:
+                    records.extend(bucket)
 
         elif mode == "GLOBAL":
             cards = self.backend.retrieve_global()
             records = []
+            n_cards = max(1, len(cards))
+            budget_chars = max(2000, int(get_settings().max_context_chars))
+            # Dynamically size each paper's overview so ALL N papers fit cleanly inside budget
+            per_paper_cap = max(280, (budget_chars // n_cards) - 110)
             for card in cards:
                 parts = [f"Title: {card.get('title') or card.get('paper_id')}"]
                 if card.get("findings"):
@@ -501,11 +504,14 @@ class LitGraphRetriever:
                     parts.append(f"Benchmarks: {card['benchmarks']}")
                 if card.get("key_findings"):
                     parts.append(f"Key Findings: {card['key_findings']}")
+                body = "\n".join(parts)
+                if len(body) > per_paper_cap:
+                    body = body[:per_paper_cap].rstrip() + "..."
                 records.append(
                     {
                         "cid": f"summary::{card.get('paper_id')}",
                         "chunk_index": None,
-                        "text": "\n".join(parts),
+                        "text": body,
                         "prev_text": "",
                         "next_text": "",
                         "page_no": 1,
@@ -520,14 +526,6 @@ class LitGraphRetriever:
                         "mode": "GLOBAL",
                     }
                 )
-            boost_k = min(2, k)
-            boost_pool = max(boost_k * 4, 8) if use_rerank else boost_k
-            local_boost = self.backend.retrieve_local(query, q_emb, top_k=boost_pool)
-            if use_rerank:
-                local_boost = self.reranker.rerank(query, local_boost, top_k=boost_k)
-            for rec in local_boost:
-                rec["mode"] = "LOCAL_BOOST"
-                records.append(rec)
 
         elif mode == "MULTI_PAPER":
             targets = mentioned if len(mentioned) >= 2 else inferred_ids
@@ -560,11 +558,10 @@ class LitGraphRetriever:
                     rec["mode"] = "MULTI_PAPER"
                 buckets.append(hits)
 
+            # Group evidence chunks contiguously by paper_id (after KG header)
             records = []
-            for slot in range(per_paper_k):
-                for bucket in buckets:
-                    if slot < len(bucket):
-                        records.append(bucket[slot])
+            for bucket in buckets:
+                records.extend(bucket)
 
             kg_res = self.backend.query_cross_paper_graph([], paper_ids=set(targets))
             kg_rec = _format_kg_record(kg_res, title="Shared Graph Context")

@@ -189,13 +189,13 @@ class LitGraphReranker:
         if not valid_queries:
             return records[:top_k]
 
-        # Keep total CrossEncoder (query, doc) pairs <= 24 for fast CPU reranking
+        # Score ALL sub-queries; if total pairs exceed 24, cap candidates evenly rather than dropping sub-queries
         scored_queries = valid_queries
-        scored_records = records
-        if len(scored_queries) > 1 and len(scored_queries) * len(scored_records) > 24:
-            scored_queries = [scored_queries[0]]
-        if len(scored_records) > 24:
-            scored_records = scored_records[:24]
+        if len(scored_queries) > 1:
+            max_cands = max(2, 24 // len(scored_queries))
+            scored_records = records[:max_cands]
+        else:
+            scored_records = records[:24]
 
         t0 = time.perf_counter()
         docs = [_build_candidate_doc(r) for r in scored_records]
@@ -215,7 +215,7 @@ class LitGraphReranker:
             )
             return _select_with_mmr(records, top_k=top_k)
 
-        enriched: list[dict] = []
+        enriched_by_idx: list[dict] = []
         for idx, rec in enumerate(scored_records):
             item = dict(rec)
             best_ce = max(q_scores[idx] for q_scores in score_matrix)
@@ -229,37 +229,100 @@ class LitGraphReranker:
             if len(valid_queries) > 1:
                 sigs.add("subquery")
             item["signals"] = sorted(sigs)
-            enriched.append(item)
+            enriched_by_idx.append(item)
 
-        enriched.sort(key=lambda r: (r["confidence"], r["rerank_score"], r["wrrf_score"]), reverse=True)
+        enriched = sorted(
+            enriched_by_idx,
+            key=lambda r: (r["confidence"], r["rerank_score"], r["wrrf_score"]),
+            reverse=True,
+        )
         top1_conf = float(enriched[0]["confidence"])
+        low_conf = top1_conf < 0.10
 
-        if top1_conf < 0.10:
-            # Mark low_confidence so synthesizer can abstain instead of hallucinating from noise
-            out = _select_with_mmr(enriched, top_k=min(1, top_k))
+        if len(scored_queries) > 1:
+            # Balanced sub-query coverage: pick top-2 unique candidates per sub-query first
+            target_k = min(len(enriched_by_idx), 4) if low_conf else top_k
+            selected: list[dict] = []
+            selected_idxs: set[int] = set()
+            for qi in range(len(scored_queries)):
+                q_order = sorted(
+                    range(len(scored_records)),
+                    key=lambda i: score_matrix[qi][i],
+                    reverse=True,
+                )
+                picked_for_q = 0
+                for idx in q_order:
+                    if idx in selected_idxs:
+                        continue
+                    selected.append(enriched_by_idx[idx])
+                    selected_idxs.add(idx)
+                    picked_for_q += 1
+                    if picked_for_q >= 2 or len(selected) >= target_k:
+                        break
+                if len(selected) >= target_k:
+                    break
+
+            # Fill remaining slots up to target_k by max score across sub-queries
+            if len(selected) < target_k:
+                leftover = [
+                    r for idx, r in enumerate(enriched_by_idx) if idx not in selected_idxs
+                ]
+                leftover.sort(
+                    key=lambda r: (r["confidence"], r["rerank_score"], r["wrrf_score"]),
+                    reverse=True,
+                )
+                for r in _select_with_mmr(leftover, top_k=target_k - len(selected)):
+                    selected.append(r)
+            out = selected[:target_k]
+            if low_conf:
+                for r in out:
+                    r["low_confidence"] = True
+        elif low_conf:
+            # Keep up to 4 top candidates so header/metadata chunks still reach the synthesizer
+            target_k = min(len(enriched), 4)
+            out = _select_with_mmr(enriched, top_k=target_k)
+            if len(out) < target_k:
+                seen_ids = {id(r) for r in out}
+                for r in enriched:
+                    if id(r) not in seen_ids:
+                        out.append(r)
+                        seen_ids.add(id(r))
+                    if len(out) >= target_k:
+                        break
             for r in out:
                 r["low_confidence"] = True
         else:
-            # Relative-margin sigmoid filter: keep confidence >= 0.15 OR within 0.35 of top-1 confidence
+            # Relative-margin sigmoid filter with guaranteed floor of min(len, max(4, top_k - 2))
+            floor_k = min(len(enriched), max(4, top_k - 2))
             filtered = [
                 r for i, r in enumerate(enriched)
                 if i == 0 or r["confidence"] >= 0.15 or r["confidence"] >= (top1_conf - 0.35)
             ]
+            if len(filtered) < floor_k:
+                filtered = enriched[:floor_k]
             out = _select_with_mmr(filtered, top_k=top_k)
+            if len(out) < floor_k:
+                seen_ids = {id(r) for r in out}
+                for r in enriched:
+                    if id(r) not in seen_ids:
+                        out.append(r)
+                        seen_ids.add(id(r))
+                    if len(out) >= floor_k:
+                        break
 
         top1_after = f"{out[0].get('paper_id')}:p.{out[0].get('page_no')}" if out else "none"
         log_event(
             "retrieve.rerank",
             "ok",
             model=self.model_name,
-            queries=len(valid_queries),
-            candidates=len(records),
+            queries=len(scored_queries),
+            candidates=len(scored_records),
             kept=len(out),
             top_k=top_k,
             top1_before=top1_before,
             top1_after=top1_after,
             top1_confidence=round(top1_conf, 4),
-            low_confidence=top1_conf < 0.10,
+            low_confidence=low_conf,
             elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
         return out

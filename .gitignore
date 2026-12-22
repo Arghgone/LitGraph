@@ -32,3 +32,6 @@ bench_e2e_v3.py
 bench_chaos_v3.py
 stress_pdfs/
 bench_rounds_v3.py
+
+models/fastembed_cache/
+heldout_pdfs/
