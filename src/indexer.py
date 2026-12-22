@@ -4,11 +4,82 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
+from src.config import get_settings
 from src.graph import GraphBackend, _embedder, connect_backend, embed_texts
 from src.paths import DOCLING_CACHE, ensure_dirs
 from src.telemetry import log_event, timed_span
+
+_PAREN_ABBREV_RE = re.compile(r"\(([A-Z][A-Za-z0-9\-]{1,10})\)")
+
+
+def _extract_structural_aliases(data: dict) -> list[str]:
+    """Extract structural abbreviations from title colon-prefixes and page-1 parenthesized tags."""
+    title = (data.get("title") or "").strip()
+    page1_texts = [
+        (c.get("text") or "")
+        for c in (data.get("text_chunks") or [])
+        if int(c.get("page_no") or 1) == 1
+    ]
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def _add(tok: str) -> None:
+        clean = tok.strip()
+        low = clean.lower()
+        if len(clean) < 2 or len(clean) > 16 or low in seen:
+            return
+        seen.add(low)
+        out.append(clean)
+
+    # 1. Title colon prefix (e.g. "TERM: Subtitle")
+    if ":" in title:
+        prefix = title.split(":", 1)[0].strip()
+        if 2 <= len(prefix) <= 16 and " " not in prefix and re.match(r"^[A-Za-z0-9\-]+$", prefix):
+            _add(prefix)
+
+    # 2. Parenthesized abbreviations in title and page-1 text
+    for m in _PAREN_ABBREV_RE.findall(title):
+        if sum(1 for ch in m if ch.isupper()) >= 2:
+            _add(m)
+    for txt in page1_texts[:3]:
+        for m in _PAREN_ABBREV_RE.findall(txt):
+            if sum(1 for ch in m if ch.isupper()) >= 2:
+                _add(m)
+                if len(out) >= 12:
+                    return out
+    return out
+
+
+def _available_ram_gb() -> float | None:
+    try:
+        import psutil
+
+        return psutil.virtual_memory().available / (1024 ** 3)
+    except Exception:
+        return None
+
+
+def _encode_ram_aware(embedder, texts: list[str], base_batch_size: int) -> list[list[float]]:
+    """Encode texts in bounded micro-batches, stepping down batch size when free RAM < 2.5 GB."""
+    if not texts:
+        return []
+    out: list[list[float]] = []
+    idx = 0
+    bs = max(1, int(base_batch_size))
+    while idx < len(texts):
+        avail = _available_ram_gb()
+        if avail is not None:
+            if avail < 1.5:
+                bs = min(bs, 4)
+            elif avail < 2.5:
+                bs = min(bs, 8)
+        chunk = texts[idx : idx + bs]
+        out.extend(embed_texts(embedder, chunk, batch_size=len(chunk)))
+        idx += len(chunk)
+    return out
 
 
 class Neo4jIndexer:
@@ -51,12 +122,16 @@ class Neo4jIndexer:
                     missing_indices.append(idx)
 
             if embed_inputs:
-                new_vecs = embed_texts(self.embedder, embed_inputs)
+                base_bs = get_settings().embed_batch_size
+                new_vecs = _encode_ram_aware(self.embedder, embed_inputs, base_bs)
                 for idx, vec in zip(missing_indices, new_vecs):
                     resolved_embeddings[idx] = vec
 
             for chunk, emb in zip(chunks, resolved_embeddings):
                 chunk["embedding"] = emb
+
+            data["aliases"] = _extract_structural_aliases(data)
+            data["urls"] = list(data.get("urls") or [])
 
             meta["reused_embeddings"] = reused_count
             meta["encoded_embeddings"] = len(embed_inputs)
@@ -97,10 +172,13 @@ class Neo4jIndexer:
                     prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
                     pending_texts.append(f"{prefix}{txt}")
                     pending_refs.append((d_idx, c_idx))
+            data["aliases"] = _extract_structural_aliases(data)
+            data["urls"] = list(data.get("urls") or [])
             docs.append(data)
 
         if pending_texts:
-            new_vecs = embed_texts(self.embedder, pending_texts, batch_size=16)
+            base_bs = get_settings().embed_batch_size
+            new_vecs = _encode_ram_aware(self.embedder, pending_texts, base_bs)
             for (d_idx, c_idx), vec in zip(pending_refs, new_vecs):
                 docs[d_idx]["text_chunks"][c_idx]["embedding"] = vec
 

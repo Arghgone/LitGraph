@@ -32,6 +32,27 @@ TOKEN_RE = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*")
 UNICODE_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
+def _char_ngrams(text: str, *, n_min: int = 3, n_max: int = 5, max_grams: int = 600) -> set[str]:
+    """Extract normalized character n-grams (3..5) for typo- and substring-tolerant sparse search."""
+    cleaned = re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    if not cleaned:
+        return set()
+    grams: set[str] = set()
+    for word in cleaned.split():
+        if len(word) < n_min:
+            continue
+        padded = f"<{word}>"
+        wlen = len(padded)
+        for n in range(n_min, n_max + 1):
+            if wlen < n:
+                break
+            for i in range(wlen - n + 1):
+                grams.add(padded[i : i + n])
+                if len(grams) >= max_grams:
+                    return grams
+    return grams
+
+
 def _embedder() -> TextEmbedding:
     model_name = get_settings().embedding_model
     threads = min(4, max(2, (os.cpu_count() or 4) // 2))
@@ -795,10 +816,28 @@ class Neo4jBackend(GraphBackend):
                     """
                 )
             )
+        direct_citations = [r.data() for r in d_rows]
+        shared_citations = [r.data() for r in r_rows]
+        outgoing_citations: dict[str, list[dict]] = {}
+        incoming_citations: dict[str, list[dict]] = {}
+        for edge in direct_citations:
+            src_p, dst_p = edge.get("source"), edge.get("target")
+            if src_p and dst_p:
+                outgoing_citations.setdefault(src_p, []).append({"target": dst_p, "via": edge.get("via", "")})
+                incoming_citations.setdefault(dst_p, []).append({"source": src_p, "via": edge.get("via", "")})
+        shared_references: dict[str, list[str]] = {}
+        for ref in shared_citations:
+            lbl = ref.get("label") or ref.get("key") or ""
+            for pid in ref.get("papers") or []:
+                if lbl:
+                    shared_references.setdefault(pid, []).append(lbl)
         return {
             "shared_concepts": [r.data() for r in c_rows],
-            "shared_citations": [r.data() for r in r_rows],
-            "direct_citations": [r.data() for r in d_rows],
+            "shared_citations": shared_citations,
+            "direct_citations": direct_citations,
+            "outgoing_citations": outgoing_citations,
+            "incoming_citations": incoming_citations,
+            "shared_references": shared_references,
         }
 
     def query_cross_paper_graph(self, query_terms: list[str], *, paper_ids: set[str] | None = None) -> dict:
@@ -972,13 +1011,68 @@ class LocalBackend(GraphBackend):
         self._doc_tokens = [tokenize(f"{c.get('section', '')} {c['text']}") for c in chunks]
         self._bm25 = BM25Okapi(self._doc_tokens) if self._doc_tokens else None
 
-        self._tbl_tokens = [tokenize(f"{t.get('section', '')} {t['markdown']}") for t in tables]
+        self._tbl_tokens = [
+            tokenize(f"{t.get('section', '')} {t.get('row_index_text') or t['markdown']}")
+            for t in tables
+        ]
         self._tbl_bm25 = BM25Okapi(self._tbl_tokens) if self._tbl_tokens else None
+
+        # Corpus-derived character 3-5 gram sparse inverted index over chunks + table rows + paper URLs
+        self._char_ngram_index: dict[str, list[int]] = {}
+        self._char_ngram_lens: list[int] = [0] * len(chunks)
+        if chunks:
+            tbl_text_by_page: dict[tuple[str, int], list[str]] = {}
+            for t in tables:
+                key = (t["paper_id"], int(t["page_no"]))
+                tbl_text_by_page.setdefault(key, []).append(t.get("row_index_text") or t.get("markdown") or "")
+            urls_by_paper: dict[str, str] = {}
+            for pid, pmeta in (self.data.get("papers") or {}).items():
+                u_list = [
+                    str(u.get("url") if isinstance(u, dict) else u)
+                    for u in (pmeta.get("urls") or [])
+                ]
+                if u_list:
+                    urls_by_paper[pid] = " ".join(u_list)
+
+            max_df = max(4, int(len(chunks) * 0.60))
+            for idx, c in enumerate(chunks):
+                pid = c["paper_id"]
+                pno = int(c["page_no"])
+                tbl_extra = " ".join(tbl_text_by_page.get((pid, pno), []))
+                url_extra = urls_by_paper.get(pid, "")
+                blob = f"{c.get('section', '')} {c['text']} {tbl_extra} {url_extra}"
+                grams = _char_ngrams(blob)
+                self._char_ngram_lens[idx] = max(1, len(grams))
+                for g in grams:
+                    lst = self._char_ngram_index.get(g)
+                    if lst is None:
+                        self._char_ngram_index[g] = [idx]
+                    elif len(lst) <= max_df:
+                        lst.append(idx)
+            # Prune overly ubiquitous n-grams to keep lookup fast & compact
+            self._char_ngram_index = {
+                g: lst for g, lst in self._char_ngram_index.items() if len(lst) <= max_df
+            }
 
     def _save(self) -> None:
         with timed_span("local_store.save") as meta:
-            np.save(self.emb_path, self._emb_raw.astype(np.float32, copy=False))
-            self.path.write_text(json.dumps(self.data, ensure_ascii=False), encoding="utf-8")
+            emb_tmp = self.emb_path.with_name(self.emb_path.name + ".tmp")
+            json_tmp = self.path.with_name(self.path.name + ".tmp")
+
+            arr = self._emb_raw.astype(np.float32, copy=False)
+            with emb_tmp.open("wb") as fh:
+                np.save(fh, arr)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(emb_tmp, self.emb_path)
+
+            payload = json.dumps(self.data, ensure_ascii=False)
+            with json_tmp.open("w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(json_tmp, self.path)
+
             meta["json_mb"] = round(self.path.stat().st_size / (1024 ** 2), 2)
             meta["npy_mb"] = round(self.emb_path.stat().st_size / (1024 ** 2), 2)
             meta["chunks"] = len(self.data["chunks"])
@@ -1041,6 +1135,9 @@ class LocalBackend(GraphBackend):
                 "paper_id": pid,
                 "title": p.get("title") or pid,
                 "findings": p.get("findings") or "",
+                "aliases": list(p.get("aliases") or []),
+                "urls": list(p.get("urls") or []),
+                "doi": p.get("doi") or "",
             }
             for pid, p in sorted(self.data["papers"].items())
         ]
@@ -1062,6 +1159,9 @@ class LocalBackend(GraphBackend):
             "id": file_name,
             "title": data.get("title") or file_name,
             "parser_mode": data.get("parser_mode") or "unknown",
+            "aliases": list(data.get("aliases") or []),
+            "urls": list(data.get("urls") or []),
+            "doi": data.get("doi") or "",
             **card,
         }
 
@@ -1277,6 +1377,32 @@ class LocalBackend(GraphBackend):
                         }
                         _register(synth, "table", rank, weight=0.95, extra_table=tbl["markdown"])
 
+        # 3b. Corpus-derived character 3-5 gram sparse search fused into RRF
+        if self._char_ngram_index:
+            t0 = time.perf_counter()
+            q_grams = _char_ngrams(lexical_query or query, max_grams=240)
+            if q_grams:
+                n_docs = max(1, len(chunks))
+                gram_scores: dict[int, float] = {}
+                for g in q_grams:
+                    posting = self._char_ngram_index.get(g)
+                    if not posting:
+                        continue
+                    idf = float(np.log((n_docs + 1.0) / (len(posting) + 1.0)) + 1.0)
+                    for idx in posting:
+                        if allowed_set is None or idx in allowed_set:
+                            gram_scores[idx] = gram_scores.get(idx, 0.0) + idf
+                if gram_scores:
+                    ranked_g = sorted(
+                        gram_scores.items(),
+                        key=lambda kv: kv[1] / (self._char_ngram_lens[kv[0]] ** 0.25),
+                        reverse=True,
+                    )[:pool]
+                    for rank, (idx, _) in enumerate(ranked_g, start=1):
+                        _register(chunks[idx], "char_ngram", rank, weight=0.85)
+                    timings["char_ngram_hits"] = len(ranked_g)
+            timings["char_ngram_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
         ranked = sorted(fused.values(), key=lambda r: r["score"], reverse=True)[:top_k]
 
         # 4. 1-hop graph expansion
@@ -1359,10 +1485,27 @@ class LocalBackend(GraphBackend):
         ]
         shared_citations.sort(key=lambda x: (-len(x["papers"]), x["label"]))
 
+        direct_citations = list(self.data.get("paper_links") or [])
+        outgoing_citations: dict[str, list[dict]] = {}
+        incoming_citations: dict[str, list[dict]] = {}
+        for edge in direct_citations:
+            src_p, dst_p = edge.get("source"), edge.get("target")
+            if src_p and dst_p:
+                outgoing_citations.setdefault(src_p, []).append({"target": dst_p, "via": edge.get("via", "")})
+                incoming_citations.setdefault(dst_p, []).append({"source": src_p, "via": edge.get("via", "")})
+        shared_references: dict[str, list[str]] = {}
+        for ref in shared_citations[:60]:
+            lbl = ref.get("label") or ref.get("key") or ""
+            for pid in ref.get("papers") or []:
+                if lbl:
+                    shared_references.setdefault(pid, []).append(lbl)
         return {
             "shared_concepts": shared_concepts[:60],
             "shared_citations": shared_citations[:60],
-            "direct_citations": list(self.data.get("paper_links") or []),
+            "direct_citations": direct_citations,
+            "outgoing_citations": outgoing_citations,
+            "incoming_citations": incoming_citations,
+            "shared_references": shared_references,
         }
 
     def query_cross_paper_graph(self, query_terms: list[str], *, paper_ids: set[str] | None = None) -> dict:

@@ -12,6 +12,7 @@ from src.config import get_settings
 from src.decomposer import decompose_query
 from src.graph import GraphBackend, STOPWORDS, _embedder, connect_backend, embed_texts, tokenize
 from src.reranker import LitGraphReranker
+from src.server_manager import is_server_online
 from src.telemetry import log_event
 
 GLOBAL_PATTERNS = [
@@ -172,8 +173,104 @@ def _is_graph_query(query: str) -> bool:
     return any(re.search(pattern, query, re.I) for pattern in GRAPH_PATTERNS)
 
 
+def _rewrite_query_with_history(
+    query: str,
+    history: list[dict[str, str]] | None,
+) -> dict:
+    """Turn (last 2 turns + current query) into a standalone query when LLM is online."""
+    default = {
+        "standalone_query": query,
+        "continue_prior_docs": False,
+        "intent": "",
+    }
+    if not history or not is_server_online():
+        return default
+    s = get_settings()
+    recent = [
+        {"role": m.get("role", "user"), "content": str(m.get("content") or "")[:600]}
+        for m in history[-4:]
+        if m.get("role") in {"user", "assistant"} and str(m.get("content") or "").strip()
+    ]
+    if not recent:
+        return default
+    try:
+        import json as _json
+        from openai import OpenAI
+
+        client = OpenAI(base_url=s.llm_base_url, api_key="llama-server", timeout=3.0)
+        transcript = "\n".join(f"{m['role']}: {m['content']}" for m in recent)
+        resp = client.chat.completions.create(
+            model=s.llm_model_name,
+            temperature=0.0,
+            max_tokens=120,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Rewrite the user's latest message into a standalone search query using the conversation history. "
+                        "Respond with strict JSON only: "
+                        '{"standalone_query": "...", "continue_prior_docs": true/false, "intent": "local|multi|graph|global"}'
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"History:\n{transcript}\n\nLatest query: {query}",
+                },
+            ],
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        m_json = re.search(r"\{[\s\S]*\}", raw)
+        if not m_json:
+            return default
+        parsed = _json.loads(m_json.group(0))
+        sq = str(parsed.get("standalone_query") or "").strip() or query
+        intent = str(parsed.get("intent") or "").strip().lower()
+        if intent not in {"local", "multi", "graph", "global"}:
+            intent = ""
+        return {
+            "standalone_query": sq,
+            "continue_prior_docs": bool(parsed.get("continue_prior_docs", False)),
+            "intent": intent,
+        }
+    except Exception:
+        return default
+
+
 def _format_kg_record(kg_res: dict, title: str = "Cross-Paper Knowledge Graph") -> dict | None:
     parts: list[str] = []
+    out_map = kg_res.get("outgoing_citations") or {}
+    in_map = kg_res.get("incoming_citations") or {}
+    shared_refs_map = kg_res.get("shared_references") or {}
+    if out_map:
+        lines = [
+            f"- {pid} -> " + ", ".join(f"{e['target']} ({e.get('via') or 'cites'})" for e in edges)
+            for pid, edges in sorted(out_map.items())
+            if edges
+        ]
+        if lines:
+            parts.append("Outgoing Citations:\n" + "\n".join(lines))
+    if in_map:
+        lines = [
+            f"- {pid} <- " + ", ".join(f"{e['source']} ({e.get('via') or 'cites'})" for e in edges)
+            for pid, edges in sorted(in_map.items())
+            if edges
+        ]
+        if lines:
+            parts.append("Incoming Citations:\n" + "\n".join(lines))
+    if shared_refs_map:
+        lines = [
+            f"- {pid}: " + ", ".join(refs[:10])
+            for pid, refs in sorted(shared_refs_map.items())
+            if refs
+        ]
+        if lines:
+            parts.append("Shared References:\n" + "\n".join(lines))
+    if not out_map and not in_map and kg_res.get("direct_citations"):
+        direct_lines = [
+            f"- {d['source']} -> {d['target']} ({d.get('via') or 'cites'})"
+            for d in kg_res["direct_citations"]
+        ]
+        parts.append("Direct Paper-to-Paper Citations:\n" + "\n".join(direct_lines))
     if kg_res.get("shared_citations"):
         cite_lines = [
             f"- {r['label']}: {', '.join(r['papers'])}"
@@ -186,12 +283,6 @@ def _format_kg_record(kg_res: dict, title: str = "Cross-Paper Knowledge Graph") 
             for c in kg_res["shared_concepts"]
         ]
         parts.append("Shared / Matched Concepts:\n" + "\n".join(concept_lines))
-    if kg_res.get("direct_citations"):
-        direct_lines = [
-            f"- {d['source']} -> {d['target']} ({d.get('via') or 'cites'})"
-            for d in kg_res["direct_citations"]
-        ]
-        parts.append("Direct Paper-to-Paper Citations:\n" + "\n".join(direct_lines))
     if not parts:
         return None
     return {
@@ -302,6 +393,7 @@ class LitGraphRetriever:
         rerank: bool | None = None,
         decompose: bool | None = None,
         active_paper_ids: list[str] | None = None,
+        history: list[dict[str, str]] | None = None,
     ) -> dict:
         t0 = time.perf_counter()
         settings = get_settings()
@@ -312,35 +404,63 @@ class LitGraphRetriever:
         all_papers = self.backend.indexed_paper_ids()
         paper_count = len(all_papers)
 
-        mentioned = extract_mentioned_papers(query, all_papers)
+        rewrite_meta = _rewrite_query_with_history(query, history)
+        effective_query = rewrite_meta["standalone_query"]
+
+        mentioned = extract_mentioned_papers(effective_query, all_papers)
         if not mentioned and active_paper_ids:
             mentioned = [pid for pid in active_paper_ids if pid in all_papers]
+        if not mentioned and rewrite_meta["continue_prior_docs"] and history:
+            for turn in reversed(history[-4:]):
+                if turn.get("role") == "assistant":
+                    prior_cited = extract_mentioned_papers(str(turn.get("content") or ""), all_papers)
+                    if prior_cited:
+                        mentioned = prior_cited
+                        break
 
         inferred_scored: list[tuple[str, float]] = []
-        if not mentioned and paper_count > 1 and not _is_global_query(query) and not _is_graph_query(query):
-            if COMPARATIVE_RE.search(query):
+        if not mentioned and paper_count > 1 and not _is_global_query(effective_query) and not _is_graph_query(effective_query):
+            if COMPARATIVE_RE.search(effective_query):
                 catalog = self.backend.paper_catalog()
-                inferred_scored = infer_papers_by_topic(query, catalog)
+                inferred_scored = infer_papers_by_topic(effective_query, catalog)
 
         inferred_ids = [pid for pid, _ in inferred_scored]
-        mode = route_query(
-            query,
-            paper_count=paper_count,
-            mentioned_count=len(mentioned),
-            inferred_count=len(inferred_ids),
-        )
+        intent_map = {"local": "LOCAL", "multi": "MULTI_PAPER", "graph": "GRAPH", "global": "GLOBAL"}
+        if rewrite_meta["intent"] in intent_map and paper_count > 1:
+            mode = intent_map[rewrite_meta["intent"]]
+            if mode == "MULTI_PAPER" and not mentioned and len(inferred_ids) < 2:
+                mode = route_query(
+                    effective_query,
+                    paper_count=paper_count,
+                    mentioned_count=len(mentioned),
+                    inferred_count=len(inferred_ids),
+                )
+        else:
+            mode = route_query(
+                effective_query,
+                paper_count=paper_count,
+                mentioned_count=len(mentioned),
+                inferred_count=len(inferred_ids),
+            )
 
-        sub_queries_raw = [query] if mode == "GLOBAL" else decompose_query(query, enabled=use_decompose)
+        sub_queries_raw = [effective_query] if mode == "GLOBAL" else decompose_query(effective_query, enabled=use_decompose)
         if not sub_queries_raw:
-            sub_queries_raw = [query]
+            sub_queries_raw = [effective_query]
 
         clean_subs = [_strip_paper_names(sq, mentioned) if mentioned else sq for sq in sub_queries_raw]
         sub_embs = embed_texts(self.embedder, clean_subs)
         q_emb = sub_embs[0]
 
         if mode == "GRAPH":
-            q_terms = tokenize(query, drop_stopwords=True)
+            q_terms = tokenize(effective_query, drop_stopwords=True)
             kg_res = self.backend.query_cross_paper_graph(q_terms)
+            try:
+                snap = self.backend.graph_snapshot(min_shared=2)
+                kg_res["outgoing_citations"] = snap.get("outgoing_citations") or {}
+                kg_res["incoming_citations"] = snap.get("incoming_citations") or {}
+                kg_res["shared_references"] = snap.get("shared_references") or {}
+            except Exception:
+                pass
             kg_rec = _format_kg_record(kg_res, title="Cross-Paper Knowledge Graph")
             records: list[dict] = [kg_rec] if kg_rec else []
 
@@ -497,12 +617,15 @@ class LitGraphRetriever:
             hit_summary=hit_summary[:10],
             elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
+        low_confidence = bool(records) and all(bool(r.get("low_confidence")) for r in records)
         return {
             "query": query,
+            "standalone_query": effective_query,
             "mode": mode,
             "mentioned": mentioned,
             "inferred": inferred_scored,
             "sub_queries": clean_subs,
+            "low_confidence": low_confidence,
             "records": records,
         }
 

@@ -18,7 +18,8 @@ SERVER_BAT = MODELS_DIR / "start_server.bat"
 LLAMA_LOG = LOGS_DIR / "llama_server.log"
 
 
-def _hidden_win_kwargs() -> dict:
+def hidden_subprocess_kwargs() -> dict:
+    """Return Windows subprocess kwargs that suppress console window creation."""
     if os.name != "nt":
         return {}
     si = subprocess.STARTUPINFO()
@@ -30,6 +31,9 @@ def _hidden_win_kwargs() -> dict:
     }
 
 
+_hidden_win_kwargs = hidden_subprocess_kwargs
+
+
 @lru_cache(maxsize=4)
 def _server_help_text(binary: str) -> str:
     try:
@@ -37,8 +41,8 @@ def _server_help_text(binary: str) -> str:
             [binary, "--help"],
             capture_output=True,
             text=True,
-            timeout=5,
-            **_hidden_win_kwargs(),
+            timeout=10,
+            **hidden_subprocess_kwargs(),
         )
         return (proc.stdout or "") + "\n" + (proc.stderr or "")
     except Exception:
@@ -52,6 +56,10 @@ def _build_llama_cmd() -> list[str] | None:
 
     binary = str(s.llama_server_bin.resolve())
     help_text = _server_help_text(binary)
+    ngl = s.llm_n_gpu_layers
+    threads = s.llm_threads
+    if s.hardware_profile == "cpu_8gb":
+        threads = min(threads, min(6, max(2, (os.cpu_count() or 4) // 2)))
 
     cmd = [
         binary,
@@ -59,14 +67,14 @@ def _build_llama_cmd() -> list[str] | None:
         "--host", s.llm_host,
         "--port", str(s.llm_port),
         "-c", str(s.llm_ctx_size),
-        "-ngl", str(s.llm_n_gpu_layers),
-        "-t", str(s.llm_threads),
+        "-ngl", str(ngl),
+        "-t", str(threads),
         "-np", "1",
         "-b", "512",
         "-ub", "256",
     ]
 
-    if s.llm_flash_attn:
+    if ngl > 0 and s.llm_flash_attn:
         if "--flash-attn [on|off|auto]" in help_text or "flash-attn [on" in help_text:
             cmd.extend(["-fa", "on"])
         elif "-fa" in help_text or "--flash-attn" in help_text:
@@ -135,7 +143,7 @@ def stop_llm_server() -> None:
                     capture_output=True,
                     text=True,
                     timeout=10,
-                    **_hidden_win_kwargs(),
+                    **hidden_subprocess_kwargs(),
                 )
                 meta["taskkill_rc"] = res.returncode
                 meta["taskkill_msg"] = ((res.stdout or "") + " " + (res.stderr or "")).strip()[:200]
@@ -159,7 +167,7 @@ def start_llm_server(timeout: int = 45) -> bool:
 
     ensure_dirs()
     cmd = _build_llama_cmd()
-    win_kw = _hidden_win_kwargs()
+    win_kw = hidden_subprocess_kwargs()
 
     with timed_span("llm.start", include_hw=True, cmd=" ".join(cmd) if cmd else str(SERVER_BAT)) as meta:
         if cmd is not None:

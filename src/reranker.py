@@ -1,4 +1,4 @@
-"""CPU ONNX Cross-Encoder reranker with page diversity (0 MB VRAM)."""
+"""CPU ONNX Cross-Encoder reranker with MMR semantic deduplication & sigmoid calibration."""
 
 from __future__ import annotations
 
@@ -6,17 +6,32 @@ import math
 import os
 import re
 import time
-from collections import defaultdict
+from collections import Counter
 from typing import Any
 
 from src.config import get_settings
 from src.telemetry import log_event, timed_span
 
 MD_SEP_LINE_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
+_WORD_RE = re.compile(r"[a-z0-9]+")
 
 
 def _sigmoid(logit: float) -> float:
     return 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, logit))))
+
+
+def _text_cosine(a: Counter[str], b: Counter[str]) -> float:
+    if not a or not b:
+        return 0.0
+    common = set(a) & set(b)
+    if not common:
+        return 0.0
+    dot = sum(a[k] * b[k] for k in common)
+    na = math.sqrt(sum(v * v for v in a.values()))
+    nb = math.sqrt(sum(v * v for v in b.values()))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
 
 
 def _compact_table_for_ce(tbl: str, *, max_chars: int = 950) -> str:
@@ -62,37 +77,34 @@ def _build_candidate_doc(rec: dict) -> str:
     return "\n".join(parts)
 
 
-def _select_with_page_diversity(
+def _select_with_mmr(
     scored: list[dict],
     *,
     top_k: int,
-    max_per_page: int = 2,
+    dup_cosine: float = 0.90,
 ) -> list[dict]:
-    """Select top_k items by score with a soft per-page cap."""
+    """Select top_k diverse candidates via lightweight MMR deduplication (collapses cosine > 0.90)."""
+    if not scored:
+        return []
+    tf_vecs = [
+        Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
+        for r in scored
+    ]
     selected: list[dict] = []
-    deferred: list[dict] = []
-    page_counts: dict[tuple[str, int], int] = defaultdict(int)
+    selected_vecs: list[Counter[str]] = []
 
-    for rec in scored:
+    for rec, vec in zip(scored, tf_vecs):
         if len(selected) >= top_k:
             break
-        pkey = (str(rec.get("paper_id") or ""), int(rec.get("page_no") or 1))
-        if page_counts[pkey] >= max_per_page:
-            deferred.append(rec)
+        if any(_text_cosine(vec, sv) > dup_cosine for sv in selected_vecs):
             continue
         selected.append(rec)
-        page_counts[pkey] += 1
-
-    for rec in deferred:
-        if len(selected) >= top_k:
-            break
-        selected.append(rec)
-
+        selected_vecs.append(vec)
     return selected
 
 
 class LitGraphReranker:
-    """Lazy-loading FastEmbed TextCrossEncoder wrapper with graceful fallback."""
+    """Lazy-loading FastEmbed TextCrossEncoder wrapper with MMR dedup & sigmoid confidence gating."""
 
     def __init__(self, model_name: str | None = None, *, enabled: bool | None = None):
         s = get_settings()
@@ -150,14 +162,15 @@ class LitGraphReranker:
         top_k: int,
         max_per_page: int | None = None,
     ) -> list[dict]:
-        """Score candidates across 1+ queries and return top_k sorted by rerank score with page diversity."""
-        page_cap = max_per_page if max_per_page is not None else self.default_max_per_page
-        if not records or len(records) <= 1 or not self.enabled:
-            return _select_with_page_diversity(records, top_k=top_k, max_per_page=page_cap) if records else []
+        """Score candidates across 1+ queries, apply MMR dedup, and gate on sigmoid relative margin."""
+        if not records:
+            return []
+        if len(records) <= 1 or not self.enabled:
+            return _select_with_mmr(records, top_k=top_k)
 
         encoder = self._ensure_loaded()
         if encoder is None:
-            return _select_with_page_diversity(records, top_k=top_k, max_per_page=page_cap)
+            return _select_with_mmr(records, top_k=top_k)
 
         valid_queries = [q.strip() for q in queries if q and q.strip()]
         if not valid_queries:
@@ -179,15 +192,17 @@ class LitGraphReranker:
                 error=f"{type(exc).__name__}: {exc}",
                 status="warn",
             )
-            return _select_with_page_diversity(records, top_k=top_k, max_per_page=page_cap)
+            return _select_with_mmr(records, top_k=top_k)
 
         enriched: list[dict] = []
         for idx, rec in enumerate(records):
             item = dict(rec)
             best_ce = max(q_scores[idx] for q_scores in score_matrix)
+            conf = _sigmoid(best_ce)
             item["wrrf_score"] = item.get("score", 0.0)
             item["rerank_score"] = round(best_ce, 4)
-            item["confidence"] = round(_sigmoid(best_ce), 4)
+            item["confidence"] = round(conf, 4)
+            item["low_confidence"] = False
             sigs = set(item.get("signals") or [])
             sigs.add("reranked")
             if len(valid_queries) > 1:
@@ -195,21 +210,35 @@ class LitGraphReranker:
             item["signals"] = sorted(sigs)
             enriched.append(item)
 
-        enriched.sort(key=lambda r: (r["rerank_score"], r["wrrf_score"]), reverse=True)
-        out = _select_with_page_diversity(enriched, top_k=top_k, max_per_page=page_cap)
-        top1_after = f"{out[0].get('paper_id')}:p.{out[0].get('page_no')}"
+        enriched.sort(key=lambda r: (r["confidence"], r["rerank_score"], r["wrrf_score"]), reverse=True)
+        top1_conf = float(enriched[0]["confidence"])
 
+        if top1_conf < 0.10:
+            # Mark low_confidence so synthesizer can abstain instead of hallucinating from noise
+            out = _select_with_mmr(enriched, top_k=min(1, top_k))
+            for r in out:
+                r["low_confidence"] = True
+        else:
+            # Relative-margin sigmoid filter: keep confidence >= 0.15 OR within 0.35 of top-1 confidence
+            filtered = [
+                r for i, r in enumerate(enriched)
+                if i == 0 or r["confidence"] >= 0.15 or r["confidence"] >= (top1_conf - 0.35)
+            ]
+            out = _select_with_mmr(filtered, top_k=top_k)
+
+        top1_after = f"{out[0].get('paper_id')}:p.{out[0].get('page_no')}" if out else "none"
         log_event(
             "retrieve.rerank",
             "ok",
             model=self.model_name,
             queries=len(valid_queries),
             candidates=len(records),
+            kept=len(out),
             top_k=top_k,
-            max_per_page=page_cap,
             top1_before=top1_before,
             top1_after=top1_after,
-            top1_score=out[0]["rerank_score"],
+            top1_confidence=round(top1_conf, 4),
+            low_confidence=top1_conf < 0.10,
             elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
         return out

@@ -16,7 +16,7 @@ from pathlib import Path
 from src.config import get_settings
 from src.hybrid_manager import stop_hybrid_server
 from src.paths import DOCLING_CACHE, RAW_PDFS, ROOT, ensure_dirs
-from src.server_manager import stop_llm_server
+from src.server_manager import hidden_subprocess_kwargs, stop_llm_server
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
 
 
@@ -76,19 +76,98 @@ def _find_app_browser() -> Path | None:
     return None
 
 
-def _hidden_win_kwargs() -> dict:
+def _create_kill_on_close_job() -> int | None:
+    """Create a Win32 Job Object configured to kill assigned child trees when closed."""
     if os.name != "nt":
-        return {}
-    si = subprocess.STARTUPINFO()
-    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    si.wShowWindow = 0  # SW_HIDE
-    return {
-        "creationflags": subprocess.CREATE_NO_WINDOW,
-        "startupinfo": si,
-    }
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+
+        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+        JobObjectExtendedLimitInformation = 9
+
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = kernel32.SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if not ok:
+            kernel32.CloseHandle(job)
+            return None
+        return int(job)
+    except Exception:
+        return None
 
 
-def _kill_proc_tree(proc: subprocess.Popen | None) -> None:
+def _assign_to_job(job_handle: int | None, proc: subprocess.Popen | None) -> None:
+    if not job_handle or proc is None or os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        h_proc = int(getattr(proc, "_handle", 0))
+        if h_proc:
+            kernel32.AssignProcessToJobObject(job_handle, h_proc)
+    except Exception:
+        pass
+
+
+def _close_job(job_handle: int | None) -> None:
+    if not job_handle or os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle(job_handle)
+    except Exception:
+        pass
+
+
+def _kill_proc_tree(proc: subprocess.Popen | None, *, has_job: bool = False) -> None:
     if proc is None or proc.poll() is not None:
         return
     try:
@@ -98,17 +177,17 @@ def _kill_proc_tree(proc: subprocess.Popen | None) -> None:
             return
         except subprocess.TimeoutExpired:
             pass
-        if os.name == "nt":
+        if has_job or os.name != "nt":
+            proc.kill()
+            proc.wait(timeout=5)
+        else:
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=10,
-                **_hidden_win_kwargs(),
+                **hidden_subprocess_kwargs(),
             )
-        else:
-            proc.kill()
-            proc.wait(timeout=5)
     except Exception:
         pass
 
@@ -147,7 +226,8 @@ def main() -> int:
 
     neo4j_process: subprocess.Popen | None = None
     server_process: subprocess.Popen | None = None
-    win_kw = _hidden_win_kwargs()
+    job_handle = _create_kill_on_close_job()
+    win_kw = hidden_subprocess_kwargs()
 
     try:
         # 1. Optional Neo4j (only when explicitly enabled via USE_NEO4J=true)
@@ -160,6 +240,7 @@ def main() -> int:
                     stderr=subprocess.DEVNULL,
                     **win_kw,
                 )
+                _assign_to_job(job_handle, neo4j_process)
                 _wait_for_port(7687, timeout=25)
 
         # 2. Ingest any uncached PDFs dropped directly into data/raw_pdfs/
@@ -186,6 +267,7 @@ def main() -> int:
                 stderr=subprocess.DEVNULL,
                 **win_kw,
             )
+            _assign_to_job(job_handle, server_process)
             _wait_for_health(f"{app_url}/api/health", timeout=30)
 
             log_event(
@@ -217,6 +299,7 @@ def main() -> int:
                         stderr=subprocess.DEVNULL,
                         **win_kw,
                     )
+                    _assign_to_job(job_handle, app_proc)
                     app_proc.wait()
                 else:
                     webbrowser.open(app_url)
@@ -226,10 +309,13 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        _kill_proc_tree(server_process)
-        stop_hybrid_server()
-        stop_llm_server()
-        _kill_proc_tree(neo4j_process)
+        has_job = job_handle is not None
+        _kill_proc_tree(server_process, has_job=has_job)
+        if not has_job:
+            stop_hybrid_server()
+            stop_llm_server()
+        _kill_proc_tree(neo4j_process, has_job=has_job)
+        _close_job(job_handle)
     return 0
 
 

@@ -26,26 +26,100 @@ SYSTEM_PROMPT = (
 )
 
 
-def _truncate_rows(text: str, cap: int) -> str:
-    """Emit Markdown text verbatim when within cap; otherwise keep header and rows up to cap."""
+_CITE_REF_RE = re.compile(r"\[([^\[\]]+?\.pdf),\s*(?:Page|p\.)\s*(\d+)\]", re.I)
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def validate_citations(answer: str, records: list[dict]) -> tuple[str, list[dict]]:
+    """Validate every inline PDF citation against retrieved (paper_id, page_no) pairs."""
+    valid_pairs: set[tuple[str, int]] = set()
+    for rec in records or []:
+        pid = str(rec.get("paper_id") or "").strip().lower()
+        pno = rec.get("page_no")
+        if pid and pno is not None:
+            valid_pairs.add((pid, int(pno)))
+
+    warnings: list[dict] = []
+
+    def _replace(m: re.Match[str]) -> str:
+        raw_pid = m.group(1).strip()
+        pno = int(m.group(2))
+        if (raw_pid.lower(), pno) in valid_pairs:
+            return m.group(0)
+        warnings.append(
+            {
+                "citation": m.group(0),
+                "paper_id": raw_pid,
+                "page_no": pno,
+                "reason": "not_in_retrieved_records",
+            }
+        )
+        return f"[unverified: {raw_pid}, p.{pno}]"
+
+    cleaned = _CITE_REF_RE.sub(_replace, answer or "")
+    return cleaned, warnings
+
+
+def _truncate_rows(text: str, cap: int, *, query: str = "") -> str:
+    """Emit Markdown table verbatim when within cap; else keep header + query-relevant rows in order."""
     if len(text) <= cap:
         return text
     lines = text.splitlines()
-    out: list[str] = []
-    used = 0
-    for ln in lines:
-        if used + len(ln) + 1 > cap and out:
-            omitted = len(lines) - len(out)
-            out.append(f"... ({omitted} row(s) omitted)")
+    if len(lines) <= 3:
+        return text[:cap] + "\n...(truncated)"
+
+    # Identify leading caption / header / separator lines (up to 3 lines)
+    head_end = 1
+    for i in range(1, min(3, len(lines))):
+        if re.match(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$", lines[i]):
+            head_end = i + 1
             break
-        out.append(ln)
-        used += len(ln) + 1
+    head = lines[:head_end]
+    body = lines[head_end:]
+    used = sum(len(ln) + 1 for ln in head)
+
+    q_toks = {t for t in _TOKEN_RE.findall((query or "").lower()) if len(t) >= 2}
+    if not q_toks:
+        out = list(head)
+        for ln in body:
+            if used + len(ln) + 1 > cap and len(out) > len(head):
+                out.append(f"... ({len(lines) - len(out)} row(s) omitted)")
+                break
+            out.append(ln)
+            used += len(ln) + 1
+        return "\n".join(out)
+
+    # Rank body rows by token overlap with the standalone query, then emit in original row order
+    scored: list[tuple[int, int]] = []
+    for idx, ln in enumerate(body):
+        ln_toks = set(_TOKEN_RE.findall(ln.lower()))
+        ov = len(q_toks & ln_toks)
+        scored.append((ov, idx))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]))
+
+    picked: list[int] = []
+    for _ov, idx in scored:
+        ln_len = len(body[idx]) + 1
+        if used + ln_len <= cap or not picked:
+            picked.append(idx)
+            used += ln_len
+    picked.sort()
+
+    out = list(head)
+    prev_i = -1
+    for idx in picked:
+        if idx > prev_i + 1:
+            out.append(f"... ({idx - prev_i - 1} row(s) omitted) ...")
+        out.append(body[idx])
+        prev_i = idx
+    if prev_i < len(body) - 1:
+        out.append(f"... ({len(body) - 1 - prev_i} row(s) omitted) ...")
     return "\n".join(out)
 
 
-def format_tables_for_llm(raw_table_md: str, *, table_cap: int) -> str:
-    """Emit clean Markdown pipe tables, truncating rows only if exceeding table_cap."""
-    return _truncate_rows(raw_table_md.strip(), table_cap)
+def format_tables_for_llm(raw_table_md: str, *, table_cap: int, query: str = "") -> str:
+    """Emit clean Markdown pipe tables, selecting top query-matching rows if exceeding table_cap."""
+    return _truncate_rows(raw_table_md.strip(), table_cap, query=query)
 
 
 def _strip_think_stream(chunks, stats: dict | None = None):
@@ -143,13 +217,19 @@ class LitGraphSynthesizer:
         except Exception:
             return False
 
-    def _build_context(self, records: list[dict], budget_override: int | None = None) -> tuple[str, dict]:
+    def _build_context(
+        self,
+        records: list[dict],
+        budget_override: int | None = None,
+        *,
+        query: str = "",
+    ) -> tuple[str, dict]:
         t0 = time.perf_counter()
         base_budget = budget_override or self.settings.max_context_chars
         is_gpu = self.settings.profile == "gpu"
         budget = max(base_budget, 16500) if (is_gpu and budget_override is None) else base_budget
         neighbor_cap = 320 if is_gpu else 180
-        table_cap = max(800, int(budget * 0.35))
+        table_cap = max(800, int(budget * self.settings.table_budget_ratio))
 
         summary_recs = [r for r in records if r.get("mode") == "GLOBAL"]
         local_recs = [r for r in records if r.get("mode") != "GLOBAL"]
@@ -204,7 +284,7 @@ class LitGraphSynthesizer:
                     parts.append(f"[Table on Page {pno} already included in Excerpt {seen_tables[norm_key]}]")
                 else:
                     seen_tables[norm_key] = idx
-                    tbl = format_tables_for_llm(raw_tbl, table_cap=table_cap)
+                    tbl = format_tables_for_llm(raw_tbl, table_cap=table_cap, query=query)
                     parts.append(f"[Table | Source: {pid}, Page {pno}]:\n{tbl}")
 
             if r.get("figure_captions"):
@@ -253,6 +333,11 @@ class LitGraphSynthesizer:
         t0 = time.perf_counter()
         max_prompt_tokens = max(2048, self.settings.llm_ctx_size - 1600)
 
+        standalone_q = str(payload.get("standalone_query") or payload.get("query") or "")
+        low_conf = bool(payload.get("low_confidence")) or (
+            bool(records) and all(bool(r.get("low_confidence")) for r in records)
+        )
+
         def _assemble_messages(ctx_text: str) -> list[dict[str, str]]:
             msgs: list[dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
             for turn in (history or [])[-6:]:
@@ -260,10 +345,16 @@ class LitGraphSynthesizer:
                 content = (turn.get("content") or "").strip()
                 if role in {"user", "assistant"} and content:
                     msgs.append({"role": role, "content": content[:2500]})
+            abstention_note = (
+                "\n\nNOTE: Retrieval confidence is low. State clearly that the indexed documents "
+                "do not contain enough evidence to answer reliably rather than guessing."
+                if low_conf
+                else ""
+            )
             msgs.append(
                 {
                     "role": "user",
-                    "content": f"CONTEXT:\n{ctx_text}\n\nQUESTION:\n{payload.get('query', '')}",
+                    "content": f"CONTEXT:\n{ctx_text}{abstention_note}\n\nQUESTION:\n{payload.get('query', '')}",
                 }
             )
             return msgs
@@ -271,7 +362,7 @@ class LitGraphSynthesizer:
         def _fit_context(budget_start: int | None) -> tuple[list[dict[str, str]], dict, int]:
             cur_budget = budget_start
             cur_recs = list(records)
-            ctx_text, meta = self._build_context(cur_recs, budget_override=cur_budget)
+            ctx_text, meta = self._build_context(cur_recs, budget_override=cur_budget, query=standalone_q)
             msgs = _assemble_messages(ctx_text)
             tok_cnt = self._count_messages_tokens(msgs)
 
@@ -283,7 +374,7 @@ class LitGraphSynthesizer:
                 if len(cur_recs) > 2 and attempts >= 2:
                     cur_recs = cur_recs[:-1]
                 cur_budget = next_budget
-                ctx_text, meta = self._build_context(cur_recs, budget_override=cur_budget)
+                ctx_text, meta = self._build_context(cur_recs, budget_override=cur_budget, query=standalone_q)
                 msgs = _assemble_messages(ctx_text)
                 tok_cnt = self._count_messages_tokens(msgs)
 

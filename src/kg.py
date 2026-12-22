@@ -87,6 +87,7 @@ INLINE_CITE_RE = re.compile(
     r"\b([A-Z][A-Za-z\-]{2,22})(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][A-Za-z\-]{2,22})?,?\s*\(?((?:19|20)\d{2}[a-b]?)\)?"
 )
 ARXIV_ID_RE = re.compile(r"\b(\d{4}\.\d{4,5})(?:v\d+)?\b")
+DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b", re.I)
 BIB_YEAR_RE = re.compile(r"\b((?:19|20)\d{2})[a-b]?\b")
 SURNAME_BLACKLIST = {
     "table", "figure", "section", "appendix", "equation", "theorem", "algorithm",
@@ -213,13 +214,29 @@ def _extract_surname_from_bib(line: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _norm_doi(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    m = DOI_RE.search(raw)
+    if not m:
+        return None
+    return m.group(1).strip().rstrip(".,;:)").lower()
+
+
 def extract_citations(data: dict) -> list[dict[str, Any]]:
-    """Extract canonical citation references (surname_year + optional arXiv ID) from refs & text."""
+    """Extract canonical citation references (surname_year + optional arXiv ID / DOI) from refs & text."""
     refs_map: dict[str, dict[str, Any]] = {}
     own_arxiv = ARXIV_ID_RE.search(data.get("file_name") or "")
     own_arxiv_id = own_arxiv.group(1) if own_arxiv else None
+    own_doi = _norm_doi(data.get("doi") or "")
 
-    def _register(surname: str, year: str, raw: str = "", arxiv_id: str | None = None) -> None:
+    def _register(
+        surname: str,
+        year: str,
+        raw: str = "",
+        arxiv_id: str | None = None,
+        doi: str | None = None,
+    ) -> None:
         if not surname or surname.lower() in SURNAME_BLACKLIST:
             return
         yr_num = int(year[:4])
@@ -228,6 +245,7 @@ def extract_citations(data: dict) -> list[dict[str, Any]]:
         key = f"{surname.lower()}_{year[:4]}"
         label = f"{surname} ({year[:4]})"
         entry = refs_map.get(key)
+        clean_doi = doi if (doi and doi != own_doi) else None
         if entry is None:
             refs_map[key] = {
                 "key": key,
@@ -235,11 +253,14 @@ def extract_citations(data: dict) -> list[dict[str, Any]]:
                 "surname": surname.lower(),
                 "year": year[:4],
                 "arxiv_id": arxiv_id if arxiv_id != own_arxiv_id else None,
+                "doi": clean_doi,
                 "raw": raw[:220],
             }
         else:
             if arxiv_id and arxiv_id != own_arxiv_id and not entry.get("arxiv_id"):
                 entry["arxiv_id"] = arxiv_id
+            if clean_doi and not entry.get("doi"):
+                entry["doi"] = clean_doi
             if len(raw) > len(entry.get("raw") or ""):
                 entry["raw"] = raw[:220]
 
@@ -250,9 +271,10 @@ def extract_citations(data: dict) -> list[dict[str, Any]]:
             continue
         m_arx = ARXIV_ID_RE.search(txt)
         arx = m_arx.group(1) if m_arx else None
+        doi = _norm_doi(txt)
         surname, year = _extract_surname_from_bib(txt)
         if surname and year:
-            _register(surname, year, raw=txt, arxiv_id=arx)
+            _register(surname, year, raw=txt, arxiv_id=arx, doi=doi)
 
     # 2. Inline author-year citations across chunks (ensures coverage even if bibliography wasn't split)
     for chunk in data.get("text_chunks") or []:
@@ -296,35 +318,44 @@ def detect_internal_paper_citations(
                 raw_refs.append(txt)
 
     # Split merged multi-citation blocks on "[12] " boundaries so matching stays per-entry
-    ref_lines: list[tuple[str, set[str]]] = []
+    ref_entries: list[tuple[str, str]] = []
     for block in raw_refs:
         parts = re.split(r"(?m)(?:^|\n)\s*\[\d+\]\s+", block)
         for p in parts:
             norm = _norm_ref_text(p)
             if len(norm) >= 16:
-                toks = set(tokenize(norm, drop_stopwords=True))
-                ref_lines.append((norm, toks))
+                ref_entries.append((p, norm))
 
     cited_arxivs = {c["arxiv_id"] for c in source_citations if c.get("arxiv_id")}
+    cited_dois = {c["doi"] for c in source_citations if c.get("doi")}
+    for raw_p, _ in ref_entries:
+        d = _norm_doi(raw_p)
+        if d:
+            cited_dois.add(d)
 
     for target in catalog:
         t_pid = target.get("paper_id") or ""
         if not t_pid or t_pid == source_paper_id:
             continue
 
-        # 1. Exact arXiv ID match inside references
+        # 1. Exact normalized DOI match
+        t_doi = _norm_doi(target.get("doi") or "")
+        if t_doi and t_doi in cited_dois:
+            edges.append({"target_id": t_pid, "via": f"doi:{t_doi}"})
+            continue
+
+        # 2. Exact arXiv ID match inside references
         m_arx = ARXIV_ID_RE.search(t_pid)
         if m_arx and m_arx.group(1) in cited_arxivs:
             edges.append({"target_id": t_pid, "via": f"arxiv:{m_arx.group(1)}"})
             continue
 
-        # 2. High-precision title match against a SINGLE reference entry
+        # 3. Strict normalized full or pre-colon title match against a SINGLE split bibliography entry
         raw_title = (target.get("title") or "").strip()
         if not raw_title or re.match(r"^\s*arxiv:\s*\d", raw_title, re.I):
             continue
         t_norm = _norm_ref_text(raw_title)
-        t_toks = {t for t in tokenize(t_norm, drop_stopwords=True) if len(t) >= 4}
-        if len(t_toks) < 2 or not ref_lines:
+        if not ref_entries:
             continue
 
         phrases: list[str] = []
@@ -336,12 +367,9 @@ def detect_internal_paper_citations(
                 phrases.append(main_part)
 
         matched_via = ""
-        for norm_line, line_toks in ref_lines:
+        for _raw_p, norm_line in ref_entries:
             if any(ph in norm_line for ph in phrases):
                 matched_via = "title_phrase"
-                break
-            if len(t_toks) >= 4 and len(t_toks.intersection(line_toks)) / len(t_toks) >= 0.85:
-                matched_via = "title_overlap"
                 break
 
         if matched_via:

@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from src.config import get_settings
 from src.paths import LOGS_DIR, ROOT, ensure_dirs
+from src.server_manager import hidden_subprocess_kwargs
 from src.telemetry import log_event, timed_span
 
 STATE_FILE = LOGS_DIR / "hybrid_server.json"
@@ -101,18 +102,6 @@ def get_warm_hybrid_url(*, do_ocr: bool = False) -> str | None:
     return None
 
 
-def _hidden_win_kwargs() -> dict:
-    if os.name != "nt":
-        return {}
-    si = subprocess.STARTUPINFO()
-    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    si.wShowWindow = 0  # SW_HIDE
-    return {
-        "creationflags": subprocess.CREATE_NO_WINDOW,
-        "startupinfo": si,
-    }
-
-
 def stop_hybrid_server() -> bool:
     """Stop any managed warm HybridServer daemon and reclaim GPU VRAM."""
     state = _read_state()
@@ -129,7 +118,7 @@ def stop_hybrid_server() -> bool:
                         capture_output=True,
                         text=True,
                         timeout=10,
-                        **_hidden_win_kwargs(),
+                        **hidden_subprocess_kwargs(),
                     )
                     stopped = res.returncode == 0
                 except subprocess.TimeoutExpired:
@@ -171,7 +160,7 @@ def start_hybrid_server(*, do_ocr: bool = False, idle_s: int | None = None, time
 
     ensure_dirs()
     log_path = LOGS_DIR / "hybrid_server.log"
-    win_kw = _hidden_win_kwargs()
+    win_kw = hidden_subprocess_kwargs()
     with timed_span("hybrid_warm.boot", include_hw=True, do_ocr=do_ocr, idle_s=idle_timeout) as meta:
         with open(log_path, "ab") as log_f:
             proc = subprocess.Popen(

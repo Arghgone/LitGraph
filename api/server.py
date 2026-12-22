@@ -12,6 +12,7 @@ import threading
 import time
 from collections import deque
 from contextlib import asynccontextmanager
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
 from src.retriever import LitGraphRetriever
 from src.server_manager import (
     evict_for_ingestion,
+    hidden_subprocess_kwargs,
     is_server_online,
     resume_after_ingestion,
     start_llm_server,
@@ -59,18 +61,6 @@ SSE_HEADERS = {
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",
 }
-
-
-def _hidden_win_kwargs() -> dict[str, Any]:
-    if os.name != "nt":
-        return {}
-    si = subprocess.STARTUPINFO()
-    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    si.wShowWindow = 0  # SW_HIDE
-    return {
-        "creationflags": subprocess.CREATE_NO_WINDOW,
-        "startupinfo": si,
-    }
 
 
 def _dedupe_provenance_records(records: list[dict[str, Any]], *, max_items: int = 6) -> list[dict[str, Any]]:
@@ -100,12 +90,23 @@ def _sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
+class GpuState(str, Enum):
+    IDLE = "IDLE"
+    LOADING_LLM = "LOADING_LLM"
+    LLM_READY = "LLM_READY"
+    SWAPPING_HYBRID = "SWAPPING_HYBRID"
+    HYBRID_READY = "HYBRID_READY"
+    ERROR = "ERROR"
+
+
 class AppState:
     def __init__(self) -> None:
         self.retriever: LitGraphRetriever | None = None
         self.synthesizer: LitGraphSynthesizer | None = None
         self.store_lock = asyncio.Lock()
         self.llm_lock = asyncio.Lock()
+        self.gpu_state: GpuState = GpuState.IDLE
+        self.gpu_error: str | None = None
         self.last_llm_activity: float = time.time()
         self.active_requests: int = 0
 
@@ -120,20 +121,29 @@ async def _llm_idle_watchdog() -> None:
             s = get_settings()
             if s.llm_idle_timeout_s <= 0:
                 continue
-            if state.active_requests > 0:
+            if state.active_requests > 0 or state.llm_lock.locked():
                 continue
             idle_s = time.time() - state.last_llm_activity
             if idle_s >= s.llm_idle_timeout_s and await asyncio.to_thread(is_server_online):
-                await asyncio.to_thread(stop_llm_server)
-                log_event(
-                    "api.llm_idle_evict",
-                    "ok",
-                    idle_s=round(idle_s, 1),
-                    timeout_s=s.llm_idle_timeout_s,
-                )
+                async with state.llm_lock:
+                    if state.active_requests > 0:
+                        continue
+                    if (time.time() - state.last_llm_activity) < s.llm_idle_timeout_s:
+                        continue
+                    await asyncio.to_thread(stop_llm_server)
+                    state.gpu_state = GpuState.HYBRID_READY if is_hybrid_server_online() else GpuState.IDLE
+                    state.gpu_error = None
+                    log_event(
+                        "api.llm_idle_evict",
+                        "ok",
+                        idle_s=round(idle_s, 1),
+                        timeout_s=s.llm_idle_timeout_s,
+                    )
         except asyncio.CancelledError:
             break
         except Exception as exc:
+            state.gpu_state = GpuState.ERROR
+            state.gpu_error = f"{type(exc).__name__}: {exc}"
             log_event("api.llm_idle_evict", "error", error=f"{type(exc).__name__}: {exc}", status="warn")
 
 
@@ -273,6 +283,15 @@ def get_status() -> dict[str, Any]:
     retriever, _ = _require_services()
     s = get_settings()
     corpus = _list_corpus_items()
+    llm_online = is_server_online()
+    hybrid_online = is_hybrid_server_online()
+    if state.gpu_state not in (GpuState.LOADING_LLM, GpuState.SWAPPING_HYBRID, GpuState.ERROR):
+        if llm_online:
+            state.gpu_state = GpuState.LLM_READY
+        elif hybrid_online:
+            state.gpu_state = GpuState.HYBRID_READY
+        else:
+            state.gpu_state = GpuState.IDLE
     return {
         "profile": s.profile,
         "has_gpu": s.has_gpu,
@@ -282,9 +301,11 @@ def get_status() -> dict[str, Any]:
         "use_neo4j": s.use_neo4j,
         "llm_idle_timeout_s": s.llm_idle_timeout_s,
         "store": retriever.store_name,
-        "llm_online": is_server_online(),
+        "gpu_state": state.gpu_state.value,
+        "gpu_error": state.gpu_error,
+        "llm_online": llm_online,
         "llm_model": s.llm_model_name,
-        "hybrid_warm_online": is_hybrid_server_online(),
+        "hybrid_warm_online": hybrid_online,
         "corpus_count": len(corpus),
         "defaults": {
             "top_k": s.top_k,
@@ -589,14 +610,21 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
             async with state.llm_lock:
                 # Ensure clean GPU VRAM before LLM inference
                 if is_hybrid_server_online() and settings.vram_swap:
+                    state.gpu_state = GpuState.SWAPPING_HYBRID
                     yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
                     await asyncio.to_thread(stop_hybrid_server)
                 if not await asyncio.to_thread(is_server_online):
+                    state.gpu_state = GpuState.LOADING_LLM
+                    state.gpu_error = None
                     yield _sse("status", {"message": "Starting local LLM server..."})
                     ok = await asyncio.to_thread(start_llm_server, 45)
                     if not ok:
-                        yield _sse("error", {"message": "Local LLM server failed to start."})
+                        state.gpu_state = GpuState.ERROR
+                        state.gpu_error = "Local LLM server failed to start."
+                        yield _sse("error", {"message": state.gpu_error})
                         return
+                state.gpu_state = GpuState.LLM_READY
+                state.gpu_error = None
 
                 t_ret = time.perf_counter()
                 all_papers = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
@@ -768,15 +796,21 @@ async def ingest_stream(
             yield _sse("log", {"line": _stamp(f"Run ID: {run_id} | mode={resolved_mode} | swap={should_swap} | warm={keep_hybrid_warm}")})
 
             did_evict = False
-            if should_swap:
-                yield _sse("log", {"line": _stamp("Evicting llama-server from VRAM...")})
-                did_evict = await asyncio.to_thread(evict_for_ingestion, force=True)
-                yield _sse("log", {"line": _stamp("llama-server stopped." if did_evict else "VRAM eviction skipped.")})
-
-            if resolved_mode == "hybrid" and keep_hybrid_warm:
-                yield _sse("log", {"line": _stamp("Ensuring warm HybridServer daemon is online...")})
-                warm_url = await asyncio.to_thread(start_hybrid_server, do_ocr=ocr)
-                yield _sse("log", {"line": _stamp(f"Warm HybridServer ready at {warm_url}" if warm_url else "Warm daemon unavailable; falling back to per-batch server.")})
+            if should_swap or (resolved_mode == "hybrid" and keep_hybrid_warm):
+                async with state.llm_lock:
+                    state.gpu_state = GpuState.SWAPPING_HYBRID
+                    state.gpu_error = None
+                    if should_swap:
+                        yield _sse("log", {"line": _stamp("Evicting llama-server from VRAM...")})
+                        did_evict = await asyncio.to_thread(evict_for_ingestion, force=True)
+                        yield _sse("log", {"line": _stamp("llama-server stopped." if did_evict else "VRAM eviction skipped.")})
+                    if resolved_mode == "hybrid" and keep_hybrid_warm:
+                        yield _sse("log", {"line": _stamp("Ensuring warm HybridServer daemon is online...")})
+                        warm_url = await asyncio.to_thread(start_hybrid_server, do_ocr=ocr)
+                        state.gpu_state = GpuState.HYBRID_READY if warm_url else GpuState.IDLE
+                        yield _sse("log", {"line": _stamp(f"Warm HybridServer ready at {warm_url}" if warm_url else "Warm daemon unavailable; falling back to per-batch server.")})
+                    else:
+                        state.gpu_state = GpuState.IDLE
 
             cmd = [
                 sys.executable,
@@ -818,7 +852,7 @@ async def ingest_stream(
                             errors="replace",
                             env=child_env,
                             bufsize=1,
-                            **_hidden_win_kwargs(),
+                            **hidden_subprocess_kwargs(),
                         )
                         assert proc.stdout is not None
                         for raw_line in proc.stdout:
@@ -849,9 +883,15 @@ async def ingest_stream(
             if resolved_mode == "hybrid" and keep_hybrid_warm:
                 yield _sse("log", {"line": _stamp("HybridServer kept warm for next upload. Reload LLM when ready to chat.")})
             elif did_evict or not await asyncio.to_thread(is_server_online):
-                yield _sse("log", {"line": _stamp("Restoring local LLM into memory/VRAM...")})
-                ok = await asyncio.to_thread(resume_after_ingestion, 45)
-                yield _sse("log", {"line": _stamp("LLM server online." if ok else "WARNING: LLM server did not come online.")})
+                async with state.llm_lock:
+                    state.gpu_state = GpuState.LOADING_LLM
+                    state.gpu_error = None
+                    yield _sse("log", {"line": _stamp("Restoring local LLM into memory/VRAM...")})
+                    ok = await asyncio.to_thread(resume_after_ingestion, 45)
+                    state.gpu_state = GpuState.LLM_READY if ok else GpuState.ERROR
+                    if not ok:
+                        state.gpu_error = "LLM server did not come online after ingestion."
+                    yield _sse("log", {"line": _stamp("LLM server online." if ok else "WARNING: LLM server did not come online.")})
 
             await asyncio.to_thread(retriever.reload_store)
             total_s = round(time.perf_counter() - t_batch, 2)
@@ -881,40 +921,71 @@ async def ingest_stream(
 
 @app.post("/api/llm/start")
 async def api_start_llm() -> dict[str, Any]:
-    state.last_llm_activity = time.time()
-    ok = await asyncio.to_thread(is_server_online)
-    if not ok:
-        if is_hybrid_server_online() and get_settings().vram_swap:
-            await asyncio.to_thread(stop_hybrid_server)
-        ok = await asyncio.to_thread(start_llm_server, 45)
-    log_event("api.llm_start", "ok" if ok else "error", llm_online=ok)
-    return {"ok": bool(ok), "llm_online": bool(ok)}
+    async with state.llm_lock:
+        state.last_llm_activity = time.time()
+        ok = await asyncio.to_thread(is_server_online)
+        if not ok:
+            state.gpu_error = None
+            if is_hybrid_server_online() and get_settings().vram_swap:
+                state.gpu_state = GpuState.SWAPPING_HYBRID
+                await asyncio.to_thread(stop_hybrid_server)
+            state.gpu_state = GpuState.LOADING_LLM
+            ok = await asyncio.to_thread(start_llm_server, 45)
+        state.gpu_state = GpuState.LLM_READY if ok else GpuState.ERROR
+        if not ok:
+            state.gpu_error = "Local LLM server failed to start."
+        log_event("api.llm_start", "ok" if ok else "error", llm_online=ok, gpu_state=state.gpu_state.value)
+        return {"ok": bool(ok), "llm_online": bool(ok), "gpu_state": state.gpu_state.value}
 
 
 @app.post("/api/llm/stop")
 async def api_stop_llm() -> dict[str, Any]:
-    await asyncio.to_thread(stop_llm_server)
-    online = await asyncio.to_thread(is_server_online)
-    log_event("api.llm_stop", "ok", llm_online=online)
-    return {"ok": True, "llm_online": online}
+    async with state.llm_lock:
+        await asyncio.to_thread(stop_llm_server)
+        online = await asyncio.to_thread(is_server_online)
+        state.gpu_state = GpuState.LLM_READY if online else (GpuState.HYBRID_READY if is_hybrid_server_online() else GpuState.IDLE)
+        state.gpu_error = None
+        log_event("api.llm_stop", "ok", llm_online=online, gpu_state=state.gpu_state.value)
+        return {"ok": True, "llm_online": online, "gpu_state": state.gpu_state.value}
 
 
 @app.post("/api/hybrid/start")
 async def api_start_hybrid(req: HybridActionRequest) -> dict[str, Any]:
-    settings = get_settings()
-    if settings.vram_swap and await asyncio.to_thread(is_server_online):
-        await asyncio.to_thread(evict_for_ingestion, force=True)
-    url = await asyncio.to_thread(start_hybrid_server, do_ocr=req.ocr)
-    return {"ok": bool(url), "url": url, "llm_online": is_server_online()}
+    async with state.llm_lock:
+        settings = get_settings()
+        state.gpu_state = GpuState.SWAPPING_HYBRID
+        state.gpu_error = None
+        if settings.vram_swap and await asyncio.to_thread(is_server_online):
+            await asyncio.to_thread(evict_for_ingestion, force=True)
+        url = await asyncio.to_thread(start_hybrid_server, do_ocr=req.ocr)
+        state.gpu_state = GpuState.HYBRID_READY if url else GpuState.ERROR
+        if not url:
+            state.gpu_error = "HybridServer failed to start."
+        return {
+            "ok": bool(url),
+            "url": url,
+            "llm_online": is_server_online(),
+            "gpu_state": state.gpu_state.value,
+        }
 
 
 @app.post("/api/hybrid/stop")
 async def api_stop_hybrid(req: HybridActionRequest) -> dict[str, Any]:
-    stopped = await asyncio.to_thread(stop_hybrid_server)
-    llm_ok = is_server_online()
-    if req.reload_llm and not llm_ok:
-        llm_ok = await asyncio.to_thread(start_llm_server, 45)
-    return {"ok": True, "hybrid_stopped": stopped, "llm_online": llm_ok}
+    async with state.llm_lock:
+        state.gpu_state = GpuState.SWAPPING_HYBRID
+        state.gpu_error = None
+        stopped = await asyncio.to_thread(stop_hybrid_server)
+        llm_ok = is_server_online()
+        if req.reload_llm and not llm_ok:
+            state.gpu_state = GpuState.LOADING_LLM
+            llm_ok = await asyncio.to_thread(start_llm_server, 45)
+        state.gpu_state = GpuState.LLM_READY if llm_ok else GpuState.IDLE
+        return {
+            "ok": True,
+            "hybrid_stopped": stopped,
+            "llm_online": llm_ok,
+            "gpu_state": state.gpu_state.value,
+        }
 
 
 @app.post("/api/sync")

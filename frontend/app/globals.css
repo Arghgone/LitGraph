@@ -1,0 +1,92 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+  background: #090b10;
+  color: #e5e7eb;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Subtle obsidian glass scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* Markdown tables inside chat */
+.litgraph-md table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.8125rem;
+}
+
+.litgraph-md th,
+.litgraph-md td {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+
+.litgraph-md th {
+  background: rgba(255, 255, 255, 0.06);
+  font-weight: 600;
+}
+
+.litgraph-md code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  font-size: 0.85em;
+}
+
+.litgraph-md pre code {
+  display: block;
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+.litgraph-md p + p {
+  margin-top: 0.6rem;
+}
+
+.litgraph-md ul,
+.litgraph-md ol {
+  margin: 0.4rem 0 0.6rem 1.25rem;
+}
+
+.litgraph-md ul {
+  list-style-type: disc;
+}
+
+.litgraph-md ol {
+  list-style-type: decimal;
+}
+
+.litgraph-md h1,
+.litgraph-md h2,
+.litgraph-md h3 {
+  font-weight: 600;
+  margin-top: 0.85rem;
+  margin-bottom: 0.35rem;
+  color: #f3f4f6;
+}
