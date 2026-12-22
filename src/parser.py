@@ -836,11 +836,28 @@ def _extract_page_links_and_blocks(
             seen_uris: set[str] = set()
             link_uris_on_page: set[str] = set()
             page_links: list[str] = []
+            ext_links: list[tuple[str, object]] = []
             for lnk in page.get_links() or []:
                 raw_uri = (lnk.get("uri") or "").strip()
                 if not raw_uri:
                     continue
-                rect = lnk.get("from")
+                low_uri = raw_uri.lower()
+                if not (
+                    low_uri.startswith("http://")
+                    or low_uri.startswith("https://")
+                    or low_uri.startswith("mailto:")
+                ):
+                    continue
+                ext_links.append((raw_uri, lnk.get("from")))
+
+            page_words: list = []
+            if any(rect is not None for _u, rect in ext_links):
+                try:
+                    page_words = page.get_text("words") or []
+                except Exception:
+                    page_words = []
+
+            for raw_uri, rect in ext_links:
                 rect_bb = (
                     [float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)]
                     if rect is not None
@@ -852,11 +869,14 @@ def _extract_page_links_and_blocks(
                 seen_uris.add(uri)
                 link_uris_on_page.add(uri.rstrip("/").lower())
                 anchor = ""
-                if rect:
-                    try:
-                        anchor = " ".join((page.get_textbox(rect) or "").split()).strip()[:80]
-                    except Exception:
-                        anchor = ""
+                if rect is not None and page_words:
+                    rx0, ry0, rx1, ry1 = float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)
+                    matched_words = [
+                        str(w[4])
+                        for w in page_words
+                        if w[0] < rx1 and w[2] > rx0 and w[1] < ry1 and w[3] > ry0
+                    ]
+                    anchor = " ".join(matched_words).strip()[:80]
                 page_links.append(f"{anchor} -> {uri}" if anchor and anchor not in uri else uri)
 
             # Inline URIs from line-joined page text (collapsing '/' and '-' wraps)
