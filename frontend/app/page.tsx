@@ -513,7 +513,26 @@ export default function LitGraphWorkspace() {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, statusText: msg } : m))
             ),
-          onTelemetry: handleChatTelemetry,
+          onTelemetry: (ev) => {
+            handleChatTelemetry(ev);
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantId) return m;
+                const prevTel = m.telemetry ?? {};
+                const nextTel: QueryTelemetryState =
+                  ev.type === "query_route"
+                    ? { route: ev }
+                    : ev.type === "retrieval_candidates"
+                      ? { ...prevTel, candidates: ev }
+                      : ev.type === "rerank_survivors"
+                        ? { ...prevTel, rerank: ev }
+                        : ev.type === "low_confidence"
+                          ? { ...prevTel, lowConfidence: ev }
+                          : { ...prevTel, abstain: ev };
+                return { ...m, telemetry: nextTel };
+              })
+            );
+          },
           onMeta: (meta) => {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, meta, statusText: undefined } : m))

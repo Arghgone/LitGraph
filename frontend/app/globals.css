@@ -61,6 +61,38 @@ body {
   height: 5px;
 }
 
+/* Batch 7: Focus-blur ink reveal for latest ephemeral streaming tail segment */
+@keyframes ink-crystallize {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0px);
+  }
+}
+
+.ink-crystallize {
+  animation: ink-crystallize 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Batch 7: Subtle amber/ice specular rim pulse on hard abstain guardrail cards */
+@keyframes guardrail-sweep {
+  0%, 100% {
+    box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.32), 0 0 24px -10px rgba(251, 191, 36, 0.25);
+  }
+  50% {
+    box-shadow: inset 0 0 0 1px rgba(103, 232, 249, 0.38), 0 0 28px -10px rgba(103, 232, 249, 0.22);
+  }
+}
+
+.guardrail-abstain-rim {
+  animation: guardrail-sweep 3.2s ease-in-out infinite;
+}
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }

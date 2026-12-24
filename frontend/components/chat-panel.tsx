@@ -8,6 +8,7 @@ import remarkMath from "remark-math";
 import {
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   FileText,
   MapPin,
   Send,
@@ -16,7 +17,10 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import type { ChatDoneEvent, ChatMetaEvent, CorpusItem, EvidenceRecord } from "@/lib/api";
+import { exportAudit, type ChatDoneEvent, type ChatMetaEvent, type CorpusItem, type EvidenceRecord } from "@/lib/api";
+import type { QueryTelemetryState } from "@/components/engineering-drawer";
+import { GuardrailBanner, InkStreamTail, splitInkTail } from "@/components/ink-stream-text";
+import { QueryMotionHud } from "@/components/query-motion-hud";
 
 export interface ChatMessage {
   id: string;
@@ -26,6 +30,7 @@ export interface ChatMessage {
   meta?: ChatMetaEvent;
   done?: ChatDoneEvent;
   streaming?: boolean;
+  telemetry?: QueryTelemetryState;
 }
 
 interface ChatPanelProps {
@@ -43,6 +48,8 @@ interface ChatPanelProps {
     siblingRecords?: EvidenceRecord[],
     snippet?: string
   ) => void;
+  onCitationHover?: (paperId: string, pageNo: number, el: HTMLElement) => void;
+  onCitationLeave?: () => void;
 }
 
 const CITE_TOKEN_RE = /(\[(?:unverified:\s*)?[^\[\]]+?\.pdf,\s*(?:Page|p\.)\s*\d+\])/gi;
@@ -94,7 +101,9 @@ function renderWithCitations(
   text: string,
   records: EvidenceRecord[],
   onOpenCitation: ChatPanelProps["onOpenCitation"],
-  parentSnippet?: string
+  parentSnippet?: string,
+  onCitationHover?: ChatPanelProps["onCitationHover"],
+  onCitationLeave?: ChatPanelProps["onCitationLeave"]
 ) {
   // Strip stray spaces before trailing punctuation after citations
   const normalized = text.replace(/\s+([.,;:!?])/g, "$1");
@@ -132,6 +141,10 @@ function renderWithCitations(
       <button
         key={i}
         type="button"
+        data-citation-paper={matched?.paper_id ?? paperId}
+        data-citation-page={pageNo}
+        onMouseEnter={(e) => onCitationHover?.(matched?.paper_id ?? paperId, pageNo, e.currentTarget)}
+        onMouseLeave={() => onCitationLeave?.()}
         onClick={() =>
           onOpenCitation(
             matched?.paper_id ?? paperId,
@@ -310,6 +323,8 @@ export function ChatPanel({
   onSend,
   onStop,
   onOpenCitation,
+  onCitationHover,
+  onCitationLeave,
 }: ChatPanelProps & {
   centered?: boolean;
   corpusCount?: number;
@@ -388,9 +403,48 @@ export function ChatPanel({
 
             const recs = msg.meta?.records ?? [];
             const modeClass = MODE_STYLES[msg.meta?.mode ?? "LOCAL"] ?? MODE_STYLES.LOCAL;
+            const tel = msg.telemetry;
+            const { stable, tail } = splitInkTail(msg.content, Boolean(msg.streaming));
+            const prevUser = idx > 0 && messages[idx - 1]?.role === "user" ? messages[idx - 1].content : "";
+            const isAbstain = Boolean(tel?.abstain);
+
+            const handleDownloadAudit = async () => {
+              try {
+                const res = await exportAudit({
+                  query: prevUser,
+                  answer: msg.content,
+                  records: recs,
+                  format: "markdown",
+                });
+                const md = res.content ?? "";
+                const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `citation-audit-${msg.id}.md`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              } catch {
+                // ignore
+              }
+            };
+
             return (
               <div key={msg.id} className="flex justify-start">
-                <div className="w-full max-w-[94%] rounded-2xl rounded-tl-sm border border-white/10 bg-[#11151f]/75 px-4 py-3 text-sm leading-relaxed text-zinc-200 backdrop-blur-md">
+                <div
+                  className={`w-full max-w-[94%] rounded-2xl rounded-tl-sm border border-white/10 bg-[#11151f]/75 px-4 py-3 text-sm leading-relaxed text-zinc-200 backdrop-blur-md ${
+                    isAbstain ? "guardrail-abstain-rim" : ""
+                  }`}
+                >
+                  {tel && <QueryMotionHud telemetry={tel} streaming={Boolean(msg.streaming)} />}
+                  {tel && (
+                    <GuardrailBanner
+                      abstain={tel.abstain}
+                      lowConfidence={tel.lowConfidence}
+                    />
+                  )}
                   {msg.statusText && !msg.content && (
                     <div className="mb-2 text-xs italic text-cyan-300">{msg.statusText}</div>
                   )}
@@ -417,11 +471,11 @@ export function ChatPanel({
                               {Array.isArray(children)
                                 ? children.map((ch) =>
                                     typeof ch === "string"
-                                      ? renderWithCitations(ch, recs, onOpenCitation, pText)
+                                      ? renderWithCitations(ch, recs, onOpenCitation, pText, onCitationHover, onCitationLeave)
                                       : ch
                                   )
                                 : typeof children === "string"
-                                ? renderWithCitations(children, recs, onOpenCitation, pText)
+                                ? renderWithCitations(children, recs, onOpenCitation, pText, onCitationHover, onCitationLeave)
                                 : children}
                             </p>
                           );
@@ -433,19 +487,20 @@ export function ChatPanel({
                               {Array.isArray(children)
                                 ? children.map((ch) =>
                                     typeof ch === "string"
-                                      ? renderWithCitations(ch, recs, onOpenCitation, liText)
+                                      ? renderWithCitations(ch, recs, onOpenCitation, liText, onCitationHover, onCitationLeave)
                                       : ch
                                   )
                                 : typeof children === "string"
-                                ? renderWithCitations(children, recs, onOpenCitation, liText)
+                                ? renderWithCitations(children, recs, onOpenCitation, liText, onCitationHover, onCitationLeave)
                                 : children}
                             </li>
                           );
                         },
                       }}
                     >
-                      {normalizeMathDelimiters(msg.content)}
+                      {normalizeMathDelimiters(stable)}
                     </ReactMarkdown>
+                    {msg.streaming && <InkStreamTail text={tail} streaming={Boolean(msg.streaming)} />}
                     {msg.streaming && (
                       <span className="ml-1 inline-block h-4 w-1.5 animate-pulse bg-cyan-400 align-middle" />
                     )}
@@ -466,6 +521,17 @@ export function ChatPanel({
                           </span>
                         )}
                         <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono">{msg.meta.store}</span>
+                        {!msg.streaming && msg.content.trim().length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadAudit()}
+                            className="ml-auto inline-flex items-center gap-1 rounded-md bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-300 ring-1 ring-white/10 transition hover:bg-white/[0.09] hover:text-cyan-200"
+                            title="Download Citation Audit (.md)"
+                          >
+                            <ClipboardCheck className="h-3 w-3 text-cyan-300" />
+                            Audit
+                          </button>
+                        )}
                       </div>
 
                       {msg.meta.sub_queries?.length > 1 && (
