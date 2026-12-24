@@ -1,107 +1,133 @@
 "use client";
 
-import { MapPin, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { AbstainEvent, EvidenceRecord, LowConfidenceEvent } from "@/lib/api";
+import React, { useMemo } from "react";
+import { ShieldAlert, Info } from "lucide-react";
+import type { AbstainEvent, LowConfidenceEvent } from "@/lib/api";
 
-const STREAM_CITE_RE = /(\[(?:unverified:\s*)?[^\[\]]+?\.pdf,\s*(?:Page|p\.)\s*\d+\])/gi;
-const STREAM_CITE_PARSE_RE = /^\[(unverified:\s*)?([^\[\]]+?\.pdf),\s*(?:Page|p\.)\s*(\d+)\]$/i;
+export const CITATION_REGEX = /\[([^\]\[]+?\.pdf)\s*,\s*(?:Page|p\.?)\s*(\d+)\]/gi;
 
-function shortPaper(paperId: string): string {
-  const stem = paperId.replace(/\.pdf$/i, "");
-  if (/^\d{4}\.\d{4,5}/.test(stem)) return stem.slice(0, 12);
-  const parts = stem.split(/[_\-]+/).filter((p) => p.length >= 2);
-  const tail = parts.length > 1 ? parts[parts.length - 1] : stem;
-  return tail.length > 18 ? `${tail.slice(0, 16)}…` : tail;
+export interface CitationPillProps {
+  paperId: string;
+  page: number;
+  onClick?: (paperId: string, page: number) => void;
+  onHover?: (paperId: string, page: number, el: HTMLElement) => void;
+  onLeave?: () => void;
+}
+
+export function CitationPill({
+  paperId,
+  page,
+  onClick,
+  onHover,
+  onLeave,
+}: CitationPillProps) {
+  const shortName = paperId.replace(/\.pdf$/i, "");
+  return (
+    <button
+      type="button"
+      data-citation-paper={paperId}
+      data-citation-page={page}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick?.(paperId, page);
+      }}
+      onMouseEnter={(e) => onHover?.(paperId, page, e.currentTarget)}
+      onMouseLeave={() => onLeave?.()}
+      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-orange-500/60 hover:bg-orange-500/10 hover:text-orange-300 dark:hover:text-amber-200 cursor-pointer"
+      title={`Inspect ${paperId}, Page ${page}`}
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-tr from-cyan-400 via-pink-500 to-orange-400 shrink-0" />
+      <span className="max-w-[140px] truncate">{shortName}</span>
+      <span className="text-[var(--text-muted)]">p.{page}</span>
+    </button>
+  );
+}
+
+interface StreamingInkProseProps {
+  text: string;
+  onCitationClick?: (paperId: string, page: number) => void;
+  onCitationHover?: (paperId: string, page: number, el: HTMLElement) => void;
+  onCitationLeave?: () => void;
 }
 
 /**
- * Renders streaming text word-by-word with focus-blur ink crystallize animation
- * keyed sequentially so already-revealed words never re-blur or jitter.
- * Citation tokens `[filename.pdf, Page X]` NEVER blur — they render crisp immediately.
+ * Streams prose with a crisp 190ms focus-blur crystallize on newly arrived words,
+ * while rendering [file.pdf, Page X] citation pills immediately with ZERO blur.
  */
 export function StreamingInkProse({
   text,
-  records,
-  onOpenCitation,
+  onCitationClick,
   onCitationHover,
   onCitationLeave,
-}: {
-  text: string;
-  records: EvidenceRecord[];
-  onOpenCitation: (
-    paperId: string,
-    pageNo: number,
-    bbox?: number[] | null,
-    section?: string,
-    siblingRecords?: EvidenceRecord[],
-    snippet?: string
-  ) => void;
-  onCitationHover?: (paperId: string, pageNo: number, el: HTMLElement) => void;
-  onCitationLeave?: () => void;
-}) {
-  if (!text) return null;
-  const parts = text.split(STREAM_CITE_RE);
-  let wordCounter = 0;
+}: StreamingInkProseProps) {
+  const tokens = useMemo(() => {
+    const out: Array<
+      | { kind: "cite"; paperId: string; page: number; key: string }
+      | { kind: "word"; value: string; key: string }
+      | { kind: "br"; key: string }
+    > = [];
+
+    let idx = 0;
+    let last = 0;
+    const re = new RegExp(CITATION_REGEX.source, "gi");
+    let m: RegExpExecArray | null;
+
+    const pushProse = (slice: string) => {
+      if (!slice) return;
+      const lines = slice.split("\n");
+      lines.forEach((line, li) => {
+        if (li > 0) {
+          out.push({ kind: "br", key: `br-${idx++}` });
+        }
+        const parts = line.match(/\S+\s*|\s+/g);
+        if (!parts) return;
+        for (const p of parts) {
+          out.push({ kind: "word", value: p, key: `w-${idx++}` });
+        }
+      });
+    };
+
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) {
+        pushProse(text.slice(last, m.index));
+      }
+      out.push({
+        kind: "cite",
+        paperId: m[1].trim(),
+        page: parseInt(m[2], 10) || 1,
+        key: `c-${idx++}`,
+      });
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) {
+      pushProse(text.slice(last));
+    }
+    return out;
+  }, [text]);
 
   return (
-    <div className="whitespace-pre-wrap leading-relaxed">
-      {parts.map((part, pIdx) => {
-        const citeMatch = part.match(STREAM_CITE_PARSE_RE);
-        if (citeMatch) {
-          const isUnverified = Boolean(citeMatch[1]);
-          const paperId = citeMatch[2].trim();
-          const pageNo = Number(citeMatch[3]);
-          const label = shortPaper(paperId);
-          if (isUnverified) {
-            return (
-              <span
-                key={`c-${pIdx}`}
-                className="mx-0.5 inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-amber-300 ring-1 ring-amber-400/30"
-              >
-                {label} · p.{pageNo}?
-              </span>
-            );
-          }
-          const matched = records.find(
-            (r) => r.paper_id?.toLowerCase() === paperId.toLowerCase() && r.page_no === pageNo
-          );
+    <div className="whitespace-pre-wrap text-[14.5px] leading-[1.72] text-[var(--text-primary)]">
+      {tokens.map((t) => {
+        if (t.kind === "br") return <br key={t.key} />;
+        if (t.kind === "cite") {
           return (
-            <button
-              key={`c-${pIdx}`}
-              type="button"
-              data-citation-paper={matched?.paper_id ?? paperId}
-              data-citation-page={pageNo}
-              onMouseEnter={(e) => onCitationHover?.(matched?.paper_id ?? paperId, pageNo, e.currentTarget)}
-              onMouseLeave={() => onCitationLeave?.()}
-              onClick={() =>
-                onOpenCitation(
-                  matched?.paper_id ?? paperId,
-                  pageNo,
-                  matched?.bbox ?? null,
-                  matched?.section ?? "",
-                  records
-                )
-              }
-              className="mx-0.5 inline-flex items-center gap-1 rounded-md bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-200 ring-1 ring-indigo-400/35 transition hover:bg-indigo-500/35 hover:text-white"
-            >
-              <MapPin className="h-2.5 w-2.5 text-rose-300" />
-              {label} · p.{pageNo}
-            </button>
+            <CitationPill
+              key={t.key}
+              paperId={t.paperId}
+              page={t.page}
+              onClick={onCitationClick}
+              onHover={onCitationHover}
+              onLeave={onCitationLeave}
+            />
           );
         }
-
-        const tokens = part.split(/(\s+)/);
-        return tokens.map((tok) => {
-          const idx = wordCounter++;
-          if (!tok) return null;
-          if (/^\s+$/.test(tok)) return <span key={`ws-${idx}`}>{tok}</span>;
-          return (
-            <span key={`w-${idx}`} className="ink-crystallize inline-block">
-              {tok}
-            </span>
-          );
-        });
+        return (
+          <span key={t.key} className="ink-crystallize">
+            {t.value}
+          </span>
+        );
       })}
+      <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-gradient-to-t from-cyan-400 via-pink-500 to-orange-400 animate-pulse align-baseline" />
     </div>
   );
 }
@@ -115,28 +141,38 @@ export function GuardrailBanner({
 }) {
   if (abstain) {
     return (
-      <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-amber-300/35 bg-amber-400/10 px-3 py-1.5 font-mono text-[10px] text-amber-100">
-        <span className="flex items-center gap-1.5 font-semibold tracking-wide">
-          <ShieldAlert className="h-3.5 w-3.5 text-amber-300" />
-          Unverified in Corpus
-        </span>
-        <span className="text-amber-200/80">
-          {abstain.reason}
-          {abstain.top1_logit != null ? ` · logit ${abstain.top1_logit.toFixed(2)}` : ""}
-        </span>
-      </div>
-    );
-  }
-  if (lowConfidence) {
-    return (
-      <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] text-zinc-300">
-        <ShieldCheck className="h-3 w-3 text-cyan-300/80" />
-        <span>Marginal Rerank Signal</span>
-        {lowConfidence.top1_logit != null && (
-          <span className="text-zinc-500">({lowConfidence.top1_logit.toFixed(2)})</span>
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-orange-500/35 bg-gradient-to-r from-orange-500/12 via-pink-500/8 to-transparent px-3.5 py-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-orange-400" />
+          <div className="min-w-0">
+            <div className="text-xs font-medium tracking-wide text-orange-200 dark:text-orange-200 text-orange-700">
+              Unverified in Corpus
+            </div>
+            <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+              Hard guardrail active · {abstain.reason}
+            </div>
+          </div>
+        </div>
+        {abstain.top1_logit !== null && abstain.top1_logit !== undefined && (
+          <span className="shrink-0 rounded-md border border-orange-500/25 bg-black/25 px-2 py-0.5 font-mono text-[10px] text-orange-300">
+            logit {abstain.top1_logit.toFixed(2)}
+          </span>
         )}
       </div>
     );
   }
+
+  if (lowConfidence) {
+    return (
+      <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+        <Info className="h-3 w-3 text-cyan-400" />
+        <span>Marginal rerank signal</span>
+        {lowConfidence.top1_logit !== null && lowConfidence.top1_logit !== undefined && (
+          <span className="text-[var(--text-muted)]">({lowConfidence.top1_logit.toFixed(2)})</span>
+        )}
+      </div>
+    );
+  }
+
   return null;
 }

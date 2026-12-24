@@ -1,528 +1,485 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, FileText, Focus, Hand, Maximize2, Minus, Plus, Search, X } from "lucide-react";
-import { pdfUrl, type EvidenceRecord } from "@/lib/api";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  FileText,
+  Sparkles,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { pdfUrl } from "@/lib/api";
+import type { ActivePdfTarget, HoveredCitation } from "@/lib/ui-types";
 
-interface PdfInspectorProps {
-  paperId: string | null;
-  pageNo: number;
-  activeBbox: number[] | null;
-  activeBboxes?: number[][];
-  subBboxesNorm?: number[][];
-  matchedText?: string;
-  matchScore?: number;
-  hoveredCitation?: { paperId: string; page: number } | null;
-  activeSection: string;
-  pageHits: EvidenceRecord[];
+export interface PdfInspectorProps {
+  target: ActivePdfTarget | null;
+  hoveredCitation: HoveredCitation | null;
   onPageChange: (page: number) => void;
-  onFocusHit: (hit: EvidenceRecord) => void;
-  onClose?: () => void;
+  onClose: () => void;
 }
 
-type PdfDocProxy = {
-  numPages: number;
-  getPage: (pageNumber: number) => Promise<{
-    getViewport: (opts: { scale: number }) => { width: number; height: number };
-    render: (opts: {
-      canvasContext: CanvasRenderingContext2D;
-      viewport: { width: number; height: number };
-      transform?: number[];
-    }) => { promise: Promise<void>; cancel?: () => void };
-  }>;
-};
+interface NormRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
 
 export function PdfInspector({
-  paperId,
-  pageNo,
-  activeBbox,
-  activeBboxes,
-  subBboxesNorm,
-  matchedText,
-  matchScore,
+  target,
   hoveredCitation,
-  activeSection,
-  pageHits,
   onPageChange,
-  onFocusHit,
   onClose,
 }: PdfInspectorProps) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const activeBoxRef = useRef<HTMLDivElement | null>(null);
-  const docCacheRef = useRef<Map<string, PdfDocProxy>>(new Map());
-  const autoFitPaperRef = useRef<string | null>(null);
-  const panDragRef = useRef<{
-    startX: number;
-    startY: number;
-    scrollLeft: number;
-    scrollTop: number;
+  const pdfDocRef = useRef<{
+    numPages: number;
+    getPage: (n: number) => Promise<{
+      getViewport: (opts: { scale: number }) => { width: number; height: number };
+      render: (opts: { canvasContext: CanvasRenderingContext2D; viewport: { width: number; height: number } }) => {
+        promise: Promise<void>;
+        cancel: () => void;
+      };
+    }>;
+    destroy?: () => Promise<void>;
   } | null>(null);
 
   const [numPages, setNumPages] = useState(0);
-  const [scale, setScale] = useState(1.0);
-  const [wheelMode, setWheelMode] = useState<"zoom" | "pan">("zoom");
-  const [spotlight, setSpotlight] = useState(true);
-  const [isPanning, setIsPanning] = useState(false);
-  const [pageDragX, setPageDragX] = useState(0);
-  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
-  const [cssSize, setCssSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-  const [loading, setLoading] = useState(false);
+  const [zoom, setZoom] = useState(1.15);
+  const [loadingDoc, setLoadingDoc] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeDoc, setActiveDoc] = useState<PdfDocProxy | null>(null);
+  const [spotlightOn, setSpotlightOn] = useState(true);
+  const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
-  // Load PDF document via dynamic import (SSR/static-export safe)
+  // Liquid-drag horizontal page turn state
+  const dragRef = useRef<{ active: boolean; startX: number; lastX: number; startTime: number }>({
+    active: false,
+    startX: 0,
+    lastX: 0,
+    startTime: 0,
+  });
+  const [dragOffset, setDragOffset] = useState(0);
+  const [turningDir, setTurningDir] = useState<-1 | 0 | 1>(0);
+
+  const paperId = target?.paperId ?? null;
+  const page = target?.page ?? 1;
+
+  // Load PDF document when paperId changes (client-only dynamic import for Next.js static export)
   useEffect(() => {
-    if (!paperId || !paperId.toLowerCase().endsWith(".pdf")) {
-      setActiveDoc(null);
+    if (!paperId) {
+      pdfDocRef.current = null;
       setNumPages(0);
-      setError(null);
       return;
     }
 
     let cancelled = false;
-    const loadDoc = async () => {
-      setLoading(true);
-      setError(null);
+    setLoadingDoc(true);
+    setError(null);
+
+    (async () => {
       try {
-        const cached = docCacheRef.current.get(paperId);
-        if (cached) {
-          if (!cancelled) {
-            setActiveDoc(cached);
-            setNumPages(cached.numPages);
-          }
+        const pdfjs = await import("pdfjs-dist");
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        const loadingTask = pdfjs.getDocument(pdfUrl(paperId));
+        const doc = await loadingTask.promise;
+        if (cancelled) {
+          doc.destroy?.().catch(() => {});
           return;
         }
-        const pdfjsLib = await import("pdfjs-dist");
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjsLib.getDocument(pdfUrl(paperId));
-        const pdf = (await loadingTask.promise) as unknown as PdfDocProxy;
-        docCacheRef.current.set(paperId, pdf);
-        if (!cancelled) {
-          setActiveDoc(pdf);
-          setNumPages(pdf.numPages);
-        }
+        pdfDocRef.current = doc as unknown as typeof pdfDocRef.current;
+        setNumPages(doc.numPages);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load PDF.");
-          setActiveDoc(null);
+          setError(err instanceof Error ? err.message : "Failed to load PDF");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadingDoc(false);
       }
-    };
+    })();
 
-    void loadDoc();
     return () => {
       cancelled = true;
     };
   }, [paperId]);
 
-  // Auto Fit-Width when a new document loads
+  // Render active page
   useEffect(() => {
-    if (!activeDoc || !paperId || !scrollRef.current) return;
-    if (autoFitPaperRef.current === paperId) return;
-    autoFitPaperRef.current = paperId;
+    const doc = pdfDocRef.current;
+    const canvas = canvasRef.current;
+    if (!doc || !canvas || numPages === 0) return;
 
+    const safePage = Math.max(1, Math.min(numPages, page));
     let cancelled = false;
-    const fit = async () => {
+    let renderTask: { promise: Promise<void>; cancel: () => void } | null = null;
+
+    (async () => {
       try {
-        const safePage = Math.max(1, Math.min(pageNo, activeDoc.numPages));
-        const page = await activeDoc.getPage(safePage);
-        if (cancelled || !scrollRef.current) return;
-        const baseVp = page.getViewport({ scale: 1.0 });
-        const avail = Math.max(300, scrollRef.current.clientWidth - 40);
-        const fitted = Math.max(0.6, Math.min(2.2, Number((avail / baseVp.width).toFixed(2))));
-        setScale(fitted);
-      } catch {
-        // Keep current scale
-      }
-    };
-    void fit();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeDoc, paperId, pageNo]);
+        const pdfPage = await doc.getPage(safePage);
+        if (cancelled) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssViewport = pdfPage.getViewport({ scale: zoom });
+        const hiViewport = pdfPage.getViewport({ scale: zoom * dpr });
 
-  // Non-passive wheel listener for smooth zoom inside PDF viewport without scrolling outer page
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (wheelMode === "zoom" || e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-        setScale((prev) => Math.max(0.5, Math.min(3.5, Number((prev * factor).toFixed(2)))));
-      }
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [wheelMode]);
+        canvas.width = Math.floor(hiViewport.width);
+        canvas.height = Math.floor(hiViewport.height);
+        setPageDims({ w: Math.floor(cssViewport.width), h: Math.floor(cssViewport.height) });
 
-  // Render current page on HiDPI canvas
-  useEffect(() => {
-    if (!activeDoc || !canvasRef.current) return;
-    const safePage = Math.max(1, Math.min(pageNo, activeDoc.numPages));
-    let cancelled = false;
-    let renderTask: { promise: Promise<void>; cancel?: () => void } | null = null;
-
-    const renderPage = async () => {
-      try {
-        const page = await activeDoc.getPage(safePage);
-        if (cancelled || !canvasRef.current) return;
-        const viewport = page.getViewport({ scale });
-        const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-        const canvas = canvasRef.current;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
-
-        canvas.width = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        setCssSize({ w: viewport.width, h: viewport.height });
-
-        renderTask = page.render({
-          canvasContext: ctx,
-          viewport,
-          transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-        });
+        renderTask = pdfPage.render({ canvasContext: ctx, viewport: hiViewport });
         await renderTask.promise;
-
-        if (!cancelled && activeBoxRef.current) {
-          activeBoxRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
       } catch (err) {
-        if (!cancelled) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!msg.toLowerCase().includes("cancelled")) setError(msg);
+        const msg = String(err ?? "");
+        if (!cancelled && !msg.includes("RenderingCancelled")) {
+          setError("Could not render PDF page");
         }
       }
-    };
+    })();
 
-    void renderPage();
     return () => {
       cancelled = true;
-      renderTask?.cancel?.();
+      try {
+        renderTask?.cancel();
+      } catch {
+        /* ignore */
+      }
     };
-  }, [activeDoc, pageNo, scale]);
+  }, [paperId, page, zoom, numPages]);
 
-  const handleFitWidth = async () => {
-    if (!activeDoc || !scrollRef.current) return;
-    const safePage = Math.max(1, Math.min(pageNo, activeDoc.numPages));
-    const page = await activeDoc.getPage(safePage);
-    const vp = page.getViewport({ scale: 1.0 });
-    const avail = Math.max(300, scrollRef.current.clientWidth - 40);
-    setScale(Math.max(0.6, Math.min(2.2, Number((avail / vp.width).toFixed(2)))));
-  };
-
-  const toRect = (bbox: number[]) => {
-    const [x0, y0, x1, y1] = bbox;
-    return {
-      left: Math.min(x0, x1) * scale,
-      top: Math.min(y0, y1) * scale,
-      width: Math.abs(x1 - x0) * scale,
-      height: Math.abs(y1 - y0) * scale,
-    };
-  };
-
-  if (!paperId) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center p-6 text-center text-zinc-500">
-        <FileText className="mb-2 h-8 w-8 text-zinc-600" />
-        <p className="text-sm font-medium text-zinc-300">No document selected</p>
-        <p className="mt-1 max-w-xs text-xs text-zinc-500">
-          Click a paper in the Library or any citation pill in chat to inspect the exact page and bounding-box highlight.
-        </p>
-      </div>
-    );
-  }
-
-  const primaryBoxes: number[][] =
-    activeBboxes && activeBboxes.length > 0
-      ? activeBboxes.filter((b) => Array.isArray(b) && b.length === 4)
-      : Array.isArray(activeBbox) && activeBbox.length === 4
-      ? [activeBbox]
-      : [];
-  const hasValidActive = primaryBoxes.length > 0;
-  const activeRects =
-    subBboxesNorm && subBboxesNorm.length > 0 && cssSize.w > 0 && cssSize.h > 0
-      ? subBboxesNorm
-          .filter((b) => Array.isArray(b) && b.length === 4)
-          .map(([x0, y0, x1, y1]) => ({
-            left: Math.min(x0, x1) * cssSize.w,
-            top: Math.min(y0, y1) * cssSize.h,
-            width: Math.abs(x1 - x0) * cssSize.w,
-            height: Math.abs(y1 - y0) * cssSize.h,
-          }))
-      : primaryBoxes.map((b) => toRect(b));
-  const matchesHovered =
-    Boolean(hoveredCitation) &&
-    Boolean(paperId) &&
-    hoveredCitation?.paperId.toLowerCase() === paperId?.toLowerCase() &&
-    hoveredCitation?.page === pageNo;
-  const samePageOthers = pageHits.filter(
-    (h) =>
-      h.paper_id === paperId &&
-      h.page_no === pageNo &&
-      Array.isArray(h.bbox) &&
-      h.bbox.length === 4 &&
-      (!hasValidActive || !primaryBoxes.some((pb) => pb.join(",") === h.bbox.join(",")))
+  // Turn page with quick liquid impulse
+  const turnPage = useCallback(
+    (delta: -1 | 1) => {
+      if (!numPages) return;
+      const next = Math.max(1, Math.min(numPages, page + delta));
+      if (next === page) return;
+      setTurningDir(delta);
+      onPageChange(next);
+      setTimeout(() => setTurningDir(0), 220);
+    },
+    [numPages, page, onPageChange]
   );
 
+  // Horizontal Liquid Drag handlers on PDF canvas container
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || numPages <= 1) return;
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      lastX: e.clientX,
+      startTime: performance.now(),
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return;
+    dragRef.current.lastX = e.clientX;
+    const raw = e.clientX - dragRef.current.startX;
+    // Rubber-band damping at page boundaries
+    const atStart = page <= 1 && raw > 0;
+    const atEnd = page >= numPages && raw < 0;
+    const damped = (atStart || atEnd ? raw * 0.22 : raw * 0.55);
+    setDragOffset(Math.max(-130, Math.min(130, damped)));
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return;
+    dragRef.current.active = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    const dx = e.clientX - dragRef.current.startX;
+    const dt = Math.max(16, performance.now() - dragRef.current.startTime);
+    const velocity = Math.abs(dx) / dt;
+    setDragOffset(0);
+
+    if (Math.abs(dx) > 64 || (Math.abs(dx) > 28 && velocity > 0.45)) {
+      if (dx < 0 && page < numPages) turnPage(1);
+      else if (dx > 0 && page > 1) turnPage(-1);
+    }
+  };
+
+  // Compute normalized spotlight rects (prefer sentence-level subBboxesNorm, fallback to chunk bbox)
+  const spotlightRects: NormRect[] = [];
+  if (target?.subBboxesNorm && target.subBboxesNorm.length > 0) {
+    for (const b of target.subBboxesNorm) {
+      if (b.length === 4) {
+        spotlightRects.push({
+          x0: Math.max(0, Math.min(1, b[0])),
+          y0: Math.max(0, Math.min(1, b[1])),
+          x1: Math.max(0, Math.min(1, b[2])),
+          y1: Math.max(0, Math.min(1, b[3])),
+        });
+      }
+    }
+  } else if (target?.bbox && target.bbox.length === 4) {
+    const [x0, y0, x1, y1] = target.bbox;
+    // Detect normalized vs PDF-point fallback gracefully
+    if (x1 <= 1.05 && y1 <= 1.05) {
+      spotlightRects.push({ x0, y0, x1, y1 });
+    }
+  }
+
+  const hasSpotlight = spotlightOn && spotlightRects.length > 0 && pageDims.w > 0;
+  const citationMatchesOpen =
+    hoveredCitation &&
+    paperId &&
+    hoveredCitation.paperId.toLowerCase() === paperId.toLowerCase() &&
+    hoveredCitation.page === page;
+
+  const dragProgress = Math.min(1, Math.abs(dragOffset) / 110);
+  const liquidSkew = (dragOffset / 130) * -2.6;
+  const liquidScale = 1 - dragProgress * 0.025;
+
   return (
-    <div data-pdf-pane-anchor="true" className="flex h-full flex-col">
+    <aside
+      data-pdf-pane-anchor="true"
+      className="flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] backdrop-blur-xl"
+    >
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-black/25 px-3 py-2">
-        <div className="min-w-0">
-          <div className="truncate text-xs font-semibold text-zinc-100">{paperId}</div>
-          <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
-            <span className={activeRects.length > 0 ? "text-cyan-300" : "text-zinc-500"}>
-              {activeRects.length > 0 ? "Spotlight Highlight Active" : "Page View"}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <FileText className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+          <span className="truncate font-mono text-xs text-[var(--text-primary)]">
+            {paperId ? paperId.replace(/\.pdf$/i, "") : "PDF Reader"}
+          </span>
+          {target?.matchScore !== undefined && target.matchScore > 0 && (
+            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-orange-500/35 bg-orange-500/12 px-2 py-0.5 font-mono text-[10px] text-orange-300 xl:inline-flex">
+              <Sparkles className="h-2.5 w-2.5" />
+              Exact · {Math.round(target.matchScore * 100)}%
             </span>
-            {typeof matchScore === "number" && matchScore > 0 && (
-              <span
-                className="rounded-full bg-cyan-400/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-200 ring-1 ring-cyan-300/30"
-                title={matchedText || undefined}
-              >
-                Exact Match · {Math.round(matchScore * 100)}%
-              </span>
-            )}
-            {activeSection && <span className="truncate">· {activeSection}</span>}
-          </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
-          <button
-            onClick={() => onPageChange(Math.max(1, pageNo - 1))}
-            disabled={pageNo <= 1}
-            className="rounded-md bg-white/5 p-1 text-zinc-300 hover:bg-white/10 disabled:opacity-30"
-            title="Previous page"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
-          <span className="px-1.5 font-mono text-[11px] text-zinc-300">
-            {pageNo} / {numPages || "—"}
-          </span>
-          <button
-            onClick={() => onPageChange(Math.min(numPages || pageNo, pageNo + 1))}
-            disabled={numPages > 0 && pageNo >= numPages}
-            className="rounded-md bg-white/5 p-1 text-zinc-300 hover:bg-white/10 disabled:opacity-30"
-            title="Next page"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {paperId && numPages > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => turnPage(-1)}
+                disabled={page <= 1}
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                title="Previous page (or drag right)"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[48px] text-center font-mono text-[11px] text-[var(--text-secondary)]">
+                {page} / {numPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => turnPage(1)}
+                disabled={page >= numPages}
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                title="Next page (or drag left)"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
 
-          <span className="mx-1 h-4 w-px bg-white/10" />
+              <div className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" />
 
-          <button
-            onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.15).toFixed(2))))}
-            className="rounded-md bg-white/5 p-1 text-zinc-300 hover:bg-white/10"
-            title="Zoom out"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <span className="w-10 text-center font-mono text-[11px] text-zinc-300">
-            {Math.round(scale * 100)}%
-          </span>
-          <button
-            onClick={() => setScale((s) => Math.min(3.5, Number((s + 0.15).toFixed(2))))}
-            className="rounded-md bg-white/5 p-1 text-zinc-300 hover:bg-white/10"
-            title="Zoom in"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={() => void handleFitWidth()}
-            className="inline-flex items-center gap-1 rounded-md bg-white/5 px-1.5 py-1 text-[10px] font-medium text-zinc-300 hover:bg-white/10"
-            title="Fit width"
-          >
-            <Maximize2 className="h-3 w-3" />
-            Fit
-          </button>
-          <button
-            onClick={() => setSpotlight((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium ring-1 transition ${
-              spotlight
-                ? "bg-cyan-400/15 text-cyan-200 ring-cyan-300/35"
-                : "bg-white/5 text-zinc-400 ring-white/10 hover:text-zinc-200"
-            }`}
-            title="Toggle Spotlight cutout vignette"
-          >
-            <Focus className="h-3 w-3" />
-            Spotlight
-          </button>
-          <button
-            onClick={() => setWheelMode((m) => (m === "zoom" ? "pan" : "zoom"))}
-            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium ring-1 transition ${
-              wheelMode === "zoom"
-                ? "bg-cyan-500/15 text-cyan-200 ring-cyan-400/30"
-                : "bg-white/5 text-zinc-300 ring-white/10"
-            }`}
-            title="Toggle mouse wheel behavior"
-          >
-            {wheelMode === "zoom" ? <Search className="h-3 w-3" /> : <Hand className="h-3 w-3" />}
-            {wheelMode === "zoom" ? "Wheel: Zoom" : "Wheel: Pan"}
-          </button>
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="ml-1 rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-              title="Close inspector"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.7, +(z - 0.15).toFixed(2)))}
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                title="Zoom out"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.2, +(z + 0.15).toFixed(2)))}
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                title="Zoom in"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+
+              {spotlightRects.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSpotlightOn((s) => !s)}
+                  className={`ml-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer ${
+                    spotlightOn
+                      ? "border-orange-500/45 bg-orange-500/15 text-orange-300"
+                      : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                  title="Toggle sentence spotlight cutout"
+                >
+                  {spotlightOn ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  Spotlight
+                </button>
+              )}
+            </>
           )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="ml-1 rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            title="Close PDF pane"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
-      {/* Canvas Container with wheel zoom + click-drag pan */}
+      {/* PDF Stage with Liquid-Drag Horizontal Turn */}
       <div
-        ref={scrollRef}
-        onPointerDown={(e) => {
-          if (e.button !== 0 || (e.target as Element).closest("button")) return;
-          const el = scrollRef.current;
-          if (!el) return;
-          swipeStartRef.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
-          panDragRef.current = {
-            startX: e.clientX,
-            startY: e.clientY,
-            scrollLeft: el.scrollLeft,
-            scrollTop: el.scrollTop,
-          };
-          setIsPanning(true);
-        }}
-        onPointerMove={(e) => {
-          const drag = panDragRef.current;
-          const el = scrollRef.current;
-          if (!drag || !el) return;
-          const dx = e.clientX - drag.startX;
-          const dy = e.clientY - drag.startY;
-          // Horizontal liquid-drag page turn when predominantly horizontal & un-scrolled
-          if (numPages > 1 && Math.abs(dx) > Math.abs(dy) * 1.4 && el.scrollWidth <= el.clientWidth + 8) {
-            setPageDragX(Math.max(-140, Math.min(140, dx * 0.45)));
-          } else {
-            el.scrollLeft = drag.scrollLeft - dx;
-            el.scrollTop = drag.scrollTop - dy;
-          }
-        }}
-        onPointerUp={(e) => {
-          const sw = swipeStartRef.current;
-          if (sw && numPages > 1) {
-            const dx = e.clientX - sw.x;
-            const dy = e.clientY - sw.y;
-            const dt = Math.max(16, e.timeStamp - sw.time);
-            const speed = Math.abs(dx) / dt;
-            if (Math.abs(dx) > Math.abs(dy) * 1.5 && (Math.abs(dx) > 90 || (speed > 0.55 && Math.abs(dx) > 36))) {
-              if (dx < 0 && pageNo < numPages) onPageChange(pageNo + 1);
-              else if (dx > 0 && pageNo > 1) onPageChange(pageNo - 1);
-            }
-          }
-          swipeStartRef.current = null;
-          setPageDragX(0);
-          panDragRef.current = null;
-          setIsPanning(false);
-        }}
-        onPointerLeave={() => {
-          swipeStartRef.current = null;
-          setPageDragX(0);
-          panDragRef.current = null;
-          setIsPanning(false);
-        }}
-        className={`relative flex-1 select-none overflow-auto bg-[#07090e] p-4 ${
-          isPanning ? "cursor-grabbing" : "cursor-grab"
-        }`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        className="relative flex flex-1 select-none items-start justify-center overflow-auto bg-black/25 p-5 cursor-grab active:cursor-grabbing"
       >
-        {loading && <div className="mb-3 text-center text-xs text-cyan-300">Loading PDF...</div>}
-        {error && (
-          <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+        {!paperId ? (
+          <div className="my-auto max-w-xs text-center">
+            <FileText className="mx-auto mb-3 h-8 w-8 text-[var(--text-muted)] opacity-50" />
+            <p className="text-xs font-medium text-[var(--text-secondary)]">
+              Click any citation pill or paper in the sidebar
+            </p>
+            <p className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
+              Drag horizontally on a page to liquid-turn pages
+            </p>
+          </div>
+        ) : error ? (
+          <div className="my-auto rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
             {error}
           </div>
-        )}
-
-        <div className="mx-auto flex w-fit justify-center">
+        ) : (
           <div
-            className="relative shadow-2xl ring-1 ring-white/10 transition-transform duration-200 ease-out"
             style={{
-              width: cssSize.w || undefined,
-              height: cssSize.h || undefined,
-              transform: pageDragX ? `translate3d(${pageDragX}px, 0, 0) skewY(${(-pageDragX * 0.018).toFixed(2)}deg)` : undefined,
+              width: pageDims.w || undefined,
+              height: pageDims.h || undefined,
+              transform: `translate3d(${dragOffset + turningDir * -14}px, 0, 0) skewY(${liquidSkew}deg) scale(${liquidScale})`,
+              transition: dragRef.current.active
+                ? "none"
+                : "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
             }}
+            className="relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.55)] ring-1 ring-white/10"
           >
-            <canvas ref={canvasRef} className="block rounded-sm bg-white" />
+            <canvas
+              ref={canvasRef}
+              style={{
+                width: pageDims.w || "auto",
+                height: pageDims.h || "auto",
+              }}
+              className={`block bg-white transition-opacity duration-200 ${
+                loadingDoc ? "opacity-50" : "opacity-100"
+              }`}
+            />
 
-            {/* Secondary amber outlines for other hits on same page */}
-            {samePageOthers.map((hit) => {
-              const r = toRect(hit.bbox);
-              return (
-                <button
-                  key={hit.cid}
-                  type="button"
-                  onClick={() => onFocusHit(hit)}
-                  style={{ left: r.left, top: r.top, width: r.width, height: r.height }}
-                  className="absolute rounded-[2px] border border-amber-400/70 bg-amber-400/10 transition hover:bg-amber-400/25"
-                  title={hit.section || "Focus hit"}
-                />
-              );
-            })}
+            {/* Liquid-drag refractive edge sheen while pulling */}
+            {dragProgress > 0.04 && (
+              <div
+                style={{
+                  opacity: dragProgress * 0.55,
+                  background:
+                    dragOffset < 0
+                      ? "linear-gradient(270deg, rgba(249,115,22,0.28), rgba(225,29,116,0.14) 24%, transparent 65%)"
+                      : "linear-gradient(90deg, rgba(34,211,238,0.28), rgba(225,29,116,0.14) 24%, transparent 65%)",
+                }}
+                className="pointer-events-none absolute inset-0"
+              />
+            )}
 
-            {/* Spotlight Cutout Vignette SVG Mask */}
-            {spotlight && activeRects.length > 0 && cssSize.w > 0 && cssSize.h > 0 && (
+            {/* Precision SVG <mask> Spotlight Cutout Vignette */}
+            {hasSpotlight && (
               <svg
                 className="pointer-events-none absolute inset-0 h-full w-full"
-                viewBox={`0 0 ${cssSize.w} ${cssSize.h}`}
+                viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
               >
                 <defs>
-                  <mask id={`lg-spotlight-${pageNo}`}>
-                    <rect x="0" y="0" width={cssSize.w} height={cssSize.h} fill="white" />
-                    {activeRects.map((rect, idx) => (
-                      <rect
-                        key={idx}
-                        x={Math.max(0, rect.left - 3)}
-                        y={Math.max(0, rect.top - 2)}
-                        width={rect.width + 6}
-                        height={rect.height + 4}
-                        rx="4"
-                        fill="black"
-                      />
-                    ))}
+                  <mask id="pdf-spotlight-mask">
+                    <rect x="0" y="0" width={pageDims.w} height={pageDims.h} fill="white" />
+                    {spotlightRects.map((r, i) => {
+                      const pad = 4;
+                      const rx = Math.max(0, r.x0 * pageDims.w - pad);
+                      const ry = Math.max(0, r.y0 * pageDims.h - pad);
+                      const rw = Math.max(8, (r.x1 - r.x0) * pageDims.w + pad * 2);
+                      const rh = Math.max(8, (r.y1 - r.y0) * pageDims.h + pad * 2);
+                      return (
+                        <rect
+                          key={i}
+                          x={rx}
+                          y={ry}
+                          width={rw}
+                          height={rh}
+                          rx="4"
+                          fill="black"
+                        />
+                      );
+                    })}
                   </mask>
                 </defs>
+
                 <rect
                   x="0"
                   y="0"
-                  width={cssSize.w}
-                  height={cssSize.h}
-                  fill="rgba(5, 6, 9, 0.56)"
-                  mask={`url(#lg-spotlight-${pageNo})`}
+                  width={pageDims.w}
+                  height={pageDims.h}
+                  fill="rgba(5, 5, 10, 0.56)"
+                  mask="url(#pdf-spotlight-mask)"
                 />
+
+                {spotlightRects.map((r, i) => {
+                  const pad = 4;
+                  const rx = Math.max(0, r.x0 * pageDims.w - pad);
+                  const ry = Math.max(0, r.y0 * pageDims.h - pad);
+                  const rw = Math.max(8, (r.x1 - r.x0) * pageDims.w + pad * 2);
+                  const rh = Math.max(8, (r.y1 - r.y0) * pageDims.h + pad * 2);
+                  return (
+                    <rect
+                      key={i}
+                      x={rx}
+                      y={ry}
+                      width={rw}
+                      height={rh}
+                      rx="4"
+                      fill="none"
+                      stroke="#f97316"
+                      strokeWidth="1.5"
+                      opacity="0.92"
+                    />
+                  );
+                })}
               </svg>
             )}
 
-            {/* Primary glowing specular focus bounding box(es) + reticle ticks */}
-            {activeRects.map((rect, idx) => (
+            {/* DOM anchor for CitationTether to snap directly onto the illuminated sentence */}
+            {hasSpotlight && spotlightRects[0] && (
               <div
-                key={`active-bb-${idx}`}
-                ref={idx === 0 ? activeBoxRef : undefined}
-                data-pdf-tether-target={idx === 0 && matchesHovered ? "active" : undefined}
+                data-pdf-tether-target={citationMatchesOpen ? "active" : undefined}
                 style={{
-                  left: rect.left - 2,
-                  top: rect.top - 1,
-                  width: rect.width + 4,
-                  height: rect.height + 2,
+                  left: `${spotlightRects[0].x0 * 100}%`,
+                  top: `${spotlightRects[0].y0 * 100}%`,
+                  width: `${(spotlightRects[0].x1 - spotlightRects[0].x0) * 100}%`,
+                  height: `${(spotlightRects[0].y1 - spotlightRects[0].y0) * 100}%`,
                 }}
-                className="pointer-events-none absolute rounded-[4px] border border-cyan-300/90 bg-cyan-300/[0.06] shadow-[0_0_22px_rgba(103,232,249,0.38)]"
-              >
-                <span className="absolute -left-[2px] -top-[2px] h-2 w-2 border-l-2 border-t-2 border-white/90" />
-                <span className="absolute -right-[2px] -top-[2px] h-2 w-2 border-r-2 border-t-2 border-white/90" />
-                <span className="absolute -bottom-[2px] -left-[2px] h-2 w-2 border-b-2 border-l-2 border-white/90" />
-                <span className="absolute -bottom-[2px] -right-[2px] h-2 w-2 border-b-2 border-r-2 border-white/90" />
-              </div>
-            ))}
+                className="pointer-events-none absolute"
+              />
+            )}
           </div>
-        </div>
+        )}
       </div>
-    </div>
+
+      {/* Bottom drag hint when multi-page PDF is open */}
+      {paperId && numPages > 1 && (
+        <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+          <span>Drag horizontally to turn pages</span>
+          {target?.matchedText && (
+            <span className="max-w-[220px] truncate text-[var(--text-secondary)]">
+              “{target.matchedText}”
+            </span>
+          )}
+        </div>
+      )}
+    </aside>
   );
 }

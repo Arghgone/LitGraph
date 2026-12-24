@@ -1,150 +1,136 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-
-export interface HoveredCitationState {
-  paperId: string;
-  page: number;
-  rect: DOMRect;
-}
+import React, { useEffect, useState } from "react";
+import type { HoveredCitation } from "@/lib/ui-types";
 
 interface CitationTetherProps {
-  hoveredCitation: HoveredCitationState | null;
-  onClear: () => void;
+  hovered: HoveredCitation | null;
+  onClear?: () => void;
 }
 
-export function CitationTether({ hoveredCitation, onClear }: CitationTetherProps) {
-  const [target, setTarget] = useState<{ x: number; y: number; exact: boolean } | null>(null);
+interface TetherCoords {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  exactTarget: boolean;
+}
+
+export function CitationTether({ hovered, onClear }: CitationTetherProps) {
+  const [coords, setCoords] = useState<TetherCoords | null>(null);
 
   useEffect(() => {
-    if (!hoveredCitation) {
-      setTarget(null);
+    if (!hovered) {
+      setCoords(null);
       return;
     }
 
-    const computeTarget = () => {
+    const compute = () => {
       const exactEl = document.querySelector<HTMLElement>('[data-pdf-tether-target="active"]');
-      if (exactEl) {
-        const r = exactEl.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          setTarget({ x: r.left, y: r.top + r.height / 2, exact: true });
-          return;
-        }
-      }
       const paneEl = document.querySelector<HTMLElement>("[data-pdf-pane-anchor]");
-      if (paneEl) {
-        const r = paneEl.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          setTarget({ x: r.left + 2, y: r.top + Math.min(r.height * 0.35, 220), exact: false });
-          return;
-        }
+      const targetEl = exactEl ?? paneEl;
+      if (!targetEl) {
+        setCoords(null);
+        return;
       }
-      setTarget(null);
+
+      const tRect = targetEl.getBoundingClientRect();
+      if (tRect.width === 0 && tRect.height === 0) {
+        setCoords(null);
+        return;
+      }
+
+      const x1 = hovered.rect.right + 4;
+      const y1 = hovered.rect.top + hovered.rect.height * 0.5;
+      const x2 = exactEl ? tRect.left : tRect.left + 2;
+      const y2 = exactEl
+        ? tRect.top + tRect.height * 0.5
+        : Math.max(tRect.top + 80, Math.min(tRect.bottom - 80, y1));
+
+      setCoords({ x1, y1, x2, y2, exactTarget: Boolean(exactEl) });
     };
 
-    computeTarget();
-
-    const handleClear = () => onClear();
-    window.addEventListener("resize", handleClear);
-    window.addEventListener("scroll", handleClear, true);
+    compute();
+    const clear = () => onClear?.();
+    window.addEventListener("scroll", clear, true);
+    window.addEventListener("resize", clear);
     return () => {
-      window.removeEventListener("resize", handleClear);
-      window.removeEventListener("scroll", handleClear, true);
+      window.removeEventListener("scroll", clear, true);
+      window.removeEventListener("resize", clear);
     };
-  }, [hoveredCitation, onClear]);
+  }, [hovered, onClear]);
 
-  const show = Boolean(hoveredCitation && target);
+  if (!coords) return null;
 
-  let d = "";
-  let sx = 0;
-  let sy = 0;
-  let tx = 0;
-  let ty = 0;
-  if (hoveredCitation && target) {
-    sx = hoveredCitation.rect.right;
-    sy = hoveredCitation.rect.top + hoveredCitation.rect.height / 2;
-    tx = target.x;
-    ty = target.y;
-    const dx = Math.max(60, Math.abs(tx - sx) * 0.48);
-    d = `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`;
-  }
+  const dx = Math.max(60, Math.abs(coords.x2 - coords.x1) * 0.48);
+  const pathD = `M ${coords.x1} ${coords.y1} C ${coords.x1 + dx} ${coords.y1}, ${coords.x2 - dx} ${coords.y2}, ${coords.x2} ${coords.y2}`;
 
   return (
-    <AnimatePresence>
-      {show && (
-        <motion.svg
-          key="citation-tether-svg"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.14 }}
-          className="pointer-events-none fixed inset-0 z-50 h-screen w-screen overflow-visible"
-        >
-          <defs>
-            <linearGradient id="lg-tether-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.95" />
-              <stop offset="38%" stopColor="#db2777" stopOpacity="0.95" />
-              <stop offset="72%" stopColor="#f97316" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#fef08a" stopOpacity="1" />
-            </linearGradient>
-            <filter id="lg-tether-glow" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="3.5" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
+    <svg
+      className="pointer-events-none fixed inset-0 z-50 h-screen w-screen overflow-visible"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="thermal-tether-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#22d3ee" />
+          <stop offset="48%" stopColor="#e11d74" />
+          <stop offset="82%" stopColor="#f97316" />
+          <stop offset="100%" stopColor="#fde047" />
+        </linearGradient>
+        <filter id="thermal-tether-glow" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="3.5" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
 
-          {/* Soft glow stroke */}
-          <path
-            d={d}
-            fill="none"
-            stroke="url(#lg-tether-grad)"
-            strokeOpacity="0.4"
-            strokeWidth="5"
-            filter="url(#lg-tether-glow)"
+      {/* Ambient thermal glow */}
+      <path
+        d={pathD}
+        fill="none"
+        stroke="url(#thermal-tether-grad)"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        opacity="0.28"
+        filter="url(#thermal-tether-glow)"
+      />
+
+      {/* Specular core filament */}
+      <path
+        d={pathD}
+        fill="none"
+        stroke="url(#thermal-tether-grad)"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        opacity="0.92"
+      />
+
+      {/* Traveling thermal photons */}
+      {[0, 0.36, 0.72].map((begin, idx) => (
+        <circle key={idx} r={idx === 0 ? 3.2 : 2.2} fill={idx === 0 ? "#fffdf5" : "#fde047"}>
+          <animateMotion
+            dur="1.05s"
+            begin={`${begin}s`}
+            repeatCount="indefinite"
+            path={pathD}
           />
+        </circle>
+      ))}
 
-          {/* Crisp specular core drawn via stroke-dashoffset */}
-          <motion.path
-            d={d}
-            fill="none"
-            stroke="url(#lg-tether-grad)"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            initial={{ pathLength: 0 }}
-            animate={{ pathLength: 1 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-          />
-
-          {/* 3 Luminous photon pulses traveling along the Bezier path */}
-          {[0, 0.45, 0.9].map((begin, idx) => (
-            <circle key={idx} r="2.6" fill="#e0f2fe" filter="url(#lg-tether-glow)">
-              <animateMotion
-                dur="1.35s"
-                begin={`${begin}s`}
-                repeatCount="indefinite"
-                path={d}
-              />
-            </circle>
-          ))}
-
-          {/* Source & Target Anchor Rings */}
-          <circle cx={sx} cy={sy} r="3.5" fill="#818cf8" fillOpacity="0.9" />
-          <circle
-            cx={tx}
-            cy={ty}
-            r={target?.exact ? 7 : 5}
-            fill="none"
-            stroke="#67e8f9"
-            strokeWidth="1.6"
-            filter="url(#lg-tether-glow)"
-          />
-          <circle cx={tx} cy={ty} r="2.5" fill="#ffffff" />
-        </motion.svg>
-      )}
-    </AnimatePresence>
+      {/* Start and target reticles */}
+      <circle cx={coords.x1} cy={coords.y1} r="3" fill="#22d3ee" />
+      <circle
+        cx={coords.x2}
+        cy={coords.y2}
+        r={coords.exactTarget ? 6 : 4.5}
+        fill="none"
+        stroke="#fde047"
+        strokeWidth="1.5"
+        opacity="0.9"
+      />
+      <circle cx={coords.x2} cy={coords.y2} r="2.2" fill="#fffdf5" />
+    </svg>
   );
 }

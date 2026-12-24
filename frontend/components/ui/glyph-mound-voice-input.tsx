@@ -1,41 +1,36 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Mic, MicOff } from "lucide-react";
 
-interface SpeechRecLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null;
-  onend: (() => void) | null;
-  onerror: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
 interface GlyphMoundVoiceInputProps {
-  onTranscript: (text: string, isFinal: boolean) => void;
+  onTranscript: (text: string) => void;
   disabled?: boolean;
 }
 
-export function GlyphMoundVoiceInput({ onTranscript, disabled = false }: GlyphMoundVoiceInputProps) {
-  const [supported, setSupported] = useState(false);
+export function GlyphMoundVoiceInput({
+  onTranscript,
+  disabled = false,
+}: GlyphMoundVoiceInputProps) {
   const [listening, setListening] = useState(false);
-  const recRef = useRef<SpeechRecLike | null>(null);
+  const [supported, setSupported] = useState(true);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const levelRef = useRef(0.15);
+  const recRef = useRef<{ stop: () => void } | null>(null);
+  const ampRef = useRef(0.18);
+  const audioCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const w = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecLike;
-      webkitSpeechRecognition?: new () => SpeechRecLike;
+    const w = window as unknown as Record<string, unknown>;
+    if (!w.SpeechRecognition && !w.webkitSpeechRecognition) {
+      setSupported(false);
+    }
+    return () => {
+      recRef.current?.stop();
+      audioCleanupRef.current?.();
     };
-    setSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
   }, []);
 
-  // Audio-reactive dotted/glyph mound Canvas2D visualizer while listening
   useEffect(() => {
     if (!listening) return;
     const canvas = canvasRef.current;
@@ -43,113 +38,137 @@ export function GlyphMoundVoiceInput({ onTranscript, disabled = false }: GlyphMo
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = 280;
+    const H = 44;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
     let raf = 0;
-    let t = 0;
-    let audioCtx: AudioContext | null = null;
-    let stream: MediaStream | null = null;
-    let analyser: AnalyserNode | null = null;
-    let freqData: Uint8Array<ArrayBuffer> | null = null;
+    const t0 = performance.now();
+    const cols = 34;
 
-    const initMic = async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        audioCtx = new AudioContext();
-        const src = audioCtx.createMediaStreamSource(stream);
-        analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 64;
-        src.connect(analyser);
-        freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
-      } catch {
-        // Fallback smoothly to breathing synthetic mound wave
-      }
-    };
-    void initMic();
+    const draw = (now: number) => {
+      const t = (now - t0) / 1000;
+      ctx.clearRect(0, 0, W, H);
+      const amp = ampRef.current;
 
-    const draw = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = canvas.clientWidth || 240;
-      const h = canvas.clientHeight || 28;
-      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
-      t += 0.08;
+      for (let c = 0; c < cols; c++) {
+        const u = c / (cols - 1);
+        const bell = Math.exp(-Math.pow((u - 0.5) * 3.1, 2));
+        const wave = 0.55 + 0.45 * Math.sin(t * 7.5 + c * 0.55);
+        const moundH = bell * (10 + amp * 30 * wave);
+        const dots = Math.max(1, Math.floor(moundH / 4.2));
+        const x = 10 + u * (W - 20);
 
-      if (analyser && freqData) {
-        analyser.getByteFrequencyData(freqData);
-        let sum = 0;
-        for (let i = 0; i < freqData.length; i++) sum += freqData[i];
-        const avg = sum / Math.max(1, freqData.length) / 255;
-        levelRef.current += (Math.max(0.14, avg * 1.9) - levelRef.current) * 0.25;
-      } else {
-        levelRef.current = 0.28 + Math.sin(t) * 0.14;
-      }
-
-      ctx.clearRect(0, 0, w, h);
-      const cols = 28;
-      for (let i = 0; i < cols; i++) {
-        const u = i / (cols - 1);
-        const env = Math.sin(u * Math.PI);
-        const amp = (0.35 + 0.65 * Math.abs(Math.sin(t * 1.3 + i * 0.55))) * levelRef.current * env;
-        const x = 6 + u * (w - 12);
-        const dots = Math.max(1, Math.round(amp * 5));
         for (let d = 0; d < dots; d++) {
-          const y = h - 4 - d * 5;
-          ctx.beginPath();
-          ctx.arc(x, y, 1.4, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(103, 232, 249, ${0.4 + env * 0.55})`;
-          ctx.fill();
+          const y = H - 5 - d * 4.2;
+          const heat = Math.min(1, d / 7);
+          ctx.fillStyle =
+            heat > 0.72
+              ? "#fde047"
+              : heat > 0.48
+                ? "#f97316"
+                : heat > 0.25
+                  ? "#e11d74"
+                  : "#22d3ee";
+          ctx.globalAlpha = 0.45 + bell * 0.55;
+          ctx.fillRect(x - 1, y - 1, 2.2, 2.2);
         }
       }
-
-      raf = window.requestAnimationFrame(draw);
+      ctx.globalAlpha = 1;
+      raf = requestAnimationFrame(draw);
     };
-    raf = window.requestAnimationFrame(draw);
 
-    return () => {
-      window.cancelAnimationFrame(raf);
-      stream?.getTracks().forEach((tr) => tr.stop());
-      void audioCtx?.close().catch(() => {});
-    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
   }, [listening]);
 
-  const toggle = () => {
-    if (!supported || disabled) return;
-    if (listening) {
+  const stopAll = () => {
+    try {
       recRef.current?.stop();
-      setListening(false);
+    } catch {
+      /* ignore */
+    }
+    recRef.current = null;
+    audioCleanupRef.current?.();
+    audioCleanupRef.current = null;
+    setListening(false);
+  };
+
+  const toggle = async () => {
+    if (disabled || !supported) return;
+    if (listening) {
+      stopAll();
       return;
     }
-    const w = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecLike;
-      webkitSpeechRecognition?: new () => SpeechRecLike;
-    };
-    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!Ctor) return;
-    const rec = new Ctor();
+
+    const w = window as unknown as Record<string, unknown>;
+    const SpeechRec = (w.SpeechRecognition || w.webkitSpeechRecognition) as
+      | (new () => {
+          continuous: boolean;
+          interimResults: boolean;
+          lang: string;
+          onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+          onerror: (() => void) | null;
+          onend: (() => void) | null;
+          start: () => void;
+          stop: () => void;
+        })
+      | undefined;
+
+    if (!SpeechRec) return;
+
+    // Optional mic amplitude analyser for organic mound height
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const ac = new AudioContext();
+        const src = ac.createMediaStreamSource(stream);
+        const analyser = ac.createAnalyser();
+        analyser.fftSize = 64;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        let active = true;
+        const sample = () => {
+          if (!active) return;
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          ampRef.current = 0.16 + Math.min(0.84, sum / (data.length * 140));
+          requestAnimationFrame(sample);
+        };
+        sample();
+        audioCleanupRef.current = () => {
+          active = false;
+          stream.getTracks().forEach((tr) => tr.stop());
+          ac.close().catch(() => {});
+        };
+      } catch {
+        ampRef.current = 0.35;
+      }
+    }
+
+    const rec = new SpeechRec();
     rec.continuous = false;
     rec.interimResults = true;
     rec.lang = "en-US";
     rec.onresult = (ev) => {
-      let interim = "";
-      let finalTxt = "";
+      let text = "";
       for (let i = 0; i < ev.results.length; i++) {
-        const item = ev.results[i];
-        if (item.isFinal) finalTxt += item[0].transcript;
-        else interim += item[0].transcript;
+        text += ev.results[i][0].transcript;
       }
-      if (finalTxt) onTranscript(finalTxt.trim(), true);
-      else if (interim) onTranscript(interim.trim(), false);
+      if (text.trim()) onTranscript(text.trim());
     };
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onerror = () => stopAll();
+    rec.onend = () => stopAll();
     recRef.current = rec;
     setListening(true);
     try {
       rec.start();
     } catch {
-      setListening(false);
+      stopAll();
     }
   };
 
@@ -158,32 +177,37 @@ export function GlyphMoundVoiceInput({ onTranscript, disabled = false }: GlyphMo
       <button
         type="button"
         onClick={toggle}
-        disabled={!supported || disabled}
+        disabled={disabled || !supported}
         title={
           !supported
             ? "Voice dictation unavailable in this browser"
             : listening
               ? "Stop voice dictation"
-              : "Voice dictation"
+              : "Dictate query"
         }
-        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full ring-1 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+        className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer disabled:opacity-40 ${
           listening
-            ? "bg-cyan-400/20 text-cyan-200 ring-cyan-300/45"
-            : "bg-white/[0.04] text-zinc-400 ring-white/10 hover:bg-white/[0.09] hover:text-zinc-200"
+            ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
+            : "border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
         }`}
       >
-        {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+        {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
       </button>
 
       <AnimatePresence>
         {listening && (
           <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 6 }}
-            className="glass-surface pointer-events-none fixed bottom-20 left-1/2 z-40 h-8 w-64 -translate-x-1/2 overflow-hidden rounded-full px-3"
+            initial={{ opacity: 0, y: 8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: 0.18 }}
+            className="pointer-events-none absolute bottom-12 right-0 z-30 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2 pt-1 shadow-2xl backdrop-blur-xl"
           >
-            <canvas ref={canvasRef} className="h-full w-full" />
+            <div className="flex items-center justify-between px-1.5 pb-0.5 font-mono text-[9px] uppercase tracking-widest text-orange-300">
+              <span>Listening</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-orange-400 animate-ping" />
+            </div>
+            <canvas ref={canvasRef} style={{ width: 280, height: 44 }} className="block" />
           </motion.div>
         )}
       </AnimatePresence>

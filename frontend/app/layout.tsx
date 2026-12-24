@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { Geist } from "next/font/google";
-import { cn } from "@/lib/utils";
 
-const geist = Geist({subsets:['latin'],variable:'--font-sans'});
+const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
+const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 export const metadata: Metadata = {
-  title: "LitGraph v4 — Spatial Offline GraphRAG Workspace",
+  title: "LitGraph — Local Graph-RAG Research Workbench",
   description:
-    "Offline dark-glassmorphic PDF → GraphRAG workspace with optical provenance highlighting, multi-workspace isolation, and interactive cross-paper knowledge graph.",
+    "Offline visual PDF layout parsing, unified tri-index Graph-RAG, and exact sentence-level citation verification.",
 };
 
 export default function RootLayout({
@@ -17,8 +17,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={cn("dark", "font-sans", geist.variable)}>
-      <body className="optical-canvas antialiased overflow-hidden bg-[#050609] text-zinc-100 selection:bg-cyan-400/25 selection:text-cyan-50">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body
+        className={`${inter.variable} ${mono.variable} h-screen w-screen overflow-hidden font-sans antialiased thermal-canvas selection:bg-orange-500/25 selection:text-amber-100`}
+      >
         {children}
       </body>
     </html>

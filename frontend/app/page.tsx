@@ -1,1183 +1,797 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Activity,
-  ChevronDown,
   Command,
-  Database,
-  FileText,
-  FlaskConical,
-  Flame,
-  Layers,
-  MessageSquarePlus,
+  MessageSquare,
   Network,
-  PanelLeft,
   PanelRight,
-  Sliders,
-  Sparkles,
+  SlidersHorizontal,
   Upload,
-  X,
 } from "lucide-react";
+
 import {
   createWorkspace,
+  deletePaper,
   exportBibtex,
   exportMatrix,
   getCorpus,
+  getGraph,
   getHealth,
   getStatus,
   listWorkspaces,
   locatePdfSnippet,
   startLlm,
-  stopHybrid,
   stopLlm,
   streamChat,
+  streamIngest,
   switchWorkspace,
+  syncCache,
   type ChatTelemetryEvent,
   type CorpusItem,
-  type EvidenceRecord,
+  type GraphResponse,
   type IngestTypedEvent,
   type StatusResponse,
   type WorkspaceInfo,
 } from "@/lib/api";
-import { BalloonArcheryIngest } from "@/components/balloon-archery-ingest";
-import { ChatPanel, type ChatMessage } from "@/components/chat-panel";
-import { CitationTether, type HoveredCitationState } from "@/components/citation-tether";
-import { CommandPalette } from "@/components/command-palette";
-import { DiagnosticsModal } from "@/components/diagnostics-modal";
-import {
-  EngineeringDrawer,
-  type IngestTelemetryState,
-  type QueryTelemetryState,
-} from "@/components/engineering-drawer";
-import { GraphExplorer } from "@/components/graph-explorer";
-import { GravitationalDropField } from "@/components/gravitational-drop-field";
+import type {
+  ActivePdfTarget,
+  ChatMessage,
+  HoveredCitation,
+  IngestTelemetryState,
+  QueryTelemetryState,
+} from "@/lib/ui-types";
+
 import { OnyxLitgraphPreloader } from "@/components/onyx-litgraph-preloader";
-import { PdfInspector } from "@/components/pdf-inspector";
-import { Sidebar, type SavedSessionSummary, type TuningState } from "@/components/sidebar";
 import { ThermalOrb } from "@/components/thermal-orb";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
+import { LitgraphSidebar } from "@/components/sidebar";
+import { ChatPanel } from "@/components/chat-panel";
+import { PdfInspector } from "@/components/pdf-inspector";
+import { GraphExplorer } from "@/components/graph-explorer";
+import { CitationTether } from "@/components/citation-tether";
+import { CommandPalette } from "@/components/command-palette";
+import { EngineeringDrawer } from "@/components/engineering-drawer";
+import { BalloonArcheryIngest } from "@/components/balloon-archery-ingest";
 
-const STORAGE_KEY = "litgraph_sessions_v3";
+const EMPTY_INGEST: IngestTelemetryState = {
+  active: false,
+  phase: "idle",
+  startedAt: null,
+  elapsedSec: null,
+  files: [],
+  papers: {},
+  lines: [],
+  mode: "local",
+  deepScientific: false,
+};
 
-interface StoredSession {
-  id: string;
-  title: string;
-  updatedAt: number;
-  messages: ChatMessage[];
-  focusedPaperId: string | null;
-}
-
-function downloadText(filename: string, content: string, mime = "text/plain;charset=utf-8") {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-export default function LitGraphWorkspace() {
-  // Spatial layout & overlays
-  const [viewMode, setViewMode] = useState<"workbench" | "graph">("workbench");
-  const [leftOpen, setLeftOpen] = useState(false);
-  const [rightOpen, setRightOpen] = useState(false);
-  const [tuningOpen, setTuningOpen] = useState(false);
-  const [diagOpen, setDiagOpen] = useState(false);
-  const [wsMenuOpen, setWsMenuOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [apertureForceOpen, setApertureForceOpen] = useState(false);
-  const [apiOnline, setApiOnline] = useState(false);
-  const [llmBusy, setLlmBusy] = useState(false);
-
-  // Lifted v4 workspace & mode state (ready for Batches 6-8)
-  const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
-  const [activeWorkspace, setActiveWorkspace] = useState<string>("default");
-  const [deepScientific, setDeepScientific] = useState<boolean>(false);
-  const [queryTelemetry, setQueryTelemetry] = useState<QueryTelemetryState>({});
-  const [ingestTelemetry, setIngestTelemetry] = useState<IngestTelemetryState>({ papers: {} });
-  const [ingestActive, setIngestActive] = useState(false);
-  const [ingestLines, setIngestLines] = useState<string[]>([]);
-  const [ingestElapsedSec, setIngestElapsedSec] = useState<number | null>(null);
-  const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+export default function LitgraphWorkbench() {
+  const [bootProgress, setBootProgress] = useState(0.2);
+  const [replayBoot, setReplayBoot] = useState(false);
 
   const [status, setStatus] = useState<StatusResponse | null>(null);
+  const [statusLoaded, setStatusLoaded] = useState(false);
+  const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
+  const [activeWorkspace, setActiveWorkspace] = useState("default");
   const [corpus, setCorpus] = useState<CorpusItem[]>([]);
-  const [graphRefresh, setGraphRefresh] = useState(0);
+  const [graph, setGraph] = useState<GraphResponse | null>(null);
 
-  const [tuning, setTuning] = useState<TuningState>({
-    topK: 6,
-    maxContextChars: 14000,
-    temperature: 0.15,
-    rerank: true,
-    decompose: true,
-    disableThinking: true,
-  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState(true);
+  const [viewMode, setViewMode] = useState<"workbench" | "graph">("workbench");
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [pdfTarget, setPdfTarget] = useState<ActivePdfTarget | null>(null);
+  const [hoveredCitation, setHoveredCitation] = useState<HoveredCitation | null>(null);
 
-  const [sessions, setSessions] = useState<StoredSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string>(() => `s-${Date.now()}`);
+  const [deepScientific, setDeepScientific] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [windowDragOver, setWindowDragOver] = useState(false);
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const [queryTelemetry, setQueryTelemetry] = useState<QueryTelemetryState>({});
+  const [ingestTelemetry, setIngestTelemetry] = useState<IngestTelemetryState>(EMPTY_INGEST);
+  const [composerDocked, setComposerDocked] = useState(true);
 
-  const [activePaperId, setActivePaperId] = useState<string | null>(null);
-  const [focusedPaperId, setFocusedPaperId] = useState<string | null>(null);
-  const [activePage, setActivePage] = useState(1);
-  const [activeBbox, setActiveBbox] = useState<number[] | null>(null);
-  const [activeBboxes, setActiveBboxes] = useState<number[][]>([]);
-  const [subBboxesNorm, setSubBboxesNorm] = useState<number[][]>([]);
-  const [matchedText, setMatchedText] = useState<string>("");
-  const [matchScore, setMatchScore] = useState<number | undefined>(undefined);
-  const [hoveredCitation, setHoveredCitation] = useState<HoveredCitationState | null>(null);
-  const [activeSection, setActiveSection] = useState("");
-  const [pageHits, setPageHits] = useState<EvidenceRecord[]>([]);
-
-  // Restore saved sessions from localStorage
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as StoredSession[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        setSessions(parsed);
-        setActiveSessionId(parsed[0].id);
-        setMessages(parsed[0].messages || []);
-        setFocusedPaperId(parsed[0].focusedPaperId ?? null);
-      }
-    } catch {
-      // Ignore corrupt storage
-    }
-  }, []);
-
-  // Persist active chat thread whenever messages settle
-  useEffect(() => {
-    if (messages.length === 0) return;
-    if (messages.some((m) => m.streaming)) return;
-    const firstUser = messages.find((m) => m.role === "user")?.content?.trim() ?? "New Chat";
-    const title = firstUser.slice(0, 48);
-    setSessions((prev) => {
-      const next: StoredSession[] = [
-        { id: activeSessionId, title, updatedAt: Date.now(), messages, focusedPaperId },
-        ...prev.filter((s) => s.id !== activeSessionId),
-      ].slice(0, 25);
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Storage quota exceeded
-      }
-      return next;
-    });
-  }, [messages, activeSessionId, focusedPaperId]);
-
-  const handleIngestEvent = useCallback((ev: IngestTypedEvent) => {
-    if (ev.type === "phase") {
-      setIngestTelemetry((prev) => ({
-        ...prev,
-        phase: ev,
-        papers: ev.phase === "preflight" ? {} : prev.papers,
-      }));
-    } else if (ev.type === "paper_progress") {
-      setIngestTelemetry((prev) => ({
-        ...prev,
-        papers: { ...prev.papers, [ev.paper_id]: ev },
-      }));
-    }
-  }, []);
-
-  const handleChatTelemetry = useCallback((ev: ChatTelemetryEvent) => {
-    setQueryTelemetry((prev) => {
-      if (ev.type === "query_route") return { route: ev };
-      if (ev.type === "retrieval_candidates") return { ...prev, candidates: ev };
-      if (ev.type === "rerank_survivors") return { ...prev, rerank: ev };
-      if (ev.type === "low_confidence") return { ...prev, lowConfidence: ev };
-      if (ev.type === "abstain") return { ...prev, abstain: ev };
-      return prev;
-    });
-  }, []);
-
-  const refreshWorkspaces = useCallback(async () => {
-    try {
-      const res = await listWorkspaces();
-      setActiveWorkspace(res.active);
-      setWorkspaces(res.workspaces);
-    } catch {
-      // Backend might still be booting
-    }
-  }, []);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const ingestAbortRef = useRef<AbortController | null>(null);
+  const dragDepthRef = useRef(0);
 
   const refreshAll = useCallback(async () => {
     try {
-      const [hl, st, cp] = await Promise.all([getHealth().catch(() => ({ ok: false })), getStatus(), getCorpus()]);
-      setApiOnline(Boolean(hl.ok));
+      const [st, corp, wsRes] = await Promise.all([
+        getStatus(),
+        getCorpus(),
+        listWorkspaces().catch(() => null),
+      ]);
       setStatus(st);
-      setCorpus((prev) => {
-        if (prev.length > 0 && cp.papers.length === prev.length + 1) {
-          const prevIds = new Set(prev.map((p) => p.paper_id));
-          const added = cp.papers.find((p) => !prevIds.has(p.paper_id));
-          if (added) setFocusedPaperId(added.paper_id);
-        }
-        return cp.papers;
-      });
-      setGraphRefresh((n) => n + 1);
-      setTuning((prev) =>
-        messages.length === 0
-          ? {
-              ...prev,
-              topK: st.defaults.top_k,
-              maxContextChars: st.defaults.max_context_chars,
-              rerank: st.defaults.reranker_enabled,
-              decompose: st.defaults.decompose_enabled,
-              disableThinking: st.defaults.disable_thinking,
-            }
-          : prev
-      );
-      void refreshWorkspaces();
+      setStatusLoaded(true);
+      setCorpus(corp.papers ?? []);
+      if (wsRes) {
+        setWorkspaces(wsRes.workspaces ?? []);
+        setActiveWorkspace(wsRes.active || "default");
+      }
+      setBootProgress(1);
     } catch {
-      setApiOnline(false);
+      setStatusLoaded(true);
     }
-  }, [messages.length, refreshWorkspaces]);
-
-  useEffect(() => {
-    void refreshAll();
-    const id = setInterval(() => {
-      void getStatus()
-        .then((st) => {
-          setApiOnline(true);
-          setStatus(st);
-        })
-        .catch(() => setApiOnline(false));
-    }, 10000);
-    return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Global keyboard shortcuts (Ctrl+K palette, Ctrl+Shift+D engineering drawer, Esc)
+  const refreshGraph = useCallback(async () => {
+    try {
+      const g = await getGraph(2);
+      setGraph(g);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  // Initial boot + quiet background status heartbeat
+  useEffect(() => {
+    getHealth()
+      .then(() => setBootProgress(0.6))
+      .catch(() => {});
+    refreshAll();
+    refreshGraph();
+
+    const iv = setInterval(() => {
+      getStatus()
+        .then((st) => {
+          setStatus(st);
+          setStatusLoaded(true);
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(iv);
+  }, [refreshAll, refreshGraph]);
+
+  // Global keyboard shortcuts: Ctrl+K (Palette) & Ctrl+Shift+D (Engineering Drawer)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
-        setWsMenuOpen(false);
-        setTuningOpen(false);
-        return;
-      }
-      if (mod && e.shiftKey && e.key.toLowerCase() === "d") {
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "d") {
         e.preventDefault();
         setDrawerOpen((v) => !v);
-        return;
-      }
-      if (e.key === "Escape") {
-        setPaletteOpen(false);
-        setWsMenuOpen(false);
-        setTuningOpen(false);
-        setDiagOpen(false);
-        setDrawerOpen(false);
-        setLeftOpen(false);
-        setRightOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const handleNewChat = () => {
-    abortRef.current?.abort();
-    setActiveSessionId(`s-${Date.now()}`);
-    setMessages([]);
-    setInput("");
-    setFocusedPaperId(null);
-    setQueryTelemetry({});
-  };
+  // Ingest Handler (shared by window drag-drop and sidebar FileUpload)
+  const runIngest = useCallback(
+    async (files: File[], opts: { force: boolean; deepScientific: boolean }) => {
+      const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+      if (!pdfs.length) return;
 
-  const handleSelectSession = (id: string) => {
-    const found = sessions.find((s) => s.id === id);
-    if (!found) return;
-    abortRef.current?.abort();
-    setActiveSessionId(found.id);
-    setMessages(found.messages || []);
-    setFocusedPaperId(found.focusedPaperId ?? null);
-    setLeftOpen(false);
-  };
+      ingestAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      ingestAbortRef.current = ctrl;
 
-  const handleDeleteSession = (id: string) => {
-    setSessions((prev) => {
-      const next = prev.filter((s) => s.id !== id);
+      const formData = new FormData();
+      pdfs.forEach((f) => formData.append("files", f));
+
+      setIngestTelemetry({
+        active: true,
+        phase: "preflight",
+        startedAt: Date.now(),
+        elapsedSec: null,
+        files: pdfs.map((f) => ({ name: f.name, size: f.size })),
+        papers: {},
+        lines: [],
+        mode: opts.deepScientific ? "hybrid" : "local",
+        deepScientific: opts.deepScientific,
+      });
+
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore
+        await streamIngest(
+          formData,
+          {
+            onLine: (line) => {
+              setIngestTelemetry((prev) => ({
+                ...prev,
+                lines: [...prev.lines.slice(-80), line],
+              }));
+            },
+            onEvent: (ev: IngestTypedEvent) => {
+              if (ev.type === "phase") {
+                setIngestTelemetry((prev) => ({ ...prev, phase: ev.phase }));
+              } else if (ev.type === "paper_progress") {
+                setIngestTelemetry((prev) => ({
+                  ...prev,
+                  papers: {
+                    ...prev.papers,
+                    [ev.paper_id]: {
+                      paper_id: ev.paper_id,
+                      phase: ev.phase,
+                      completed: ev.completed,
+                      total: ev.total,
+                      stats: ev.stats,
+                    },
+                  },
+                }));
+              }
+            },
+            onDone: (done) => {
+              setCorpus(done.corpus ?? []);
+              setIngestTelemetry((prev) => ({
+                ...prev,
+                active: false,
+                phase: "complete",
+                elapsedSec: done.elapsed_s,
+              }));
+              refreshAll();
+              refreshGraph();
+            },
+            onError: (err) => {
+              setIngestTelemetry((prev) => ({
+                ...prev,
+                active: false,
+                phase: "complete",
+                lines: [...prev.lines, `[error] ${err}`],
+              }));
+            },
+          },
+          ctrl.signal,
+          { force: opts.force, deep_scientific: opts.deepScientific }
+        );
+      } catch (err) {
+        setIngestTelemetry((prev) => ({
+          ...prev,
+          active: false,
+          phase: "complete",
+          lines: [...prev.lines, `[error] ${String(err)}`],
+        }));
       }
-      return next;
-    });
-    if (id === activeSessionId) handleNewChat();
-  };
+    },
+    [refreshAll, refreshGraph]
+  );
 
-  const sessionSummaries: SavedSessionSummary[] = sessions.map((s) => ({
-    id: s.id,
-    title: s.title,
-    updatedAt: s.updatedAt,
-    messageCount: s.messages.length,
-  }));
+  // Clean full-window PDF drag-and-drop with failsafe clear
+  useEffect(() => {
+    const clearDrag = () => {
+      dragDepthRef.current = 0;
+      setWindowDragOver(false);
+    };
+    const onDragEnter = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      dragDepthRef.current++;
+      setWindowDragOver(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+    };
+    const onDragLeave = () => {
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setWindowDragOver(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      clearDrag();
+      const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) =>
+        f.name.toLowerCase().endsWith(".pdf")
+      );
+      if (dropped.length > 0) {
+        runIngest(dropped, { force: false, deepScientific });
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearDrag();
+    };
 
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("blur", clearDrag);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+      window.removeEventListener("blur", clearDrag);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [runIngest, deepScientific]);
+
+  // Chat Send Handler
+  const handleSend = useCallback(
+    async (query: string) => {
+      chatAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      chatAbortRef.current = ctrl;
+
+      const userId = `u-${Date.now()}`;
+      const asstId = `a-${Date.now() + 1}`;
+      const history = messages
+        .filter((m) => !m.isStreaming && m.content.trim())
+        .slice(-8)
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      setMessages((prev) => [
+        ...prev,
+        { id: userId, role: "user", content: query, createdAt: Date.now(), dockedFromComposer: true },
+        { id: asstId, role: "assistant", content: "", createdAt: Date.now(), isStreaming: true, telemetry: {} },
+      ]);
+      setQueryTelemetry({});
+      setIsStreaming(true);
+
+      const applyTelemetry = (ev: ChatTelemetryEvent) => {
+        setQueryTelemetry((prev) => {
+          const next: QueryTelemetryState = { ...prev };
+          if (ev.type === "query_route") next.route = ev;
+          else if (ev.type === "retrieval_candidates") next.recall = ev;
+          else if (ev.type === "rerank_survivors") next.rerank = ev;
+          else if (ev.type === "low_confidence") next.lowConfidence = ev;
+          else if (ev.type === "abstain") next.abstain = ev;
+          return next;
+        });
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== asstId) return m;
+            const t: QueryTelemetryState = { ...(m.telemetry ?? {}) };
+            if (ev.type === "query_route") t.route = ev;
+            else if (ev.type === "retrieval_candidates") t.recall = ev;
+            else if (ev.type === "rerank_survivors") t.rerank = ev;
+            else if (ev.type === "low_confidence") t.lowConfidence = ev;
+            else if (ev.type === "abstain") t.abstain = ev;
+            return { ...m, telemetry: t };
+          })
+        );
+      };
+
+      try {
+        await streamChat(
+          {
+            query,
+            history,
+            top_k: status?.defaults.top_k,
+            max_context_chars: status?.defaults.max_context_chars,
+            rerank: status?.defaults.reranker_enabled,
+            decompose: status?.defaults.decompose_enabled,
+            disable_thinking: status?.defaults.disable_thinking,
+          },
+          {
+            onTelemetry: applyTelemetry,
+            onMeta: (meta) => {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === asstId ? { ...m, records: meta.records } : m))
+              );
+            },
+            onToken: (tok) => {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === asstId ? { ...m, content: m.content + tok } : m))
+              );
+            },
+            onDone: (done) => {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === asstId
+                    ? { ...m, isStreaming: false, elapsedMs: done.elapsed_ms }
+                    : m
+                )
+              );
+            },
+            onError: (err) => {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === asstId
+                    ? { ...m, isStreaming: false, content: m.content || `Error: ${err}` }
+                    : m
+                )
+              );
+            },
+          },
+          ctrl.signal
+        );
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === asstId
+                ? { ...m, isStreaming: false, content: m.content || `Error: ${String(err)}` }
+                : m
+            )
+          );
+        }
+      } finally {
+        setIsStreaming(false);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === asstId ? { ...m, isStreaming: false } : m))
+        );
+      }
+    },
+    [messages, status]
+  );
+
+  // Citation Jump -> Locate exact sub-bboxes + Open PDF Pane
+  const handleCitationClick = useCallback(
+    async (paperId: string, page: number, quote?: string) => {
+      setViewMode("workbench");
+      setPdfOpen(true);
+      setPdfTarget({ paperId, page, snippet: quote });
+
+      // Look for matching evidence record for stronger fallback bbox
+      const latestRecords = [...messages]
+        .reverse()
+        .find((m) => m.role === "assistant" && m.records?.length)?.records;
+      const rec = latestRecords?.find(
+        (r) => r.paper_id.toLowerCase() === paperId.toLowerCase() && r.page_no === page
+      );
+
+      try {
+        const loc = await locatePdfSnippet(
+          paperId,
+          page,
+          rec?.text ?? quote ?? "",
+          rec?.bbox ?? null,
+          { quote: quote ?? undefined }
+        );
+        setPdfTarget({
+          paperId,
+          page: loc.page_no || page,
+          bbox: loc.bbox,
+          subBboxesNorm: loc.sub_bboxes_norm,
+          matchedText: loc.matched_text,
+          matchScore: loc.match_score,
+          snippet: quote,
+        });
+      } catch {
+        /* PDF still opens on target page */
+      }
+    },
+    [messages]
+  );
+
+  // Workspace & Export Helpers
   const handleSwitchWorkspace = async (id: string) => {
     try {
       await switchWorkspace(id);
-      setActiveWorkspace(id);
-      setWsMenuOpen(false);
-      // Cleanly reset PDF inspection on workspace switch
-      setActivePaperId(null);
-      setFocusedPaperId(null);
-      setActiveBbox(null);
-      setActiveBboxes([]);
-      setActiveSection("");
-      setPageHits([]);
-      setRightOpen(false);
+      setMessages([]);
+      setPdfTarget(null);
+      setPdfOpen(false);
       await refreshAll();
+      await refreshGraph();
     } catch {
-      // ignore
+      /* ignore */
     }
   };
 
   const handleCreateWorkspace = async (name: string) => {
     try {
-      const res = await createWorkspace(name, "", true);
-      setActiveWorkspace(res.active);
-      setWorkspaces(res.workspaces);
-      setActivePaperId(null);
-      setFocusedPaperId(null);
-      setActiveBbox(null);
-      setActiveBboxes([]);
-      setPageHits([]);
-      setRightOpen(false);
+      await createWorkspace(name, "", true);
+      setMessages([]);
+      setPdfTarget(null);
+      setPdfOpen(false);
       await refreshAll();
+      await refreshGraph();
     } catch {
-      // ignore
+      /* ignore */
     }
+  };
+
+  const downloadText = (filename: string, text: string, mime: string) => {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleExportMatrix = async (fmt: "markdown" | "csv") => {
     try {
       const res = await exportMatrix({ format: fmt });
-      const content = typeof res.content === "string" ? res.content : JSON.stringify(res.content, null, 2);
-      const ext = fmt === "csv" ? "csv" : "md";
-      const mime = fmt === "csv" ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8";
-      downloadText(`litgraph-matrix-${activeWorkspace}.${ext}`, content, mime);
+      const body = typeof res.content === "string" ? res.content : JSON.stringify(res.content, null, 2);
+      downloadText(
+        `litgraph-matrix.${fmt === "csv" ? "csv" : "md"}`,
+        body,
+        fmt === "csv" ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8"
+      );
     } catch {
-      // ignore
+      /* ignore */
     }
   };
 
   const handleExportBibtex = async () => {
     try {
       const bib = await exportBibtex();
-      downloadText(`litgraph-${activeWorkspace}.bib`, bib, "application/x-bibtex;charset=utf-8");
+      downloadText("litgraph-corpus.bib", bib, "application/x-bibtex;charset=utf-8");
     } catch {
-      // ignore
+      /* ignore */
     }
-  };
-
-  const openLeftDrawer = (open: boolean) => {
-    setLeftOpen(open);
-    if (open && typeof window !== "undefined" && window.innerWidth < 1360) {
-      setRightOpen(false);
-    }
-  };
-
-  const openRightDrawer = (open: boolean) => {
-    setRightOpen(open);
-    if (open && typeof window !== "undefined" && window.innerWidth < 1360) {
-      setLeftOpen(false);
-    }
-  };
-
-  const handleOpenCitation = (
-    paperId: string,
-    pageNo: number,
-    bbox?: number[] | null,
-    section?: string,
-    siblingRecords?: EvidenceRecord[],
-    snippet?: string
-  ) => {
-    if (!paperId || !paperId.toLowerCase().endsWith(".pdf")) {
-      setViewMode("graph");
-      return;
-    }
-    setViewMode("workbench");
-    openRightDrawer(true);
-    setActivePaperId(paperId);
-    setActivePage(pageNo);
-    const matched = siblingRecords?.find(
-      (r) =>
-        r.paper_id === paperId &&
-        r.page_no === pageNo &&
-        (!bbox || (r.bbox && r.bbox.join(",") === bbox.join(",")))
-    );
-    const fallback = bbox && bbox.length === 4 ? bbox : null;
-    setActiveBbox(fallback);
-    setActiveBboxes(matched?.bboxes?.length ? matched.bboxes : []);
-    setSubBboxesNorm([]);
-    setMatchedText("");
-    setMatchScore(undefined);
-    setActiveSection(section ?? "");
-    if (siblingRecords) setPageHits(siblingRecords);
-
-    if (snippet && snippet.trim().length >= 4) {
-      void locatePdfSnippet(paperId, pageNo, snippet, fallback, {
-        quote: snippet,
-        chunk_bbox: fallback ? fallback.join(",") : undefined,
-      })
-        .then((res) => {
-          if (res.sub_bboxes_norm && res.sub_bboxes_norm.length > 0) {
-            setSubBboxesNorm(res.sub_bboxes_norm);
-            setMatchedText(res.matched_text ?? "");
-            setMatchScore(res.match_score);
-          }
-          if (res.sub_bboxes && res.sub_bboxes.length > 0) {
-            setActiveBboxes(res.sub_bboxes);
-            setActiveBbox(res.sub_bboxes[0]);
-          } else if (res.bbox && res.bbox.length === 4) {
-            setActiveBbox(res.bbox);
-            setActiveBboxes([res.bbox]);
-          }
-        })
-        .catch(() => {
-          // Keep fallback bbox on error
-        });
-    }
-  };
-
-  const handleSelectPaper = (paperId: string) => {
-    if (!paperId || !paperId.toLowerCase().endsWith(".pdf")) return;
-    setViewMode("workbench");
-    openRightDrawer(true);
-    setActivePaperId(paperId);
-    setActivePage(1);
-    setActiveBbox(null);
-    setActiveBboxes([]);
-    setActiveSection("");
-    setPageHits([]);
-  };
-
-  const handleFinishBatch = async () => {
-    await stopHybrid(true);
-    await refreshAll();
   };
 
   const handleToggleLlm = async () => {
-    if (llmBusy) return;
-    setLlmBusy(true);
     try {
-      const res = status?.llm_online ? await stopLlm() : await startLlm();
-      setStatus((prev) => (prev ? { ...prev, llm_online: res.llm_online } : prev));
-    } finally {
-      setLlmBusy(false);
+      if (status?.llm_online) await stopLlm();
+      else await startLlm();
+      await refreshAll();
+    } catch {
+      /* ignore */
     }
   };
 
-  const handleSend = async () => {
-    const q = input.trim();
-    if (!q || isStreaming) return;
-    setInput("");
-
-    const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: "user", content: q };
-    const assistantId = `a-${Date.now()}`;
-    const assistantMsg: ChatMessage = {
-      id: assistantId,
-      role: "assistant",
-      content: "",
-      statusText: "Retrieving grounded evidence...",
-      streaming: true,
-    };
-
-    setMessages((prev) => [...prev, userMsg, assistantMsg]);
-    setQueryTelemetry({});
-    setIsStreaming(true);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    const history = messages
-      .filter((m) => !m.streaming && m.content.trim().length > 0)
-      .slice(-6)
-      .map((m) => ({ role: m.role, content: m.content }));
-
-    try {
-      await streamChat(
-        {
-          query: q,
-          top_k: tuning.topK,
-          max_context_chars: tuning.maxContextChars,
-          temperature: tuning.temperature,
-          rerank: tuning.rerank,
-          decompose: tuning.decompose,
-          disable_thinking: tuning.disableThinking,
-          history,
-          active_paper_ids: focusedPaperId ? [focusedPaperId] : [],
-        },
-        {
-          onStatus: (msg) =>
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, statusText: msg } : m))
-            ),
-          onTelemetry: (ev) => {
-            handleChatTelemetry(ev);
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id !== assistantId) return m;
-                const prevTel = m.telemetry ?? {};
-                const nextTel: QueryTelemetryState =
-                  ev.type === "query_route"
-                    ? { route: ev }
-                    : ev.type === "retrieval_candidates"
-                      ? { ...prevTel, candidates: ev }
-                      : ev.type === "rerank_survivors"
-                        ? { ...prevTel, rerank: ev }
-                        : ev.type === "low_confidence"
-                          ? { ...prevTel, lowConfidence: ev }
-                          : { ...prevTel, abstain: ev };
-                return { ...m, telemetry: nextTel };
-              })
-            );
-          },
-          onMeta: (meta) => {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, meta, statusText: undefined } : m))
-            );
-            const firstPdfHit = meta.records.find(
-              (r) => r.paper_id && r.paper_id.toLowerCase().endsWith(".pdf")
-            );
-            if (firstPdfHit) {
-              setPageHits(meta.records);
-              if (!activePaperId) {
-                setActivePaperId(firstPdfHit.paper_id);
-                setActivePage(firstPdfHit.page_no || 1);
-                setActiveBbox(firstPdfHit.bbox?.length === 4 ? firstPdfHit.bbox : null);
-                setActiveSection(firstPdfHit.section || "");
-              }
-            }
-          },
-          onToken: (text) =>
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content + text } : m
-              )
-            ),
-          onDone: (done) => {
-            setMessages((prev) => {
-              const next = prev.map((m) =>
-                m.id === assistantId ? { ...m, done, streaming: false } : m
-              );
-              const finished = next.find((m) => m.id === assistantId);
-              const ans = finished?.content || "";
-              const recs = finished?.meta?.records || [];
-              const firstCite = ans.match(/([^\n]{0,240})\[([^\[\]]+?\.pdf),\s*(?:Page|p\.)\s*(\d+)\]/i);
-              if (firstCite) {
-                const snip = firstCite[1].replace(/[*_`#>\[\]()]+/g, " ").trim();
-                const pid = firstCite[2].trim();
-                const pno = Number(firstCite[3]);
-                const matched = recs.find(
-                  (r) => r.paper_id?.toLowerCase() === pid.toLowerCase() && r.page_no === pno
-                );
-                if (snip.length >= 6) {
-                  void locatePdfSnippet(matched?.paper_id ?? pid, pno, snip, matched?.bbox ?? null, {
-                    quote: snip,
-                    chunk_bbox: matched?.bbox?.length === 4 ? matched.bbox.join(",") : undefined,
-                  })
-                    .then((res) => {
-                      if (res.sub_bboxes && res.sub_bboxes.length > 0) {
-                        setActivePaperId(matched?.paper_id ?? pid);
-                        setActivePage(pno);
-                        setActiveBbox(res.sub_bboxes[0]);
-                        setActiveBboxes(res.sub_bboxes);
-                      } else if (res.bbox && res.bbox.length === 4) {
-                        setActivePaperId(matched?.paper_id ?? pid);
-                        setActivePage(pno);
-                        setActiveBbox(res.bbox);
-                        setActiveBboxes([res.bbox]);
-                      }
-                    })
-                    .catch(() => {});
-                }
-              }
-              return next;
-            });
-            void getStatus()
-              .then(setStatus)
-              .catch(() => {});
-          },
-          onError: (err) =>
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, content: `${m.content}\n\n**Error:** ${err}`, streaming: false }
-                  : m
-              )
-            ),
-        },
-        controller.signal
-      );
-    } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  content: `${m.content}\n\n**Connection error:** ${
-                    err instanceof Error ? err.message : String(err)
-                  }`,
-                  streaming: false,
-                }
-              : m
-          )
-        );
-      } else {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, streaming: false } : m))
-        );
-      }
-    } finally {
-      setIsStreaming(false);
-      abortRef.current = null;
-    }
-  };
-
-  const handleStop = () => {
-    abortRef.current?.abort();
-  };
-
-  const currentWsLabel =
+  const activeWsName =
     workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
 
   return (
-    <div className="optical-canvas relative flex h-screen w-screen flex-col overflow-hidden">
-      {/* Light-Filament Citation Tether Overlay */}
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden thermal-canvas">
+      {/* Fast Onyx 3D Glyph Preloader (fixed z-[9999]) */}
+      <OnyxLitgraphPreloader
+        progress={bootProgress}
+        forceOpen={replayBoot}
+        onComplete={() => setReplayBoot(false)}
+      />
+
+      {/* Minimal Floating Top Bar */}
+      <header className="z-30 flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-xl">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <ThermalOrb size={22} active={isStreaming || ingestTelemetry.active} />
+            <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+              LitGraph
+            </span>
+          </div>
+          <span className="hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline-block">
+            {activeWsName}
+          </span>
+        </div>
+
+        {/* Center Segmented Switch: Workbench / Graph */}
+        <div className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewMode("workbench")}
+            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+              viewMode === "workbench"
+                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" /> Workbench
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode("graph");
+              refreshGraph();
+            }}
+            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+              viewMode === "graph"
+                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Network className="h-3.5 w-3.5" /> Graph
+          </button>
+        </div>
+
+        {/* Right Utility Actions */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="hidden items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex cursor-pointer"
+          >
+            <Command className="h-3 w-3" /> Ctrl K
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPdfOpen((v) => !v)}
+            title="Toggle PDF reader pane"
+            className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+              pdfOpen
+                ? "border-orange-500/45 bg-orange-500/12 text-orange-300"
+                : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <PanelRight className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen((v) => !v)}
+            title="Engineering Inspector (Ctrl+Shift+D)"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
+
+          <AnimatedThemeToggler
+            duration={420}
+            variant="circle"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          />
+        </div>
+      </header>
+
+      {/* Main 3-Surface Spatial Workbench */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <LitgraphSidebar
+          open={sidebarOpen}
+          setOpen={setSidebarOpen}
+          pinned={sidebarPinned}
+          setPinned={setSidebarPinned}
+          corpus={corpus}
+          workspaces={workspaces}
+          activeWorkspace={activeWorkspace}
+          activePaperId={pdfTarget?.paperId ?? null}
+          status={status}
+          deepScientific={deepScientific}
+          setDeepScientific={setDeepScientific}
+          ingestActive={ingestTelemetry.active}
+          onSelectFilesForIngest={runIngest}
+          onOpenPaper={(pid) => {
+            setViewMode("workbench");
+            setPdfTarget({ paperId: pid, page: 1 });
+            setPdfOpen(true);
+          }}
+          onDeletePaper={async (pid) => {
+            try {
+              await deletePaper(pid);
+              if (pdfTarget?.paperId === pid) setPdfTarget(null);
+              await refreshAll();
+              await refreshGraph();
+            } catch {
+              /* ignore */
+            }
+          }}
+          onNewChat={() => setMessages([])}
+          onSwitchWorkspace={handleSwitchWorkspace}
+          onCreateWorkspace={handleCreateWorkspace}
+          onSyncCache={async () => {
+            await syncCache().catch(() => {});
+            await refreshAll();
+          }}
+          onToggleLlm={handleToggleLlm}
+        />
+
+        <main className="relative flex min-w-0 flex-1 overflow-hidden">
+          {viewMode === "workbench" ? (
+            <>
+              <ChatPanel
+                messages={messages}
+                isStreaming={isStreaming}
+                corpusCount={corpus.length}
+                composerDocked={composerDocked}
+                llmActive={Boolean(status?.llm_online)}
+                onSend={handleSend}
+                onStop={() => chatAbortRef.current?.abort()}
+                onCitationClick={handleCitationClick}
+                onCitationHover={(paperId, page, rect) =>
+                  setHoveredCitation({ paperId, page, rect })
+                }
+                onCitationLeave={() => setHoveredCitation(null)}
+              />
+
+              <AnimatePresence initial={false}>
+                {pdfOpen && (
+                  <motion.div
+                    initial={{ width: 0, opacity: 0 }}
+                    animate={{ width: "44%", opacity: 1 }}
+                    exit={{ width: 0, opacity: 0 }}
+                    transition={{ type: "spring", stiffness: 320, damping: 32 }}
+                    className="h-full min-w-[340px] max-w-[720px] shrink-0 overflow-hidden"
+                  >
+                    <PdfInspector
+                      target={pdfTarget}
+                      hoveredCitation={hoveredCitation}
+                      onPageChange={(pg) =>
+                        setPdfTarget((prev) =>
+                          prev ? { ...prev, page: pg, subBboxesNorm: undefined, bbox: undefined } : prev
+                        )
+                      }
+                      onClose={() => setPdfOpen(false)}
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </>
+          ) : (
+            <GraphExplorer
+              graph={graph}
+              activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
+              onRefresh={refreshGraph}
+              onOpenInReader={(pid) => {
+                setViewMode("workbench");
+                setPdfTarget({ paperId: pid, page: 1 });
+                setPdfOpen(true);
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Full-Window Thermal Drag-and-Drop Overlay */}
+      <AnimatePresence>
+        {windowDragOver && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center bg-black/65 backdrop-blur-md"
+          >
+            <div className="thermal-border-beam rounded-3xl">
+              <div className="flex flex-col items-center gap-3 rounded-3xl bg-[var(--bg-elevated)]/95 px-12 py-10 text-center">
+                <Upload className="h-9 w-9 text-orange-400" />
+                <div className="text-base font-semibold text-[var(--text-primary)]">
+                  Drop PDFs to Parse &amp; Ingest
+                </div>
+                <div className="font-mono text-[11px] text-[var(--text-muted)]">
+                  Releases Squad Archers · Press Esc to cancel
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Balloon-Archery Ingest Stage & Standby Balloon Float */}
+      <BalloonArcheryIngest
+        ingest={ingestTelemetry}
+        llmOnline={Boolean(status?.llm_online)}
+        statusLoaded={statusLoaded}
+        onComposerDockedChange={setComposerDocked}
+        onStartLlm={async () => {
+          await startLlm().catch(() => {});
+          await refreshAll();
+        }}
+      />
+
+      {/* Light-Filament Citation Tether */}
       <CitationTether
-        hoveredCitation={hoveredCitation}
+        hovered={hoveredCitation}
         onClear={() => setHoveredCitation(null)}
       />
 
-      {/* Gravitational Refraction Drop Field (window-level drag-and-drop) */}
-      <GravitationalDropField
-        onDropFiles={(pdfs) => {
-          setQueuedFiles(pdfs);
-          setLeftOpen(true);
-        }}
-      />
-
-      {/* Balloon-Archery Ingest Choreography */}
-      <BalloonArcheryIngest
-        active={ingestActive}
-        telemetry={ingestTelemetry}
-        llmReady={Boolean(status?.llm_online)}
-        deepScientific={deepScientific}
-        onStartLlm={handleToggleLlm}
-        onDocked={() => {
-          setIngestActive(false);
-          setIngestTelemetry({ papers: {} });
-        }}
-      />
-      {/* Fast Onyx LitGraph 3D Glyph Preloader */}
-      <OnyxLitgraphPreloader
-        progress={(apiOnline ? 0.5 : 0.15) + (status ? 0.5 : 0)}
-        forceOpen={apertureForceOpen}
-        onDismiss={() => setApertureForceOpen(false)}
-      />
-
-      {/* Command Palette (Ctrl+K) */}
+      {/* Ctrl+K Command Palette */}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}
         corpus={corpus}
-        llmOnline={Boolean(status?.llm_online)}
         deepScientific={deepScientific}
+        llmOnline={Boolean(status?.llm_online)}
         onSwitchWorkspace={handleSwitchWorkspace}
         onCreateWorkspace={handleCreateWorkspace}
         onExportMatrix={handleExportMatrix}
         onExportBibtex={handleExportBibtex}
-        onToggleLeft={() => openLeftDrawer(!leftOpen)}
-        onToggleRight={() => openRightDrawer(!rightOpen)}
-        onToggleGraphView={() => setViewMode((v) => (v === "graph" ? "workbench" : "graph"))}
+        onToggleLeftRail={() => setSidebarPinned((p) => !p)}
+        onToggleRightReader={() => setPdfOpen((v) => !v)}
+        onToggleGraphView={() => setViewMode((m) => (m === "workbench" ? "graph" : "workbench"))}
         onToggleDeepScientific={() => setDeepScientific((v) => !v)}
-        onToggleEngineering={() => setDrawerOpen((v) => !v)}
-        onReplayBoot={() => setApertureForceOpen(true)}
+        onToggleDrawer={() => setDrawerOpen((v) => !v)}
+        onReplayBoot={() => setReplayBoot(true)}
         onToggleLlm={handleToggleLlm}
-        onOpenPaper={handleSelectPaper}
+        onOpenPaper={(pid) => {
+          setViewMode("workbench");
+          setPdfTarget({ paperId: pid, page: 1 });
+          setPdfOpen(true);
+        }}
       />
 
-      {/* Hidden Engineering Inspector Drawer (Ctrl+Shift+D) */}
+      {/* Ctrl+Shift+D Engineering Drawer */}
       <EngineeringDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        activeWorkspace={activeWorkspace}
-        deepScientific={deepScientific}
+        activeWorkspace={activeWsName}
         status={status}
+        deepScientific={deepScientific}
         queryTelemetry={queryTelemetry}
         ingestTelemetry={ingestTelemetry}
       />
-
-      {/* Minimal Floating Glass Top Bar */}
-      <header className="relative z-40 px-3 pt-2.5">
-        <div className="glass-surface flex h-11 items-center justify-between gap-2 rounded-2xl px-3">
-          {/* Left: Wordmark + Workspace Switcher + Pane Toggle */}
-          <div className="flex items-center gap-2">
-            <ThermalOrb size={22} active={isStreaming || ingestActive} />
-            <span className="text-sm font-semibold tracking-tight text-white">LitGraph</span>
-
-            <span className="mx-0.5 h-3.5 w-px bg-white/10" />
-
-            {/* Workspace Switcher Pill */}
-            <div className="relative">
-              <button
-                onClick={() => setWsMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 ring-1 ring-white/[0.08] transition hover:bg-white/[0.08]"
-              >
-                <Layers className="h-3 w-3 text-cyan-300" />
-                <span className="max-w-[120px] truncate">{currentWsLabel}</span>
-                <ChevronDown className="h-3 w-3 text-zinc-500" />
-              </button>
-              {wsMenuOpen && (
-                <div className="glass-surface absolute left-0 top-9 z-50 w-56 rounded-xl p-1.5 text-xs">
-                  {workspaces.map((ws) => (
-                    <button
-                      key={ws.id}
-                      onClick={() => void handleSwitchWorkspace(ws.id)}
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
-                        ws.id === activeWorkspace
-                          ? "bg-cyan-400/15 text-cyan-200"
-                          : "text-zinc-300 hover:bg-white/[0.06]"
-                      }`}
-                    >
-                      <span className="truncate">{ws.name}</span>
-                      <span className="font-mono text-[10px] text-zinc-500">{ws.paper_count}</span>
-                    </button>
-                  ))}
-                  <div className="my-1 h-px bg-white/[0.08]" />
-                  <button
-                    onClick={() => {
-                      setWsMenuOpen(false);
-                      setPaletteOpen(true);
-                    }}
-                    className="w-full rounded-lg px-2.5 py-1.5 text-left text-[11px] text-indigo-300 hover:bg-white/[0.06]"
-                  >
-                    + Manage via Ctrl+K...
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={() => openLeftDrawer(!leftOpen)}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium ring-1 transition ${
-                leftOpen
-                  ? "bg-white/[0.09] text-white ring-white/20"
-                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
-              }`}
-              title="Toggle Corpus Rail"
-            >
-              <PanelLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{corpus.length}</span>
-            </button>
-
-            <button
-              onClick={handleNewChat}
-              className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-300 ring-1 ring-white/[0.07] transition hover:bg-white/[0.08]"
-              title="New Chat"
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5 text-indigo-300" />
-            </button>
-          </div>
-
-          {/* Center: Segmented View Mode Pill + Command Palette Trigger */}
-          <div className="hidden items-center gap-2 md:flex">
-            <div className="flex items-center rounded-full bg-black/35 p-0.5 ring-1 ring-white/[0.08]">
-              <button
-                onClick={() => setViewMode("workbench")}
-                className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
-                  viewMode === "workbench"
-                    ? "bg-white/[0.11] text-white shadow-sm"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Workbench
-              </button>
-              <button
-                onClick={() => setViewMode("graph")}
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition ${
-                  viewMode === "graph"
-                    ? "bg-cyan-400/20 text-cyan-200"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <Network className="h-3 w-3" />
-                Graph
-              </button>
-            </div>
-
-            <button
-              onClick={() => setPaletteOpen(true)}
-              className="inline-flex items-center gap-2 rounded-full bg-white/[0.03] px-3 py-1 text-[11px] text-zinc-400 ring-1 ring-white/[0.07] transition hover:bg-white/[0.07] hover:text-zinc-200"
-            >
-              <Command className="h-3 w-3" />
-              <span>Command</span>
-              <kbd className="font-mono text-[9px] text-zinc-500">Ctrl+K</kbd>
-            </button>
-          </div>
-
-          {/* Right: Deep Sci indicator, LLM Pill, Telemetry Pill, Right Toggle */}
-          <div className="flex items-center gap-1.5 text-[11px]">
-            {status?.hybrid_warm_online && (
-              <button
-                onClick={() => void handleFinishBatch()}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-1 text-[10px] font-medium text-amber-200 ring-1 ring-amber-300/30 hover:bg-amber-400/25"
-                title="Stop warm HybridServer and reload LLM"
-              >
-                <Flame className="h-3 w-3" />
-                Warm
-              </button>
-            )}
-
-            <button
-              onClick={() => setDeepScientific((v) => !v)}
-              className={`rounded-full p-1.5 ring-1 transition ${
-                deepScientific
-                  ? "bg-amber-400/15 text-amber-300 ring-amber-300/35"
-                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
-              }`}
-              title={deepScientific ? "Deep Scientific Mode ON" : "Enable Deep Scientific Mode"}
-            >
-              <FlaskConical className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              onClick={() => void handleToggleLlm()}
-              disabled={llmBusy}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium ring-1 transition disabled:opacity-50 ${
-                status?.llm_online
-                  ? "bg-cyan-400/12 text-cyan-200 ring-cyan-300/25 hover:bg-cyan-400/20"
-                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
-              }`}
-              title={status?.llm_online ? "Click to sleep LLM" : "Click to wake LLM"}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  status?.llm_online ? "bg-cyan-300" : "bg-zinc-600"
-                }`}
-              />
-              <span className="hidden sm:inline">
-                {llmBusy ? "..." : status?.llm_online ? "LLM" : "Sleep"}
-              </span>
-            </button>
-
-            <button
-              onClick={() => setDrawerOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 ring-1 transition ${
-                drawerOpen
-                  ? "bg-cyan-400/15 text-cyan-200 ring-cyan-300/30"
-                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
-              }`}
-              title="Engineering Inspector (Ctrl+Shift+D)"
-            >
-              <Activity className="h-3.5 w-3.5" />
-            </button>
-
-            <AnimatedThemeToggler
-              duration={420}
-              variant="circle"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.03] text-zinc-300 ring-1 ring-white/[0.07] transition hover:bg-white/[0.09] hover:text-cyan-200 [&_svg]:h-3.5 [&_svg]:w-3.5"
-              title="Toggle Dark / Light theme"
-            />
-
-            <button
-              onClick={() => setTuningOpen((v) => !v)}
-              className={`rounded-full p-1.5 ring-1 transition ${
-                tuningOpen
-                  ? "bg-indigo-400/20 text-indigo-200 ring-indigo-300/35"
-                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
-              }`}
-              title="Retrieval & LLM Tuning"
-            >
-              <Sliders className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              onClick={() => {
-                setViewMode("workbench");
-                openRightDrawer(!rightOpen);
-              }}
-              className={`rounded-full p-1.5 ring-1 transition ${
-                rightOpen && viewMode === "workbench"
-                  ? "bg-white/[0.09] text-white ring-white/20"
-                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
-              }`}
-              title="Toggle PDF Reader"
-            >
-              <PanelRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Compact Tuning Popover */}
-        {tuningOpen && (
-          <div className="glass-surface absolute right-3 top-14 z-50 w-72 space-y-3 rounded-2xl p-4 text-xs text-zinc-200">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-white">Retrieval &amp; LLM Tuning</span>
-              <button onClick={() => setTuningOpen(false)} className="text-zinc-400 hover:text-white">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div>
-              <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
-                <span>Top-K chunks</span>
-                <span className="font-mono text-zinc-200">{tuning.topK}</span>
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={12}
-                value={tuning.topK}
-                onChange={(e) => setTuning({ ...tuning, topK: Number(e.target.value) })}
-                className="w-full accent-cyan-400"
-              />
-            </div>
-            <div>
-              <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
-                <span>Max context chars</span>
-                <span className="font-mono text-zinc-200">{tuning.maxContextChars}</span>
-              </div>
-              <input
-                type="range"
-                min={2000}
-                max={24000}
-                step={500}
-                value={tuning.maxContextChars}
-                onChange={(e) => setTuning({ ...tuning, maxContextChars: Number(e.target.value) })}
-                className="w-full accent-cyan-400"
-              />
-            </div>
-            <div>
-              <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
-                <span>Temperature</span>
-                <span className="font-mono text-zinc-200">{tuning.temperature.toFixed(2)}</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={0.7}
-                step={0.05}
-                value={tuning.temperature}
-                onChange={(e) => setTuning({ ...tuning, temperature: Number(e.target.value) })}
-                className="w-full accent-cyan-400"
-              />
-            </div>
-            <label className="flex items-center justify-between">
-              <span>Cross-encoder reranker</span>
-              <input
-                type="checkbox"
-                checked={tuning.rerank}
-                onChange={(e) => setTuning({ ...tuning, rerank: e.target.checked })}
-                className="accent-cyan-400"
-              />
-            </label>
-            <label className="flex items-center justify-between">
-              <span>Sub-query decomposition</span>
-              <input
-                type="checkbox"
-                checked={tuning.decompose}
-                onChange={(e) => setTuning({ ...tuning, decompose: e.target.checked })}
-                className="accent-cyan-400"
-              />
-            </label>
-            <label className="flex items-center justify-between">
-              <span>Strip &lt;think&gt; blocks</span>
-              <input
-                type="checkbox"
-                checked={tuning.disableThinking}
-                onChange={(e) => setTuning({ ...tuning, disableThinking: e.target.checked })}
-                className="accent-cyan-400"
-              />
-            </label>
-          </div>
-        )}
-      </header>
-
-      {/* Main Spatial Canvas */}
-      <main className="relative flex min-h-0 flex-1 overflow-hidden p-2.5">
-        <AnimatePresence mode="wait">
-          {viewMode === "graph" ? (
-            <motion.section
-              key="view-graph"
-              initial={{ opacity: 0, scale: 0.985 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.985 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="glass-surface flex h-full w-full flex-col overflow-hidden rounded-2xl"
-            >
-              <GraphExplorer
-                refreshToken={graphRefresh}
-                activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
-                onOpenPdf={(pid) => handleSelectPaper(pid)}
-                onOpenInReader={(pid) => handleSelectPaper(pid)}
-                onPrefillQuery={(q) => {
-                  setInput(q);
-                  setViewMode("workbench");
-                }}
-              />
-            </motion.section>
-          ) : (
-            <motion.div
-              key="view-workbench"
-              initial={{ opacity: 0, scale: 0.99 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.99 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="flex h-full w-full min-h-0 gap-2.5 overflow-hidden"
-            >
-              {/* Left Corpus & Minimap Rail */}
-              <Sidebar
-                open={leftOpen}
-                onClose={() => setLeftOpen(false)}
-                status={status}
-                corpus={corpus}
-                activePaperId={activePaperId}
-                queuedFiles={queuedFiles}
-                onConsumeQueuedFiles={() => setQueuedFiles([])}
-                sessions={sessionSummaries}
-                activeSessionId={activeSessionId}
-                onSelectSession={handleSelectSession}
-                onDeleteSession={handleDeleteSession}
-                tuning={tuning}
-                onTuningChange={setTuning}
-                onSelectPaper={handleSelectPaper}
-                onPaperDeleted={(pid) => {
-                  if (focusedPaperId === pid) setFocusedPaperId(null);
-                  if (activePaperId === pid) {
-                    setActivePaperId(null);
-                    setActiveBbox(null);
-                    setActiveBboxes([]);
-                  }
-                }}
-                onClearChat={handleNewChat}
-                onRefreshAll={refreshAll}
-                onFinishBatch={handleFinishBatch}
-                deepScientific={deepScientific}
-                onIngestStart={() => {
-                  setIngestActive(true);
-                  setIngestLines([]);
-                  setIngestElapsedSec(null);
-                  setIngestTelemetry({ papers: {} });
-                }}
-                onIngestEvent={handleIngestEvent}
-                onIngestLine={(line) => setIngestLines((prev) => [...prev.slice(-120), line])}
-                onIngestDone={(done) => {
-                  setIngestActive(false);
-                  setIngestElapsedSec(done.elapsed_s);
-                  setIngestTelemetry((prev) => ({
-                    ...prev,
-                    phase: {
-                      type: "phase",
-                      phase: "complete",
-                      ts_ms: Date.now(),
-                      meta: { elapsed_s: done.elapsed_s, returncode: done.returncode },
-                    },
-                  }));
-                }}
-                onIngestError={() => setIngestActive(false)}
-              />
-
-              {/* Center Kinetic Query & Synthesis Stream */}
-              <div className="glass-surface flex h-full min-w-[360px] flex-1 flex-col overflow-hidden rounded-2xl">
-                <ChatPanel
-                  messages={messages}
-                  input={input}
-                  isStreaming={isStreaming}
-                  centered={!leftOpen && !rightOpen}
-                  corpusCount={corpus.length}
-                  corpusItems={corpus}
-                  focusedPaperId={focusedPaperId}
-                  composerDocked={!ingestActive}
-                  llmActive={Boolean(status?.llm_online)}
-                  onClearFocus={() => setFocusedPaperId(null)}
-                  onInputChange={setInput}
-                  onSend={() => void handleSend()}
-                  onStop={handleStop}
-                  onOpenCitation={handleOpenCitation}
-                  onCitationHover={(paperId, page, el) =>
-                    setHoveredCitation({ paperId, page, rect: el.getBoundingClientRect() })
-                  }
-                  onCitationLeave={() => setHoveredCitation(null)}
-                />
-              </div>
-
-              {/* Right Interactive BBox PDF Reader */}
-              {rightOpen && (
-                <section className="glass-surface flex h-full w-[45%] min-w-[380px] max-w-[680px] shrink-0 flex-col overflow-hidden rounded-2xl">
-                  <div className="flex items-center justify-between border-b border-white/[0.08] bg-black/25 px-3 py-2">
-                    <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-                      <FileText className="h-3.5 w-3.5 text-cyan-300" />
-                      <span>PDF Inspector</span>
-                      {activePaperId && (
-                        <span className="max-w-[180px] truncate font-mono text-[10px] text-zinc-500">
-                          {activePaperId}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => setRightOpen(false)}
-                      className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-                      title="Close PDF Reader (Esc)"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="min-h-0 flex-1">
-                    <PdfInspector
-                      paperId={activePaperId}
-                      pageNo={activePage}
-                      activeBbox={activeBbox}
-                      activeBboxes={activeBboxes}
-                      subBboxesNorm={subBboxesNorm}
-                      matchedText={matchedText}
-                      matchScore={matchScore}
-                      hoveredCitation={
-                        hoveredCitation
-                          ? { paperId: hoveredCitation.paperId, page: hoveredCitation.page }
-                          : null
-                      }
-                      activeSection={activeSection}
-                      pageHits={pageHits}
-                      onPageChange={setActivePage}
-                      onFocusHit={(hit) =>
-                        handleOpenCitation(
-                          hit.paper_id,
-                          hit.page_no,
-                          hit.bbox,
-                          hit.section,
-                          pageHits
-                        )
-                      }
-                    />
-                  </div>
-                </section>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </main>
-
-      {/* Legacy Diagnostics Modal kept accessible */}
-      <DiagnosticsModal open={diagOpen} onClose={() => setDiagOpen(false)} />
     </div>
   );
 }

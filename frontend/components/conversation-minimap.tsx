@@ -1,96 +1,129 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-export interface MinimapItem {
-  id: string;
-  role: "user" | "assistant";
-  excerpt: string;
-}
+import React, { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import type { ChatMessage } from "@/lib/ui-types";
 
 interface ConversationMinimapProps {
-  items: MinimapItem[];
+  messages: ChatMessage[];
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
+  onSelectMessage: (id: string) => void;
 }
 
-export function ConversationMinimap({ items, scrollContainerRef }: ConversationMinimapProps) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+export function ConversationMinimap({
+  messages,
+  scrollContainerRef,
+  onSelectMessage,
+}: ConversationMinimapProps) {
+  const railRef = useRef<HTMLDivElement | null>(null);
   const [visibleIds, setVisibleIds] = useState<Set<string>>(new Set());
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverY, setHoverY] = useState<number>(0);
 
   useEffect(() => {
-    const root = scrollContainerRef.current;
-    if (!root || items.length < 2) return;
+    const container = scrollContainerRef.current;
+    if (!container || messages.length < 2) return;
 
     const updateVisible = () => {
-      const rootRect = root.getBoundingClientRect();
+      const cRect = container.getBoundingClientRect();
       const next = new Set<string>();
-      for (const item of items) {
-        const el = root.querySelector<HTMLElement>(`[data-turn-id="${item.id}"]`);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        if (r.bottom > rootRect.top + 16 && r.top < rootRect.bottom - 16) {
-          next.add(item.id);
+      const nodes = container.querySelectorAll<HTMLElement>("[data-chat-msg-id]");
+      nodes.forEach((node) => {
+        const r = node.getBoundingClientRect();
+        if (r.bottom > cRect.top + 32 && r.top < cRect.bottom - 32) {
+          const id = node.dataset.chatMsgId;
+          if (id) next.add(id);
         }
-      }
+      });
       setVisibleIds(next);
     };
 
     updateVisible();
-    root.addEventListener("scroll", updateVisible, { passive: true });
+    container.addEventListener("scroll", updateVisible, { passive: true });
     window.addEventListener("resize", updateVisible);
     return () => {
-      root.removeEventListener("scroll", updateVisible);
+      container.removeEventListener("scroll", updateVisible);
       window.removeEventListener("resize", updateVisible);
     };
-  }, [items, scrollContainerRef]);
+  }, [messages.length, scrollContainerRef]);
 
-  if (items.length < 2) return null;
+  if (messages.length < 2) return null;
 
-  const jumpTo = (id: string) => {
-    const root = scrollContainerRef.current;
-    if (!root) return;
-    const el = root.querySelector<HTMLElement>(`[data-turn-id="${id}"]`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
+  const hoveredMsg = hoverIdx !== null ? messages[hoverIdx] : null;
+  const previewText = hoveredMsg
+    ? hoveredMsg.content.replace(/\s+/g, " ").trim().slice(0, 72) || "Streaming response…"
+    : "";
 
   return (
     <div
-      onMouseLeave={() => setHoveredIdx(null)}
-      className="pointer-events-auto absolute left-2 top-1/2 z-20 hidden -translate-y-1/2 flex-col items-start gap-1.5 py-2 sm:flex"
+      ref={railRef}
+      onMouseLeave={() => setHoverIdx(null)}
+      className="pointer-events-auto absolute left-3 top-1/2 z-30 hidden -translate-y-1/2 flex-col items-start gap-[6px] py-3 pl-1 pr-3 sm:flex"
       aria-label="Conversation minimap"
     >
-      {items.map((item, idx) => {
-        const inView = visibleIds.has(item.id);
-        const dist = hoveredIdx === null ? 99 : Math.abs(idx - hoveredIdx);
-        // Smooth fisheye horizontal width expansion
-        const scaleX = dist === 0 ? 2.15 : dist === 1 ? 1.55 : dist === 2 ? 1.2 : 1;
-        const baseColor = inView
-          ? item.role === "user"
-            ? "bg-cyan-300"
-            : "bg-zinc-100"
-          : "bg-zinc-600/70";
+      {messages.map((m, i) => {
+        const isVisible = visibleIds.has(m.id);
+        const isUser = m.role === "user";
+        const dist = hoverIdx === null ? 99 : Math.abs(hoverIdx - i);
+        // Smooth Gaussian fisheye expansion
+        const boost = hoverIdx === null ? 0 : Math.exp(-(dist * dist) / 2.2);
+        const baseW = isUser ? 12 : 9;
+        const width = Math.round(baseW + boost * 16);
 
         return (
-          <div key={item.id} className="relative flex items-center">
-            <button
-              type="button"
-              onMouseEnter={() => setHoveredIdx(idx)}
-              onClick={() => jumpTo(item.id)}
-              style={{ transform: `scaleX(${scaleX})` }}
-              className={`h-[3px] w-3.5 origin-left rounded-full transition-transform duration-150 ${baseColor}`}
-              title={item.excerpt}
+          <button
+            key={m.id}
+            type="button"
+            onMouseEnter={(e) => {
+              setHoverIdx(i);
+              const railTop = railRef.current?.getBoundingClientRect().top ?? 0;
+              const r = e.currentTarget.getBoundingClientRect();
+              setHoverY(r.top - railTop + r.height / 2);
+            }}
+            onClick={() => onSelectMessage(m.id)}
+            className="group flex h-2.5 items-center py-1 text-left focus:outline-none cursor-pointer"
+            aria-label={`Jump to ${isUser ? "prompt" : "response"} ${i + 1}`}
+          >
+            <span
+              style={{ width }}
+              className={`block h-[2px] rounded-full transition-[width,background-color,opacity] duration-150 ease-out ${
+                hoverIdx === i
+                  ? "bg-gradient-to-r from-cyan-400 via-pink-500 to-orange-400 opacity-100"
+                  : isVisible
+                    ? "bg-[var(--text-primary)] opacity-85"
+                    : "bg-[var(--text-muted)] opacity-35 group-hover:opacity-75"
+              }`}
             />
-            {hoveredIdx === idx && (
-              <div className="glass-surface pointer-events-none absolute left-10 z-30 w-56 rounded-lg px-2.5 py-1.5 text-left text-[10px] text-zinc-200 shadow-xl">
-                <span className="mr-1.5 font-mono text-[9px] uppercase text-cyan-300">
-                  {item.role === "user" ? "You" : "LitGraph"}
-                </span>
-                <span className="line-clamp-1">{item.excerpt || "(empty turn)"}</span>
-              </div>
-            )}
-          </div>
+          </button>
         );
       })}
+
+      <AnimatePresence>
+        {hoveredMsg && (
+          <motion.div
+            key={hoveredMsg.id}
+            initial={{ opacity: 0, x: -6, scale: 0.96 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: -4, scale: 0.96 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
+            style={{ top: hoverY }}
+            className="pointer-events-none absolute left-10 -translate-y-1/2 whitespace-nowrap rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2.5 py-1.5 shadow-xl backdrop-blur-md"
+          >
+            <div className="flex items-center gap-2">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  hoveredMsg.role === "user"
+                    ? "bg-orange-400"
+                    : "bg-cyan-400"
+                }`}
+              />
+              <span className="max-w-[240px] truncate text-[11px] font-medium text-[var(--text-primary)]">
+                {previewText}
+              </span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -1,428 +1,776 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import type { IngestTelemetryState } from "@/components/engineering-drawer";
+import React, { useEffect, useRef, useState } from "react";
+import type { IngestTelemetryState } from "@/lib/ui-types";
 
-interface BalloonArcheryIngestProps {
-  active: boolean;
-  telemetry: IngestTelemetryState;
-  llmReady: boolean;
-  deepScientific?: boolean;
-  onStartLlm: () => void | Promise<void>;
-  onDocked?: () => void;
+export interface BalloonArcheryIngestProps {
+  ingest: IngestTelemetryState;
+  llmOnline: boolean;
+  statusLoaded: boolean;
+  onComposerDockedChange: (docked: boolean) => void;
+  onStartLlm: () => void;
 }
 
-interface ArcherEntity {
-  id: string;
-  label: string;
-  count: number;
-  side: "left" | "right";
-  slot: number;
-  totalOnSide: number;
-  color: string;
-  fill: number; // 0..1 liquid tummy fill
-  targetFill: number;
-  cached: boolean;
-  popped: boolean;
-  giggleUntil: number;
-  slosh: number;
-  fired: boolean;
-}
-
-const THERMAL_COLORS = [
+const BALLOON_COLORS = [
   "#22d3ee",
-  "#db2777",
+  "#e11d74",
   "#f97316",
-  "#fef08a",
-  "#818cf8",
-  "#34d399",
+  "#fde047",
   "#38bdf8",
-  "#f472b6",
+  "#fb7185",
   "#fb923c",
   "#a78bfa",
+  "#34d399",
+  "#f472b6",
 ];
 
+interface ArcherUnit {
+  id: string;
+  side: "left" | "right";
+  slot: number;
+  count: number;
+  paperIds: string[];
+  totalSize: number;
+  color: string;
+  x: number;
+  y: number;
+  fill: number;
+  targetFill: number;
+  cached: boolean;
+  blinkTimer: number;
+  tickleTimer: number;
+  sloshAmp: number;
+  sloshPhase: number;
+  armed: boolean;
+  queued: boolean;
+  popped: boolean;
+  drawCharge: number;
+  warmupFired: boolean;
+  recoil: number;
+}
+
+interface BalloonUnit {
+  archerId: string;
+  color: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  wobble: number;
+  popped: boolean;
+  isKeystone: boolean;
+}
+
+interface ArrowProj {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: string;
+  targetArcherId: string;
+  willHit: boolean;
+  silly: boolean;
+  life: number;
+}
+
+interface PopParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: string;
+  r: number;
+  alpha: number;
+}
+
 export function BalloonArcheryIngest({
-  active,
-  telemetry,
-  llmReady,
-  deepScientific = false,
+  ingest,
+  llmOnline,
+  statusLoaded,
+  onComposerDockedChange,
   onStartLlm,
-  onDocked,
 }: BalloonArcheryIngestProps) {
-  const [visible, setVisible] = useState(false);
-  const [standbyMode, setStandbyMode] = useState(false);
-  const [poppedCount, setPoppedCount] = useState(0);
-  const [dropping, setDropping] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const archersRef = useRef<ArcherEntity[]>([]);
-  const ptrRef = useRef({ x: 0, y: 0 });
-  const queueTimerRef = useRef<number | null>(null);
+  const [stageVisible, setStageVisible] = useState(false);
+  const [standbyWakePending, setStandbyWakePending] = useState(false);
 
-  const papers = useMemo(() => Object.values(telemetry.papers), [telemetry.papers]);
-  const phase = telemetry.phase?.phase ?? null;
-  const ingestComplete = !active && phase === "complete";
+  const ingestRef = useRef(ingest);
+  ingestRef.current = ingest;
+  const llmRef = useRef(llmOnline);
+  llmRef.current = llmOnline;
+  const onDockedRef = useRef(onComposerDockedChange);
+  onDockedRef.current = onComposerDockedChange;
 
-  // Build 1–10 archers (11+ PDFs grouped into 10 Squad Captains wearing ×N pills)
-  const squadSpecs = useMemo(() => {
-    const raw =
-      papers.length > 0
-        ? papers.map((p) => ({
-            id: p.paper_id,
-            label: p.paper_id,
-            cached: p.phase === "delta_skip",
-            fill:
-              p.phase === "delta_skip"
-                ? 1
-                : p.phase === "embed_index"
-                  ? 1
-                  : p.phase === "ast_build"
-                    ? 0.85
-                    : phase === "odl_parse"
-                      ? 0.55
-                      : 0.15,
-          }))
-        : [
-            { id: "slot-1", label: "Batch", cached: false, fill: phase === "odl_parse" ? 0.55 : 0.2 },
-            { id: "slot-2", label: "Stream", cached: false, fill: phase === "odl_parse" ? 0.45 : 0.18 },
-          ];
-
-    const cap = Math.min(10, raw.length);
-    const groups: { id: string; label: string; count: number; fill: number; cached: boolean }[] =
-      Array.from({ length: cap }, (_, i) => ({
-        id: `squad-${i}`,
-        label: raw[i]?.label ?? `Unit ${i + 1}`,
-        count: 0,
-        fill: 0,
-        cached: true,
-      }));
-
-    raw.forEach((item, idx) => {
-      const g = groups[idx % cap];
-      g.count += 1;
-      g.fill += item.fill;
-      if (!item.cached) g.cached = false;
-    });
-    return groups.map((g) => ({ ...g, fill: g.fill / Math.max(1, g.count) }));
-  }, [papers, phase]);
-
-  // Show overlay during active ingest OR standby float when LLM stopped
+  // Trigger full theater whenever ingest becomes active
   useEffect(() => {
-    if (active) {
-      setStandbyMode(false);
-      setDropping(false);
-      setPoppedCount(0);
-      setVisible(true);
-    } else if (!llmReady && visible && !dropping) {
-      setStandbyMode(true);
-    } else if (ingestComplete && llmReady && visible && !dropping) {
-      // Hold final Keystone balloon until both ingestComplete AND llmReady
-      const left = archersRef.current.filter((a) => !a.popped);
-      if (left.length <= 1) {
-        for (const a of left) a.popped = true;
-        setPoppedCount(archersRef.current.length);
-        setDropping(true);
-        window.setTimeout(() => {
-          setVisible(false);
-          setDropping(false);
-          onDocked?.();
-        }, 560);
-      }
+    if (ingest.active) {
+      setStageVisible(true);
+      onDockedRef.current(false);
     }
-  }, [active, ingestComplete, llmReady, visible, dropping, onDocked]);
+  }, [ingest.active]);
 
-  // Sync archer entities with squadSpecs
+  // Dock/undock when idle based on LLM readiness
   useEffect(() => {
-    const prev = new Map(archersRef.current.map((a) => [a.id, a]));
-    const leftTotal = Math.ceil(squadSpecs.length / 2);
-    const rightTotal = Math.floor(squadSpecs.length / 2);
-    archersRef.current = squadSpecs.map((spec, idx) => {
-      const old = prev.get(spec.id);
-      const side: "left" | "right" = idx % 2 === 0 ? "left" : "right";
-      const slot = Math.floor(idx / 2);
-      return {
-        id: spec.id,
-        label: spec.label,
-        count: spec.count,
-        side,
-        slot,
-        totalOnSide: side === "left" ? leftTotal : rightTotal,
-        color: spec.cached ? "#34d399" : THERMAL_COLORS[idx % THERMAL_COLORS.length],
-        fill: old ? old.fill : 0.08,
-        targetFill: spec.fill,
-        cached: spec.cached,
-        popped: old ? old.popped : false,
-        giggleUntil: old ? old.giggleUntil : 0,
-        slosh: old ? old.slosh : 0,
-        fired: old ? old.fired : false,
-      };
-    });
-  }, [squadSpecs]);
+    if (stageVisible) return;
+    if (!statusLoaded) return;
+    onDockedRef.current(llmOnline);
+    if (llmOnline) setStandbyWakePending(false);
+  }, [stageVisible, llmOnline, statusLoaded]);
 
-  // Staggered firing cadence (240–460ms alternating sides), reserving final Keystone Balloon
   useEffect(() => {
-    if (!visible || standbyMode || dropping) return;
-    const scheduleNext = () => {
-      const ready = archersRef.current.filter((a) => !a.popped && a.fill >= 0.96);
-      const remainingTotal = archersRef.current.filter((a) => !a.popped).length;
-      if (ready.length > 0 && remainingTotal > 1) {
-        ready[0].popped = true;
-        ready[0].fired = true;
-        setPoppedCount((c) => c + 1);
-      }
-      queueTimerRef.current = window.setTimeout(
-        scheduleNext,
-        240 + Math.round(Math.random() * 220)
-      );
-    };
-    queueTimerRef.current = window.setTimeout(scheduleNext, 420);
-    return () => {
-      if (queueTimerRef.current) window.clearTimeout(queueTimerRef.current);
-    };
-  }, [visible, standbyMode, dropping]);
-
-  // 144fps Canvas2D Archery & Sloshing Liquid Renderer
-  useEffect(() => {
-    if (!visible) return;
+    if (!stageVisible) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let raf = 0;
-    let t = 0;
+    const files =
+      ingestRef.current.files.length > 0
+        ? ingestRef.current.files
+        : [{ name: "document.pdf", size: 1200000 }];
+
+    // Squad Captain Scaling: 1..10 = 1:1; 11+ grouped evenly into 10 squads
+    const unitCount = Math.min(10, Math.max(1, files.length));
+    const buckets: { paperIds: string[]; totalSize: number }[] = Array.from(
+      { length: unitCount },
+      () => ({ paperIds: [], totalSize: 0 })
+    );
+    files.forEach((f, idx) => {
+      const b = buckets[idx % unitCount];
+      b.paperIds.push(f.name);
+      b.totalSize += Math.max(50000, f.size || 500000);
+    });
+
+    const archers: ArcherUnit[] = buckets.map((b, i) => {
+      const side: "left" | "right" = i % 2 === 0 ? "left" : "right";
+      const slot = Math.floor(i / 2);
+      const color = BALLOON_COLORS[i % BALLOON_COLORS.length];
+      return {
+        id: `archer-${i}`,
+        side,
+        slot,
+        count: b.paperIds.length,
+        paperIds: b.paperIds,
+        totalSize: b.totalSize,
+        color,
+        x: side === "left" ? 86 : window.innerWidth - 86,
+        y: 160 + slot * 92,
+        fill: 0.08,
+        targetFill: 0.16,
+        cached: false,
+        blinkTimer: 1.5 + Math.random() * 2.5,
+        tickleTimer: 0,
+        sloshAmp: 0.25,
+        sloshPhase: Math.random() * Math.PI * 2,
+        armed: false,
+        queued: false,
+        popped: false,
+        drawCharge: 0,
+        warmupFired: false,
+        recoil: 0,
+      };
+    });
+
+    const balloons: BalloonUnit[] = archers.map((a) => ({
+      archerId: a.id,
+      color: a.color,
+      x: window.innerWidth * 0.5,
+      y: 120,
+      vx: 0,
+      vy: 0,
+      r: 23,
+      wobble: 0,
+      popped: false,
+      isKeystone: false,
+    }));
+
+    const arrows: ArrowProj[] = [];
+    const particles: PopParticle[] = [];
+    const armedQueue: string[] = [];
+
+    let W = window.innerWidth;
+    let H = window.innerHeight;
+    let boxY = H * 0.44;
+    let boxVy = 0;
+    let boxTilt = 0;
+    let dropped = false;
+    let landedTimer = 0;
+    let nextShotTimer = 0.35;
+    let keystoneMissTimer = 0.85;
+    let mouseX = W * 0.5;
+    let mouseY = H * 0.5;
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = window.innerWidth * dpr;
-      canvas.height = window.innerHeight * dpr;
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const perSide = Math.ceil(archers.length / 2);
+      const availH = Math.max(260, H - 230);
+      const stepY = availH / Math.max(1, perSide);
+      archers.forEach((a) => {
+        a.x = a.side === "left" ? 74 : W - 74;
+        a.y = 128 + a.slot * stepY + stepY * 0.42;
+      });
     };
     resize();
     window.addEventListener("resize", resize);
 
-    const draw = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      t += 0.03;
-      ctx.clearRect(0, 0, w, h);
+    const onMove = (e: PointerEvent) => {
+      mouseX = e.clientX;
+      mouseY = e.clientY;
+    };
 
-      const archers = archersRef.current;
-      const remaining = archers.filter((a) => !a.popped);
-      const total = Math.max(1, archers.length);
-      const popFrac = poppedCount / total;
-
-      // Suspended input capsule descends & tilts gently as balloons pop
-      const capsuleW = Math.min(460, w * 0.56);
-      const capsuleH = 44;
-      const cx = w / 2;
-      const cy = dropping
-        ? h - 64
-        : h * 0.36 + popFrac * (h * 0.36) + Math.sin(t * 1.4) * 5;
-      const tilt = dropping ? 0 : Math.sin(t * 1.1) * (0.04 * (1 - popFrac));
-
-      // Draw glossy thermal balloons tethered to the capsule
-      remaining.forEach((a, idx) => {
-        const spread = remaining.length === 1 ? 0 : (idx / (remaining.length - 1) - 0.5) * (capsuleW * 0.9);
-        const bx = cx + spread + Math.sin(t * 1.5 + idx) * 8;
-        const by = cy - 115 - (idx % 2) * 26 + Math.cos(t * 1.3 + idx) * 6;
-        const br = remaining.length === 1 ? 26 : 19;
-
-        // Tether string
-        ctx.beginPath();
-        ctx.moveTo(cx + spread * 0.72, cy - capsuleH / 2);
-        ctx.quadraticCurveTo(bx, (by + cy) / 2, bx, by + br);
-        ctx.strokeStyle = "rgba(255,255,255,0.28)";
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        // Keystone glow on final balloon
-        if (remaining.length === 1) {
-          ctx.beginPath();
-          ctx.arc(bx, by, br + 9 + Math.sin(t * 3) * 3, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(254, 240, 138, 0.75)";
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
-
-        const g = ctx.createRadialGradient(bx - br * 0.3, by - br * 0.3, 2, bx, by, br);
-        g.addColorStop(0, "#ffffff");
-        g.addColorStop(0.28, a.color);
-        g.addColorStop(1, "rgba(5,5,10,0.9)");
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.ellipse(bx, by, br * 0.92, br * 1.05, 0, 0, Math.PI * 2);
-        ctx.fill();
+    const spawnArrow = (a: ArcherUnit, b: BalloonUnit, willHit: boolean, silly = false) => {
+      const startX = a.x + (a.side === "left" ? 20 : -20);
+      const startY = a.y - 6;
+      const aimX = b.x + (willHit ? 0 : (Math.random() > 0.5 ? 42 : -42));
+      const aimY = silly ? 30 : b.y + (willHit ? 0 : -34);
+      const flight = silly ? 0.85 : 0.44;
+      const grav = 540;
+      const vx = (aimX - startX) / flight;
+      const vy = (aimY - startY - 0.5 * grav * flight * flight) / flight;
+      arrows.push({
+        x: startX,
+        y: startY,
+        vx,
+        vy,
+        color: a.color,
+        targetArcherId: a.id,
+        willHit,
+        silly,
+        life: 0,
       });
+      a.recoil = 1;
+    };
 
-      // Draw translucent paper-sheet archers with sloshing liquid tummy & tracking eyes
-      const now = performance.now();
+    const onClick = (e: MouseEvent) => {
+      const mx = e.clientX;
+      const my = e.clientY;
       for (const a of archers) {
-        a.fill += (a.targetFill - a.fill) * 0.06;
-        a.slosh *= 0.92;
-        const giggle = now < a.giggleUntil;
-        const x = a.side === "left" ? 76 : w - 76;
-        const ySpan = Math.min(h - 220, 420);
-        const yStart = h / 2 - ySpan / 2;
-        const y =
-          a.totalOnSide <= 1
-            ? h / 2
-            : yStart + (a.slot / (a.totalOnSide - 1)) * ySpan;
-
-        const wiggle = giggle ? Math.sin(t * 18) * 5 : 0;
-        const aw = 38;
-        const ah = 48;
-        const ax = x - aw / 2 + wiggle;
-        const ay = y - ah / 2;
-
-        // Glass platform ledge
-        ctx.fillStyle = "rgba(255,255,255,0.08)";
-        ctx.fillRect(ax - 8, ay + ah + 2, aw + 16, 4);
-
-        // Clip liquid tummy inside translucent paper-sheet body
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(ax, ay, aw, ah, 8);
-        ctx.fillStyle = "rgba(255,255,255,0.06)";
-        ctx.fill();
-        ctx.strokeStyle = a.cached ? "rgba(52,211,153,0.85)" : "rgba(255,255,255,0.28)";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        ctx.clip();
-
-        const fillH = ah * Math.max(0.04, Math.min(1, a.fill));
-        const wy = ay + ah - fillH;
-        ctx.beginPath();
-        ctx.moveTo(ax, ay + ah);
-        for (let sx = 0; sx <= aw; sx += 4) {
-          const wave = Math.sin(sx * 0.25 + t * 3.2) * (2.5 + a.slosh * 6);
-          ctx.lineTo(ax + sx, wy + wave);
-        }
-        ctx.lineTo(ax + aw, ay + ah);
-        ctx.closePath();
-        ctx.fillStyle = a.color;
-        ctx.globalAlpha = 0.72;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.restore();
-
-        // Proximity tracking eyes (or ^ ^ when tickled)
-        const eyeY = ay + 16;
-        const dx = ptrRef.current.x - x;
-        const dy = ptrRef.current.y - eyeY;
-        const dist = Math.hypot(dx, dy) || 1;
-        const pxOff = (dx / dist) * 2.2;
-        const pyOff = (dy / dist) * 1.8;
-
-        ctx.strokeStyle = "#f8fafc";
-        ctx.fillStyle = "#f8fafc";
-        if (giggle) {
-          ctx.lineWidth = 1.6;
-          for (const ex of [ax + 12, ax + 26]) {
-            ctx.beginPath();
-            ctx.moveTo(ex - 3, eyeY + 1);
-            ctx.lineTo(ex, eyeY - 2.5);
-            ctx.lineTo(ex + 3, eyeY + 1);
-            ctx.stroke();
+        if (Math.hypot(mx - a.x, my - a.y) < 34) {
+          a.tickleTimer = 0.72;
+          a.sloshAmp = 1.65;
+          if (a.drawCharge > 0.25) {
+            const b = balloons.find((bl) => bl.archerId === a.id && !bl.popped);
+            if (b) spawnArrow(a, b, false, true);
+            a.drawCharge = 0;
           }
+          for (let k = 0; k < 7; k++) {
+            particles.push({
+              x: a.x + (Math.random() - 0.5) * 24,
+              y: a.y - 10,
+              vx: (Math.random() - 0.5) * 70,
+              vy: -40 - Math.random() * 60,
+              color: "#fde047",
+              r: 2.2,
+              alpha: 0.9,
+            });
+          }
+          break;
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    canvas.addEventListener("click", onClick);
+
+    let raf = 0;
+    let last = performance.now();
+
+    const frame = (now: number) => {
+      const dt = Math.min(0.04, (now - last) / 1000);
+      last = now;
+      const st = ingestRef.current;
+      const ingestFinished = !st.active || st.phase === "complete";
+      const readyToDrop = ingestFinished && llmRef.current;
+
+      // 1. Sync real Batch 3 SSE -> Liquid Tummy Fill
+      for (const a of archers) {
+        const matched = a.paperIds.map((pid) => st.papers[pid]).filter(Boolean);
+        const allCached =
+          matched.length === a.paperIds.length &&
+          matched.length > 0 &&
+          matched.every((m) => m.phase === "delta_skip");
+
+        if (allCached) {
+          a.cached = true;
+          a.targetFill = 1.0;
+        } else if (ingestFinished || st.phase === "embed_index" || st.phase === "llm_restore") {
+          a.targetFill = 1.0;
+        } else if (matched.length > 0) {
+          const frac = matched.length / a.paperIds.length;
+          a.targetFill = Math.max(a.targetFill, 0.56 + frac * 0.34);
+        } else if (st.phase === "odl_parse" || st.phase === "ast_build") {
+          const weightRate = 0.085 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
+          a.targetFill = Math.min(0.55, a.targetFill + dt * weightRate);
         } else {
-          for (const ex of [ax + 12, ax + 26]) {
-            ctx.beginPath();
-            ctx.arc(ex + pxOff, eyeY + pyOff, 2, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          a.targetFill = Math.max(a.targetFill, 0.16);
         }
 
-        // Squad ×N badge or ✦ CACHED pill
-        if (a.count > 1 || a.cached) {
-          ctx.font = "bold 9px monospace";
-          ctx.textAlign = "center";
-          ctx.fillStyle = a.cached ? "#6ee7b7" : "#fef08a";
-          ctx.fillText(a.cached ? "✦ CACHED" : `×${a.count}`, x, ay - 7);
+        const prevFill = a.fill;
+        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * (a.cached ? 12 : 4.2));
+        if (a.fill - prevFill > 0.008) a.sloshAmp = Math.min(1.4, a.sloshAmp + 0.25);
+        a.sloshPhase += dt * 6.4;
+        a.sloshAmp = Math.max(0.18, a.sloshAmp * Math.pow(0.25, dt));
+        a.tickleTimer = Math.max(0, a.tickleTimer - dt);
+        a.recoil = Math.max(0, a.recoil - dt * 4.5);
+        a.blinkTimer -= dt;
+        if (a.blinkTimer < -0.14) a.blinkTimer = 2.0 + Math.random() * 2.8;
+
+        // Warm-up miss between 60% and 95%
+        if (a.fill > 0.62 && a.fill < 0.96 && !a.warmupFired && !a.popped) {
+          a.warmupFired = true;
+          const b = balloons.find((bl) => bl.archerId === a.id && !bl.popped);
+          if (b && Math.random() < 0.55) spawnArrow(a, b, false, false);
+        }
+
+        // Arm & enqueue staggered shot at >= 98%
+        if (a.fill >= 0.98 && !a.armed) {
+          a.armed = true;
+          if (!a.queued) {
+            a.queued = true;
+            armedQueue.push(a.id);
+          }
         }
       }
 
-      // Draw suspended frosted input capsule
+      // 2. Choreography Director + Keystone Balloon Gate
+      const aliveBalloons = balloons.filter((b) => !b.popped);
+      balloons.forEach((b) => {
+        b.isKeystone = !b.popped && aliveBalloons.length === 1;
+      });
+
+      if (aliveBalloons.length > 1) {
+        nextShotTimer -= dt;
+        if (nextShotTimer <= 0 && armedQueue.length > 0) {
+          const nextId = armedQueue.shift()!;
+          const a = archers.find((u) => u.id === nextId);
+          const b = balloons.find((bl) => bl.archerId === nextId && !bl.popped);
+          if (a && b) {
+            spawnArrow(a, b, true, false);
+            nextShotTimer = 0.24 + Math.random() * 0.22;
+          }
+        }
+      } else if (aliveBalloons.length === 1) {
+        const keyBalloon = aliveBalloons[0];
+        const keyArcher = archers.find((u) => u.id === keyBalloon.archerId);
+        if (keyArcher) {
+          if (readyToDrop && keyArcher.armed) {
+            if (!arrows.some((ar) => ar.willHit && ar.targetArcherId === keyArcher.id)) {
+              spawnArrow(keyArcher, keyBalloon, true, false);
+            }
+          } else if (keyArcher.armed) {
+            // Keep final archer visibly alive while waiting for LLM restore
+            keyArcher.drawCharge = 0.5 + 0.5 * Math.sin(now * 0.006);
+            keystoneMissTimer -= dt;
+            if (keystoneMissTimer <= 0) {
+              spawnArrow(keyArcher, keyBalloon, false, false);
+              keystoneMissTimer = 1.45 + Math.random() * 0.8;
+            }
+          }
+        }
+      }
+
+      // 3. Suspended Input Capsule Physics
+      const dockY = H - 54;
+      const aliveRatio = aliveBalloons.length / balloons.length;
+      if (aliveBalloons.length > 0) {
+        const targetY = H * 0.38 + (1 - aliveRatio) * (dockY - H * 0.38 - 76);
+        boxY += (targetY - boxY) * Math.min(1, dt * 4.5);
+        boxTilt *= Math.pow(0.08, dt);
+      } else {
+        dropped = true;
+        boxVy += 1950 * dt;
+        boxY += boxVy * dt;
+        if (boxY >= dockY) {
+          boxY = dockY;
+          if (Math.abs(boxVy) > 140) {
+            boxVy = -boxVy * 0.34;
+          } else {
+            boxVy = 0;
+            landedTimer += dt;
+            if (landedTimer > 0.32) {
+              onDockedRef.current(true);
+              setStageVisible(false);
+              return;
+            }
+          }
+        }
+      }
+
+      // 4. Position Balloons Above Suspended Capsule
+      const spreadW = Math.min(440, Math.max(180, aliveBalloons.length * 44));
+      aliveBalloons.forEach((b, idx) => {
+        const frac = aliveBalloons.length > 1 ? idx / (aliveBalloons.length - 1) - 0.5 : 0;
+        const tx = W * 0.5 + frac * spreadW + Math.sin(now * 0.002 + idx) * 6;
+        const arch = Math.cos(frac * Math.PI) * 32;
+        const ty = boxY - 118 - arch + Math.cos(now * 0.0026 + idx * 1.4) * 5;
+        b.x += (tx - b.x) * Math.min(1, dt * 6);
+        b.y += (ty - b.y) * Math.min(1, dt * 6);
+        b.wobble *= Math.pow(0.06, dt);
+      });
+
+      // 5. Update Arrows & Pop Collisions
+      for (let i = arrows.length - 1; i >= 0; i--) {
+        const ar = arrows[i];
+        ar.life += dt;
+        ar.vy += 540 * dt;
+        ar.x += ar.vx * dt;
+        ar.y += ar.vy * dt;
+
+        const targetB = balloons.find((bl) => bl.archerId === ar.targetArcherId && !bl.popped);
+        if (targetB && Math.hypot(ar.x - targetB.x, ar.y - targetB.y) < targetB.r + 10) {
+          if (ar.willHit) {
+            targetB.popped = true;
+            const owner = archers.find((u) => u.id === targetB.archerId);
+            if (owner) owner.popped = true;
+            boxTilt += (targetB.x < W * 0.5 ? -1 : 1) * 0.09;
+            for (let k = 0; k < 18; k++) {
+              const ang = (Math.PI * 2 * k) / 18 + Math.random() * 0.3;
+              const spd = 80 + Math.random() * 190;
+              particles.push({
+                x: targetB.x,
+                y: targetB.y,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                color: k % 3 === 0 ? "#fffdf5" : targetB.color,
+                r: 2.2 + Math.random() * 2.5,
+                alpha: 1,
+              });
+            }
+            arrows.splice(i, 1);
+            continue;
+          } else {
+            targetB.wobble = 1.0;
+          }
+        }
+        if (ar.life > 1.8 || ar.y > H + 60 || ar.x < -60 || ar.x > W + 60) {
+          arrows.splice(i, 1);
+        }
+      }
+
+      // 6. Update Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.vy += 260 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.alpha -= dt * 1.45;
+        if (p.alpha <= 0) particles.splice(i, 1);
+      }
+
+      // ================== RENDER ==================
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = "rgba(5, 5, 9, 0.72)";
+      ctx.fillRect(0, 0, W, H);
+
+      // Draw Balloon Strings & Glossy Thermal Balloons
+      for (const b of aliveBalloons) {
+        ctx.strokeStyle = "rgba(244, 244, 246, 0.25)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y + b.r);
+        ctx.quadraticCurveTo(
+          (b.x + W * 0.5) * 0.5,
+          (b.y + boxY) * 0.5 + 14,
+          W * 0.5 + (b.x - W * 0.5) * 0.32,
+          boxY - 22
+        );
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        const wScale = 1 + Math.sin(now * 0.03) * b.wobble * 0.14;
+        ctx.scale(wScale, 1 / wScale);
+
+        if (b.isKeystone) {
+          ctx.strokeStyle = "rgba(253, 224, 71, 0.7)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, b.r + 7 + Math.sin(now * 0.008) * 3, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        const g = ctx.createRadialGradient(-7, -8, 3, 0, 0, b.r * 1.1);
+        g.addColorStop(0, "#fffdf5");
+        g.addColorStop(0.28, b.color);
+        g.addColorStop(1, "rgba(10, 10, 18, 0.92)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, b.r * 0.92, b.r * 1.08, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw Suspended Input Box Capsule
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(tilt);
+      ctx.translate(W * 0.5, boxY);
+      ctx.rotate(boxTilt);
+      const bw = Math.min(540, W - 260);
+      const bh = 46;
+      ctx.fillStyle = "rgba(14, 16, 23, 0.95)";
+      ctx.strokeStyle = dropped
+        ? "rgba(249, 115, 22, 0.9)"
+        : "rgba(255, 255, 255, 0.16)";
+      ctx.lineWidth = dropped ? 2 : 1.2;
       ctx.beginPath();
-      ctx.roundRect(-capsuleW / 2, -capsuleH / 2, capsuleW, capsuleH, 22);
-      ctx.fillStyle = "rgba(13, 12, 24, 0.84)";
+      ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 23);
       ctx.fill();
-      ctx.strokeStyle =
-        remaining.length <= 1 ? "rgba(254,240,138,0.65)" : "rgba(34,211,238,0.45)";
-      ctx.lineWidth = 1.5;
       ctx.stroke();
-      ctx.font = "500 12px ui-sans-serif, system-ui, sans-serif";
+
+      ctx.fillStyle = "rgba(244, 244, 246, 0.65)";
+      ctx.font = "12.5px Inter, system-ui, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillStyle = "#e2e8f0";
       ctx.fillText(
-        standbyMode
-          ? "Click to wake workspace"
-          : deepScientific
-            ? "Parsing formulas & structure..."
-            : remaining.length === 1 && !llmReady
-              ? "Warming local engine..."
-              : `Indexing batch (${poppedCount}/${archers.length})`,
+        dropped
+          ? "Ready."
+          : aliveBalloons.length === 1 && !llmRef.current
+            ? "Holding final balloon…"
+            : `Indexing ${files.length} PDF${files.length === 1 ? "" : "s"}… click any archer to tickle`,
         0,
         4
       );
       ctx.restore();
 
-      raf = window.requestAnimationFrame(draw);
-    };
+      // Draw Platforms & Paper-Sheet Archers with Sloshing Liquid Tummies
+      for (const a of archers) {
+        const dir = a.side === "left" ? 1 : -1;
+        // Dark-glass platform ledge
+        ctx.fillStyle = "rgba(255,255,255,0.06)";
+        ctx.strokeStyle = "rgba(255,255,255,0.14)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(a.x - 28, a.y + 24, 56, 6, 3);
+        ctx.fill();
+        ctx.stroke();
 
-    raf = window.requestAnimationFrame(draw);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
-    };
-  }, [visible, standbyMode, dropping, poppedCount, deepScientific, llmReady]);
+        const tickleShake = a.tickleTimer > 0 ? Math.sin(now * 0.06) * 4.5 : 0;
+        const prox = Math.max(0, 1 - Math.hypot(mouseX - a.x, mouseY - a.y) / 180);
+        const lean = prox * (mouseX > a.x ? 2.5 : -2.5);
 
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    if (standbyMode) {
-      void onStartLlm();
-      return;
-    }
-    const ySpan = Math.min(h - 220, 420);
-    const yStart = h / 2 - ySpan / 2;
-    for (const a of archersRef.current) {
-      const x = a.side === "left" ? 76 : w - 76;
-      const y =
-        a.totalOnSide <= 1 ? h / 2 : yStart + (a.slot / (a.totalOnSide - 1)) * ySpan;
-      if (Math.hypot(e.clientX - x, e.clientY - y) < 34) {
-        a.giggleUntil = performance.now() + 650;
-        a.slosh = 1.0;
-        break;
+        ctx.save();
+        ctx.translate(a.x + tickleShake - dir * a.recoil * 5, a.y);
+        ctx.rotate((lean * Math.PI) / 180);
+
+        // Paper-sheet translucent body with sloshing liquid tummy
+        const bwA = 28;
+        const bhA = 36;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(-bwA / 2, -bhA / 2, bwA, bhA, 8);
+        ctx.clip();
+
+        ctx.fillStyle = "rgba(22, 25, 36, 0.88)";
+        ctx.fillRect(-bwA / 2, -bhA / 2, bwA, bhA);
+
+        const liqTop = bhA / 2 - a.fill * bhA;
+        ctx.fillStyle = a.cached ? "#34d399" : a.color;
+        ctx.globalAlpha = 0.82;
+        ctx.beginPath();
+        ctx.moveTo(-bwA / 2, bhA / 2);
+        for (let lx = -bwA / 2; lx <= bwA / 2; lx += 4) {
+          const wy = liqTop + Math.sin(lx * 0.25 + a.sloshPhase) * 2.5 * a.sloshAmp;
+          ctx.lineTo(lx, wy);
+        }
+        ctx.lineTo(bwA / 2, bhA / 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.restore();
+
+        // Body outline
+        ctx.strokeStyle = a.armed ? "#fffdf5" : "rgba(255,255,255,0.28)";
+        ctx.lineWidth = a.armed ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.roundRect(-bwA / 2, -bhA / 2, bwA, bhA, 8);
+        ctx.stroke();
+
+        // Eyes (tracking cursor, blinking, or happy ^ ^ when tickled)
+        const eyeY = -6;
+        if (a.tickleTimer > 0) {
+          ctx.strokeStyle = "#fffdf5";
+          ctx.lineWidth = 1.6;
+          [-5, 5].forEach((ex) => {
+            ctx.beginPath();
+            ctx.arc(ex, eyeY + 2, 3, Math.PI, 0);
+            ctx.stroke();
+          });
+          // Blush cheeks
+          ctx.fillStyle = "rgba(244, 114, 182, 0.7)";
+          ctx.beginPath();
+          ctx.arc(-9, eyeY + 4, 2.2, 0, Math.PI * 2);
+          ctx.arc(9, eyeY + 4, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (a.blinkTimer < 0) {
+          ctx.strokeStyle = "#fffdf5";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(-8, eyeY);
+          ctx.lineTo(-2, eyeY);
+          ctx.moveTo(2, eyeY);
+          ctx.lineTo(8, eyeY);
+          ctx.stroke();
+        } else {
+          const ang = Math.atan2(mouseY - a.y, mouseX - a.x);
+          const px = Math.cos(ang) * 1.4;
+          const py = Math.sin(ang) * 1.4;
+          [-5, 5].forEach((ex) => {
+            ctx.fillStyle = "#fffdf5";
+            ctx.beginPath();
+            ctx.arc(ex, eyeY, 3.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#050508";
+            ctx.beginPath();
+            ctx.arc(ex + px, eyeY + py, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        }
+
+        // Mini bow when armed
+        if (a.armed && !a.popped) {
+          ctx.strokeStyle = "#fde047";
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(dir * 16, -2, 10, dir > 0 ? -1.1 : Math.PI - 1.1, dir > 0 ? 1.1 : Math.PI + 1.1);
+          ctx.stroke();
+        }
+
+        // Squad Captain count pill (11+ PDFs) or CACHED spark
+        if (a.count > 1) {
+          ctx.fillStyle = "rgba(14, 16, 23, 0.9)";
+          ctx.strokeStyle = "rgba(255,255,255,0.22)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(-14, -32, 28, 13, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#fffdf5";
+          ctx.font = "600 9px JetBrains Mono, monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(`×${a.count}`, 0, -23);
+        } else if (a.cached) {
+          ctx.fillStyle = "#34d399";
+          ctx.font = "600 8.5px JetBrains Mono, monospace";
+          ctx.textAlign = "center";
+          ctx.fillText("✦ CACHED", 0, -23);
+        }
+
+        ctx.restore();
       }
-    }
-  };
 
-  return (
-    <AnimatePresence>
-      {visible && (
-        <motion.div
-          key="balloon-archery-stage"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
-          className="fixed inset-0 z-[70] bg-[#05050a]/72 backdrop-blur-[2px]"
-          onPointerMove={(e) => {
-            ptrRef.current = { x: e.clientX, y: e.clientY };
+      // Draw Glowing Arrows
+      for (const ar of arrows) {
+        const ang = Math.atan2(ar.vy, ar.vx);
+        ctx.save();
+        ctx.translate(ar.x, ar.y);
+        ctx.rotate(ang);
+        ctx.strokeStyle = ar.color;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-14, 0);
+        ctx.lineTo(8, 0);
+        ctx.stroke();
+        ctx.fillStyle = "#fffdf5";
+        ctx.beginPath();
+        ctx.moveTo(10, 0);
+        ctx.lineTo(4, -3.2);
+        ctx.lineTo(4, 3.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw Pop Confetti Particles
+      for (const p of particles) {
+        ctx.globalAlpha = Math.max(0, p.alpha);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      raf = requestAnimationFrame(frame);
+    };
+
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("click", onClick);
+    };
+  }, [stageVisible]);
+
+  // 1. Full Balloon-Archery Ingest Theater
+  if (stageVisible) {
+    return (
+      <div className="fixed inset-0 z-[90]">
+        <canvas ref={canvasRef} className="block h-full w-full" />
+        {!ingest.active && (
+          <button
+            type="button"
+            onClick={() => {
+              setStageVisible(false);
+              onComposerDockedChange(llmOnline);
+            }}
+            className="fixed right-5 top-5 z-[95] rounded-full border border-white/15 bg-black/60 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-zinc-300 backdrop-blur-md hover:border-orange-400/50 hover:text-white cursor-pointer"
+          >
+            Skip Drop
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // 2. Standby Float (LLM inactive while idle — click either frosted balloon to pop & wake)
+  if (statusLoaded && !llmOnline) {
+    return (
+      <div className="pointer-events-none fixed inset-x-0 bottom-14 z-40 flex flex-col items-center">
+        <div className="pointer-events-auto flex items-end gap-12 mb-1">
+          {[0, 1].map((idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => {
+                if (standbyWakePending) return;
+                setStandbyWakePending(true);
+                onStartLlm();
+              }}
+              className="group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-110"
+              title="Click balloon to wake local engine"
+            >
+              <span
+                className={`block h-11 w-9 rounded-full border border-white/25 bg-gradient-to-b shadow-lg backdrop-blur-md ${
+                  idx === 0
+                    ? "from-cyan-300/70 via-cyan-500/40 to-indigo-900/60"
+                    : "from-amber-200/70 via-orange-500/45 to-pink-900/60"
+                }`}
+              />
+              <span className="block h-7 w-px bg-white/25" />
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (standbyWakePending) return;
+            setStandbyWakePending(true);
+            onStartLlm();
           }}
+          className="pointer-events-auto rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-5 py-2.5 text-xs text-[var(--text-secondary)] shadow-2xl backdrop-blur-xl transition-colors hover:border-orange-500/50 hover:text-[var(--text-primary)] cursor-pointer"
         >
-          <canvas
-            ref={canvasRef}
-            onClick={handleCanvasClick}
-            className="h-full w-full cursor-pointer"
-          />
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
+          {standbyWakePending
+            ? "Waking local engine…"
+            : "Engine in standby · Pop a balloon to dock & activate"}
+        </button>
+      </div>
+    );
+  }
+
+  return null;
 }

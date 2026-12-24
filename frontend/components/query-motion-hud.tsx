@@ -1,325 +1,274 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { QueryTelemetryState } from "@/components/engineering-drawer";
 import { ThermalOrb } from "@/components/thermal-orb";
+import type { QueryTelemetryState } from "@/lib/ui-types";
 
 interface QueryMotionHudProps {
-  telemetry: QueryTelemetryState;
-  streaming?: boolean;
+  telemetry?: QueryTelemetryState;
+  isStreaming?: boolean;
+  elapsedMs?: number;
 }
 
-const MODE_META: Record<string, { badge: string; ring: string; rgb: string }> = {
-  LOCAL: {
-    badge: "bg-cyan-400/15 text-cyan-200 ring-cyan-300/35",
-    ring: "rgba(103, 232, 249, 0.85)",
-    rgb: "103, 232, 249",
-  },
-  MULTI_PAPER: {
-    badge: "bg-sky-400/15 text-sky-200 ring-sky-300/35",
-    ring: "rgba(56, 189, 248, 0.85)",
-    rgb: "56, 189, 248",
-  },
-  GRAPH: {
-    badge: "bg-indigo-400/15 text-indigo-200 ring-indigo-300/35",
-    ring: "rgba(129, 140, 248, 0.85)",
-    rgb: "129, 140, 248",
-  },
-  GLOBAL: {
-    badge: "bg-violet-400/15 text-violet-200 ring-violet-300/35",
-    ring: "rgba(167, 139, 250, 0.85)",
-    rgb: "167, 139, 250",
-  },
-};
+const SCRAMBLE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
-const GLYPHS = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%*";
-
-function KineticRewrite({ from, to }: { from: string; to: string }) {
+function RewriteScramble({ from, to }: { from: string; to: string }) {
   const [display, setDisplay] = useState(to);
 
   useEffect(() => {
-    const start = performance.now();
-    const duration = 320;
+    let frame = 0;
+    const total = 14;
     let raf = 0;
-
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / duration);
-      if (p >= 1) {
-        setDisplay(to);
-        return;
-      }
-      const locked = Math.floor(p * to.length);
-      let out = "";
+    const step = () => {
+      frame++;
+      const progress = frame / total;
+      const locked = Math.floor(progress * to.length);
+      let next = "";
       for (let i = 0; i < to.length; i++) {
-        if (i < locked || to[i] === " ") out += to[i];
-        else out += GLYPHS[(i * 7 + Math.floor(now / 28)) % GLYPHS.length];
+        if (i < locked || to[i] === " ") next += to[i];
+        else next += SCRAMBLE_CHARS[(i * 7 + frame * 3) % SCRAMBLE_CHARS.length];
       }
-      setDisplay(out);
-      raf = window.requestAnimationFrame(tick);
+      setDisplay(next);
+      if (frame < total) raf = requestAnimationFrame(step);
+      else setDisplay(to);
     };
-    raf = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
   }, [from, to]);
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-zinc-400">
-      <span className="rounded bg-indigo-400/15 px-1.5 py-0.5 uppercase tracking-wider text-indigo-200 ring-1 ring-indigo-300/25">
+    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+      <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-cyan-400">
         Contextualized
       </span>
-      <span className="max-w-[460px] truncate text-cyan-200">{display}</span>
+      <span className="truncate font-mono text-[11px] text-[var(--text-primary)]">{display}</span>
     </div>
   );
 }
 
-interface PlotNode {
-  x: number;
-  y: number;
-  paper_id: string;
-  page: number | null;
-  logit: number;
-  survived: boolean;
-}
-
-export function QueryMotionHud({ telemetry, streaming = false }: QueryMotionHudProps) {
-  const [expanded, setExpanded] = useState(streaming);
-  const [hovered, setHovered] = useState<PlotNode | null>(null);
+function ConstellationCanvas({
+  candidates,
+  survivors,
+  isStreaming,
+}: {
+  candidates: { paper_id: string; page: number | null; score: number }[];
+  survivors: { paper_id: string; page: number | null; logit: number }[];
+  isStreaming: boolean;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const nodesRef = useRef<PlotNode[]>([]);
+  const [hovered, setHovered] = useState<{ paper_id: string; page: number | null; logit?: number; x: number; y: number } | null>(null);
+  const hitNodesRef = useRef<Array<{ x: number; y: number; paper_id: string; page: number | null; logit?: number }>>([]);
 
   useEffect(() => {
-    if (streaming) setExpanded(true);
-    else setExpanded(false);
-  }, [streaming]);
-
-  const route = telemetry.route;
-  const candidates = telemetry.candidates;
-  const rerank = telemetry.rerank;
-  const mode = route?.mode ?? "LOCAL";
-  const style = MODE_META[mode] ?? MODE_META.LOCAL;
-
-  const survivorKeys = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const s of rerank?.survivors ?? []) {
-      map.set(`${s.paper_id.toLowerCase()}::${s.page ?? 1}`, s.logit);
-    }
-    return map;
-  }, [rerank]);
-
-  useEffect(() => {
-    if (!expanded) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = 320;
+    const H = 76;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const survivorKeys = new Set(survivors.map((s) => `${s.paper_id}:${s.page ?? 0}`));
+    const hasPruned = survivors.length > 0;
     let raf = 0;
-    let t = 0;
-    const shockStart = performance.now();
+    const t0 = performance.now();
 
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, rect.width) * dpr;
-      canvas.height = Math.max(1, rect.height) * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-    window.addEventListener("resize", resize);
+    const render = (now: number) => {
+      const t = (now - t0) / 1000;
+      ctx.clearRect(0, 0, W, H);
+      const cx = 36;
+      const cy = H * 0.5;
 
-    const draw = (now: number) => {
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
-      const cx = w / 2;
-      const cy = h / 2;
-      t += 0.03;
-
-      ctx.clearRect(0, 0, w, h);
-
-      // Shockwave radar ring on route
-      const elapsed = (now - shockStart) / 1000;
-      if (elapsed < 1.2) {
-        const sp = elapsed / 1.2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 8 + sp * Math.min(w, h) * 0.9, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${style.rgb}, ${Math.max(0, 0.55 * (1 - sp))})`;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-      }
-
-      // Query anchor
+      // Subtle radar pulse from query anchor
+      const ringR = ((t * 42) % 90) + 6;
+      const ringAlpha = Math.max(0, 1 - ringR / 96) * (isStreaming ? 0.32 : 0.12);
+      ctx.strokeStyle = `rgba(34, 211, 238, ${ringAlpha.toFixed(3)})`;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(cx, cy, 4.5 + (streaming ? Math.sin(t * 2.8) * 1.1 : 0), 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${style.rgb}, 0.95)`;
+      ctx.arc(cx, cy, ringR, -Math.PI * 0.45, Math.PI * 0.45);
+      ctx.stroke();
+
+      // Anchor dot
+      ctx.fillStyle = "#f97316";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
       ctx.fill();
 
-      const candList = candidates?.candidates ?? [];
-      const survList = rerank?.survivors ?? [];
-      const hasRerank = Boolean(rerank);
-      const plotted: PlotNode[] = [];
+      const hits: typeof hitNodesRef.current = [];
+      const total = Math.min(candidates.length || survivors.length, 18);
 
-      // Draw candidates drifting outward when pruned, survivors snapping onto inner orbital arc
-      candList.slice(0, 20).forEach((c, idx) => {
-        const key = `${c.paper_id.toLowerCase()}::${c.page ?? 1}`;
-        const survLogit = survivorKeys.get(key);
-        const survived = hasRerank ? survLogit !== undefined : false;
-        const baseA = (idx / Math.max(1, candList.length)) * Math.PI * 2 + 0.25;
-        const rx = survived ? Math.min(w * 0.28, 72) : Math.min(w * 0.44, 148);
-        const ry = survived ? h * 0.30 : h * 0.42;
-        const px = cx + Math.cos(baseA + (survived ? t * 0.08 : 0)) * rx;
-        const py = cy + Math.sin(baseA + (survived ? t * 0.08 : 0)) * ry;
+      for (let i = 0; i < total; i++) {
+        const c = candidates[i] ?? survivors[i];
+        if (!c) continue;
+        const key = `${c.paper_id}:${c.page ?? 0}`;
+        const surv = survivors.find((s) => `${s.paper_id}:${s.page ?? 0}` === key);
+        const kept = !hasPruned || survivorKeys.has(key);
 
-        if (survived) {
+        const frac = total > 1 ? i / (total - 1) : 0.5;
+        const baseAngle = (frac - 0.5) * 1.15;
+        const baseDist = kept ? 96 + (i % 3) * 38 : 195 + (i % 4) * 24;
+        const x = cx + Math.cos(baseAngle) * baseDist + Math.sin(t * 1.3 + i) * (kept ? 2 : 0.8);
+        const y = cy + Math.sin(baseAngle) * (kept ? 28 : 34) + Math.cos(t * 1.1 + i) * 1.5;
+
+        if (kept) {
+          const grad = ctx.createLinearGradient(cx, cy, x, y);
+          grad.addColorStop(0, "rgba(34, 211, 238, 0.28)");
+          grad.addColorStop(0.6, "rgba(225, 29, 116, 0.25)");
+          grad.addColorStop(1, "rgba(249, 115, 22, 0.55)");
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(cx, cy);
-          ctx.lineTo(px, py);
-          ctx.strokeStyle = `rgba(${style.rgb}, 0.28)`;
-          ctx.lineWidth = 0.9;
+          ctx.lineTo(x, y);
           ctx.stroke();
-        } else if (!hasRerank) {
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(px, py);
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
-          ctx.lineWidth = 0.6;
-          ctx.stroke();
-        }
 
-        ctx.beginPath();
-        ctx.arc(px, py, survived ? 3.8 + Math.sin(t * 2 + idx) * 0.5 : 2.1, 0, Math.PI * 2);
-        ctx.fillStyle = survived
-          ? `rgba(${style.rgb}, 0.95)`
-          : hasRerank
-            ? "rgba(255, 255, 255, 0.16)"
-            : "rgba(255, 255, 255, 0.45)";
-        ctx.fill();
-
-        if (survived || !hasRerank) {
-          plotted.push({
-            x: px,
-            y: py,
-            paper_id: c.paper_id,
-            page: c.page,
-            logit: survLogit ?? c.score,
-            survived,
-          });
-        }
-      });
-
-      // Fallback plot if survivors came without raw candidates
-      if (candList.length === 0 && survList.length > 0) {
-        survList.forEach((s, idx) => {
-          const baseA = (idx / survList.length) * Math.PI * 2;
-          const px = cx + Math.cos(baseA + t * 0.08) * 68;
-          const py = cy + Math.sin(baseA + t * 0.08) * (h * 0.28);
+          ctx.fillStyle = isStreaming ? "#fde047" : "#22d3ee";
           ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(px, py);
-          ctx.strokeStyle = `rgba(${style.rgb}, 0.3)`;
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(px, py, 3.6, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${style.rgb}, 0.95)`;
+          ctx.arc(x, y, 3.2, 0, Math.PI * 2);
           ctx.fill();
-          plotted.push({
-            x: px,
-            y: py,
-            paper_id: s.paper_id,
-            page: s.page,
-            logit: s.logit,
-            survived: true,
-          });
-        });
+          hits.push({ x, y, paper_id: c.paper_id, page: c.page, logit: surv?.logit });
+        } else {
+          ctx.fillStyle = "rgba(148, 163, 184, 0.22)";
+          ctx.beginPath();
+          ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
-      nodesRef.current = plotted;
-      raf = window.requestAnimationFrame(draw);
+      hitNodesRef.current = hits;
+      if (isStreaming) raf = requestAnimationFrame(render);
     };
-    raf = window.requestAnimationFrame(draw);
 
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
-    };
-  }, [expanded, candidates, rerank, survivorKeys, streaming, style.rgb]);
-
-  if (!route && !candidates && !rerank) return null;
-
-  const handleMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    let nearest: PlotNode | null = null;
-    let bestD = 12;
-    for (const n of nodesRef.current) {
-      const d = Math.hypot(mx - n.x, my - n.y);
-      if (d < bestD) {
-        bestD = d;
-        nearest = n;
-      }
-    }
-    setHovered(nearest);
-  };
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, [candidates, survivors, isStreaming]);
 
   return (
-    <div className="mb-2.5 overflow-hidden rounded-xl border border-white/[0.08] bg-black/25">
+    <div className="relative mt-2">
+      <canvas
+        ref={canvasRef}
+        style={{ width: 320, height: 76 }}
+        onMouseMove={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const mx = e.clientX - r.left;
+          const my = e.clientY - r.top;
+          const hit = hitNodesRef.current.find((n) => Math.hypot(n.x - mx, n.y - my) < 10);
+          setHovered(hit ?? null);
+        }}
+        onMouseLeave={() => setHovered(null)}
+        className="block max-w-full rounded-lg border border-[var(--border-subtle)] bg-black/25"
+      />
+      {hovered && (
+        <div
+          style={{ left: Math.min(200, Math.max(8, hovered.x + 8)), top: Math.max(4, hovered.y - 26) }}
+          className="pointer-events-none absolute z-10 rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2 py-1 font-mono text-[10px] text-[var(--text-primary)] shadow-lg whitespace-nowrap"
+        >
+          {hovered.paper_id.replace(/\.pdf$/i, "")}
+          {hovered.page ? ` · p.${hovered.page}` : ""}
+          {hovered.logit !== undefined ? ` · ${hovered.logit.toFixed(2)}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function QueryMotionHud({ telemetry, isStreaming = false, elapsedMs }: QueryMotionHudProps) {
+  const [expanded, setExpanded] = useState(isStreaming);
+
+  useEffect(() => {
+    setExpanded(isStreaming);
+  }, [isStreaming]);
+
+  if (!telemetry?.route && !isStreaming) return null;
+
+  const mode = telemetry?.route?.mode ?? "LOCAL";
+  const survivors = telemetry?.rerank?.survivors ?? [];
+  const candidates = telemetry?.recall?.candidates ?? [];
+  const pruned = telemetry?.rerank?.pruned_count ?? 0;
+  const totalMs =
+    elapsedMs ??
+    Math.round(
+      (telemetry?.route?.route_ms ?? 0) +
+        (telemetry?.recall?.recall_ms ?? 0) +
+        (telemetry?.rerank?.rerank_ms ?? 0)
+    );
+
+  return (
+    <div className="mb-2.5">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-[10px] font-mono text-zinc-400 transition hover:bg-white/[0.03]"
+        className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <ThermalOrb size={18} active={streaming} />
-          <motion.span
-            layout
-            transition={{ type: "spring", stiffness: 420, damping: 28 }}
-            className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ring-1 ${style.badge}`}
-          >
-            {mode}
-          </motion.span>
-          {route && <span>{route.route_ms}ms route</span>}
-          {candidates && <span>{candidates.candidates.length} cand · {candidates.recall_ms}ms</span>}
-          {rerank && (
-            <span>
-              {rerank.survivors.length} kept / {rerank.pruned_count} pruned
-              {rerank.top1_logit != null ? ` · top1 ${rerank.top1_logit.toFixed(2)}` : ""}
-            </span>
-          )}
-        </div>
-        {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        <ThermalOrb size={16} active={isStreaming} />
+        <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-primary)]">
+          {mode}
+        </span>
+        {survivors.length > 0 && (
+          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+            {survivors.length} kept · {pruned} pruned
+          </span>
+        )}
+        {totalMs > 0 && (
+          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+            {totalMs >= 1000 ? `${(totalMs / 1000).toFixed(1)}s` : `${totalMs}ms`}
+          </span>
+        )}
+        {expanded ? (
+          <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+        ) : (
+          <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
+        )}
       </button>
 
       <AnimatePresence initial={false}>
         {expanded && (
           <motion.div
-            key="hud-body"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.18 }}
-            className="border-t border-white/[0.06] px-3 py-2"
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="overflow-hidden"
           >
-            {route?.rewrite_to && route.rewrite_from && (
-              <div className="mb-2">
-                <KineticRewrite from={route.rewrite_from} to={route.rewrite_to} />
+            <div className="mt-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-[var(--text-muted)]">
+                {telemetry?.route && <span>route {telemetry.route.route_ms.toFixed(0)}ms</span>}
+                {telemetry?.recall && (
+                  <span>
+                    recall {candidates.length} ({telemetry.recall.recall_ms.toFixed(0)}ms)
+                  </span>
+                )}
+                {telemetry?.rerank && (
+                  <span>
+                    rerank {telemetry.rerank.rerank_ms.toFixed(0)}ms
+                    {telemetry.rerank.top1_logit !== null
+                      ? ` · top1 ${telemetry.rerank.top1_logit.toFixed(2)}`
+                      : ""}
+                  </span>
+                )}
               </div>
-            )}
-            <div className="relative h-24 w-full overflow-hidden rounded-lg bg-[#050609]/70">
-              <canvas
-                ref={canvasRef}
-                onMouseMove={handleMove}
-                onMouseLeave={() => setHovered(null)}
-                className="h-full w-full"
-              />
-              {hovered && (
-                <div
-                  style={{ left: Math.min(220, Math.max(8, hovered.x + 8)), top: Math.max(6, hovered.y - 26) }}
-                  className="pointer-events-none absolute rounded-md border border-white/15 bg-[#0d1018]/95 px-2 py-1 font-mono text-[9px] text-zinc-200 shadow-lg"
-                >
-                  {hovered.paper_id} · p.{hovered.page ?? 1} · {hovered.logit.toFixed(2)}
-                </div>
+
+              {telemetry?.route?.rewrite_from &&
+                telemetry.route.rewrite_to &&
+                telemetry.route.rewrite_from !== telemetry.route.rewrite_to && (
+                  <RewriteScramble
+                    from={telemetry.route.rewrite_from}
+                    to={telemetry.route.rewrite_to}
+                  />
+                )}
+
+              {(candidates.length > 0 || survivors.length > 0) && (
+                <ConstellationCanvas
+                  candidates={candidates}
+                  survivors={survivors}
+                  isStreaming={isStreaming}
+                />
               )}
             </div>
           </motion.div>
