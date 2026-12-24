@@ -6,15 +6,18 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
-import { motion } from "motion/react";
-import { BookOpen, Check, Copy, FileCheck2, Square } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Square } from "lucide-react";
 
 import { exportAudit, type EvidenceRecord } from "@/lib/api";
 import type { ChatMessage } from "@/lib/ui-types";
 import { ThermalOrb } from "@/components/thermal-orb";
 import { MorphingText } from "@/components/ui/morphing-text";
-import { PlaceholdersAndVanishInput } from "@/components/ui/placeholders-and-vanish-input";
-import { GlyphMoundVoiceInput } from "@/components/ui/glyph-mound-voice-input";
+import {
+  CrystallizingWordOverlay,
+  GlyphMoundBelowField,
+  useGlyphVoiceDictation,
+} from "@/components/ui/glyph-mound-voice-input";
 import { ConversationMinimap } from "@/components/conversation-minimap";
 import { QueryMotionHud } from "@/components/query-motion-hud";
 import {
@@ -31,11 +34,13 @@ export interface ChatPanelProps {
   corpusCount: number;
   composerDocked: boolean;
   composerAirborne?: boolean;
+  composerStandby?: boolean;
   composerShellRef?: React.RefObject<HTMLDivElement | null>;
   llmActive: boolean;
   hideEmptyState?: boolean;
   onSend: (query: string) => void;
   onStop: () => void;
+  onWakeLlm?: () => void;
   onCitationClick: (paperId: string, page: number, quote?: string, record?: EvidenceRecord) => void;
   onCitationHover: (paperId: string, page: number, rect: DOMRect) => void;
   onCitationLeave: () => void;
@@ -60,35 +65,120 @@ export function ChatPanel({
   corpusCount,
   composerDocked,
   composerAirborne = false,
+  composerStandby = false,
   composerShellRef,
   llmActive,
   hideEmptyState = false,
   onSend,
   onStop,
+  onWakeLlm,
   onCitationClick,
   onCitationHover,
   onCitationLeave,
 }: ChatPanelProps) {
   const [input, setInput] = useState("");
+  const [placeholderIdx, setPlaceholderIdx] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [auditingId, setAuditingId] = useState<string | null>(null);
+  const [waking, setWaking] = useState(false);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const vanishCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const voiceBaseRef = useRef("");
+
+  const composerDisabled = isStreaming || !composerDocked || composerAirborne || composerStandby;
+  const voice = useGlyphVoiceDictation(input, setInput, composerDisabled);
+
+  useEffect(() => {
+    if (llmActive) setWaking(false);
+  }, [llmActive]);
+
+  // Rotate placeholders smoothly
+  useEffect(() => {
+    const iv = setInterval(() => {
+      setPlaceholderIdx((i) => (i + 1) % PLACEHOLDERS.length);
+    }, 3400);
+    return () => clearInterval(iv);
+  }, []);
+
+  // Auto-grow multi-line textarea (1 to 6 lines)
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(148, Math.max(24, el.scrollHeight))}px`;
+  }, [input, voice.listening]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth", block: "end" });
   }, [messages.length, isStreaming]);
 
-  const handleSubmit = useCallback(
-    (e: React.FormEvent<HTMLFormElement>) => {
+  // Subtle Louis-thermal particle vanish burst across textarea when sending
+  const fireVanishBurst = useCallback(() => {
+    const canvas = vanishCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(100, Math.round(r.width * dpr));
+    canvas.height = Math.max(32, Math.round(r.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const colors = ["#4949fe", "#949cfe", "#fe5f14", "#fffe71", "#ffffff"];
+    const pts = Array.from({ length: 34 }, (_, i) => ({
+      x: 16 + Math.random() * Math.min(r.width - 40, 320),
+      y: r.height * 0.5 + (Math.random() - 0.5) * 14,
+      vx: -25 - Math.random() * 55,
+      vy: -35 - Math.random() * 65,
+      size: 1.4 + Math.random() * 1.4,
+      alpha: 0.9,
+      color: colors[i % colors.length],
+    }));
+
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.04, (now - last) / 1000);
+      last = now;
+      ctx.clearRect(0, 0, r.width, r.height);
+      let alive = false;
+      for (const p of pts) {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.alpha -= dt * 2.8;
+        if (p.alpha > 0) {
+          alive = true;
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x, p.y, p.size, p.size);
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (alive) raf = requestAnimationFrame(step);
+      else ctx.clearRect(0, 0, r.width, r.height);
+    };
+    raf = requestAnimationFrame(step);
+  }, []);
+
+  const submitQuery = useCallback(() => {
+    const q = input.trim();
+    if (!q || composerDisabled) return;
+    if (voice.listening) voice.stop();
+    fireVanishBurst();
+    setInput("");
+    onSend(q);
+  }, [input, composerDisabled, voice, fireVanishBurst, onSend]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter sends; Shift+Enter inserts a newline and moves cursor to the next line
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      const q = input.trim();
-      if (!q || isStreaming || !composerDocked) return;
-      setInput("");
-      onSend(q);
-    },
-    [input, isStreaming, composerDocked, onSend]
-  );
+      submitQuery();
+    }
+  };
 
   const handleCopy = async (m: ChatMessage) => {
     try {
@@ -169,10 +259,23 @@ export function ChatPanel({
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
-  const beamActive = composerDocked && llmActive && !isStreaming;
+  const beamActive = composerDocked && llmActive && !isStreaming && !composerAirborne && !composerStandby;
+  const activePlaceholder = composerAirborne
+    ? "Indexing papers… click any archer to tickle"
+    : composerStandby
+      ? waking
+        ? "Waking local engine…"
+        : "Engine in standby — pop a balloon above or click to wake & dock"
+      : messages.length > 0
+        ? "Ask a follow-up… (Shift+Enter for new line)"
+        : PLACEHOLDERS[placeholderIdx];
 
   return (
-    <section className={`relative flex h-full min-w-0 flex-1 flex-col ${composerAirborne ? "overflow-visible" : "overflow-hidden"}`}>
+    <section
+      className={`relative flex h-full min-w-0 flex-1 flex-col ${
+        composerAirborne || composerStandby ? "overflow-visible" : "overflow-hidden"
+      }`}
+    >
       <ConversationMinimap
         messages={messages}
         scrollContainerRef={scrollRef}
@@ -201,14 +304,14 @@ export function ChatPanel({
                 </p>
               </div>
 
-              {corpusCount > 0 && composerDocked && (
+              {corpusCount > 0 && composerDocked && !composerStandby && (
                 <div className="mt-2 flex flex-wrap justify-center gap-2">
                   {STARTER_CHIPS.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => onSend(prompt)}
-                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-left text-xs text-[var(--text-secondary)] transition-all hover:border-orange-500/40 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-left text-xs text-[var(--text-secondary)] transition-all hover:border-[#fe5f14]/45 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                     >
                       {prompt}
                     </button>
@@ -234,7 +337,7 @@ export function ChatPanel({
                     transition={{ type: "spring", stiffness: 340, damping: 30, mass: 0.85 }}
                     className="flex justify-end"
                   >
-                    <div className="max-w-[82%] rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)] shadow-sm">
+                    <div className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)] shadow-sm">
                       {m.content}
                     </div>
                   </motion.div>
@@ -242,7 +345,6 @@ export function ChatPanel({
               }
 
               const isHardAbstain = Boolean(m.telemetry?.abstain);
-              // Deduplicate source evidence chips by (paper_id, page_no)
               const uniqueSources: EvidenceRecord[] = [];
               const seenSrc = new Set<string>();
               for (const rec of m.records ?? []) {
@@ -294,7 +396,7 @@ export function ChatPanel({
                           li: ({ children }) => <li>{renderWithCitations(children, m.records)}</li>,
                           td: ({ children }) => <td>{renderWithCitations(children, m.records)}</td>,
                           blockquote: ({ children }) => (
-                            <blockquote className="border-l-2 border-orange-500/50 pl-3 text-[var(--text-secondary)]">
+                            <blockquote className="border-l-2 border-[#fe5f14]/50 pl-3 text-[var(--text-secondary)]">
                               {renderWithCitations(children, m.records)}
                             </blockquote>
                           ),
@@ -305,7 +407,6 @@ export function ChatPanel({
                     </div>
                   )}
 
-                  {/* Restored Clickable Evidence Sources & BBox Jump Strip */}
                   {!m.isStreaming && uniqueSources.length > 0 && (
                     <div className="mt-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
                       <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -328,8 +429,12 @@ export function ChatPanel({
                                 onCitationHover(pid, rec.page_no, e.currentTarget.getBoundingClientRect())
                               }
                               onMouseLeave={onCitationLeave}
-                              className="inline-flex max-w-[260px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-2.5 py-1 text-left font-mono text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-orange-500/55 hover:text-[var(--text-primary)] cursor-pointer"
-                              title={rec.section ? `${pid} · p.${rec.page_no} · ${rec.section}` : `${pid} · p.${rec.page_no}`}
+                              className="inline-flex max-w-[260px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-2.5 py-1 text-left font-mono text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[#fe5f14]/55 hover:text-[var(--text-primary)]"
+                              title={
+                                rec.section
+                                  ? `${pid} · p.${rec.page_no} · ${rec.section}`
+                                  : `${pid} · p.${rec.page_no}`
+                              }
                             >
                               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-[#4949fe] via-[#fe5f14] to-[#fffe71]" />
                               <span className="truncate">{pid.replace(/\.pdf$/i, "")}</span>
@@ -351,7 +456,7 @@ export function ChatPanel({
                       <button
                         type="button"
                         onClick={() => handleCopy(m)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                       >
                         {copiedId === m.id ? (
                           <>
@@ -368,7 +473,7 @@ export function ChatPanel({
                         type="button"
                         onClick={() => handleAuditDownload(m, idx)}
                         disabled={auditingId === m.id}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:border-orange-500/40 hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:border-[#fe5f14]/45 hover:text-[var(--text-primary)] disabled:opacity-40"
                       >
                         <FileCheck2 className="h-3 w-3" />
                         {auditingId === m.id ? "Exporting…" : "Audit .md"}
@@ -383,19 +488,25 @@ export function ChatPanel({
         )}
       </div>
 
-      {/* Bottom Docked / Continuously Airborne Composer */}
+      {/* Bottom Docked / Continuously Airborne Composer Card */}
       <div className="shrink-0 px-4 pb-4 pt-2 sm:px-8">
         <div
           ref={composerShellRef}
-          className={`relative mx-auto max-w-3xl rounded-full will-change-transform ${
+          onClick={() => {
+            if (composerStandby && !waking && onWakeLlm) {
+              setWaking(true);
+              onWakeLlm();
+            }
+          }}
+          className={`relative mx-auto max-w-3xl rounded-[24px] will-change-transform ${
             composerAirborne
               ? "z-[90] pointer-events-none opacity-100"
-              : composerDocked
-                ? "z-20 pointer-events-auto opacity-100 transition-opacity duration-200"
-                : "z-20 pointer-events-none opacity-0 transition-opacity duration-200"
+              : composerStandby
+                ? "z-[40] cursor-pointer opacity-100"
+                : "z-20 opacity-100"
           }`}
         >
-          {/* Seamless constant-velocity SVG perimeter Border Beam */}
+          {/* Subtle, Slow 9.5s Louis-Thermal SVG Perimeter Border Beam */}
           {beamActive && (
             <svg
               className="pointer-events-none absolute -inset-[1px] z-20 h-[calc(100%+2px)] w-[calc(100%+2px)] overflow-visible"
@@ -403,12 +514,11 @@ export function ChatPanel({
             >
               <defs>
                 <linearGradient id="litgraph-beam-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#4949fe" />
-                  <stop offset="28%" stopColor="#949cfe" />
-                  <stop offset="56%" stopColor="#e11802" />
-                  <stop offset="80%" stopColor="#fe5f14" />
-                  <stop offset="94%" stopColor="#fffe71" />
-                  <stop offset="100%" stopColor="#ffffff" />
+                  <stop offset="0%" stopColor="rgba(73, 73, 254, 0.45)" />
+                  <stop offset="32%" stopColor="rgba(148, 156, 254, 0.72)" />
+                  <stop offset="66%" stopColor="rgba(254, 95, 20, 0.68)" />
+                  <stop offset="92%" stopColor="rgba(255, 254, 113, 0.62)" />
+                  <stop offset="100%" stopColor="rgba(255, 255, 255, 0.55)" />
                 </linearGradient>
               </defs>
               <rect
@@ -416,58 +526,137 @@ export function ChatPanel({
                 y="1"
                 width="calc(100% - 2px)"
                 height="calc(100% - 2px)"
-                rx="26"
-                ry="26"
+                rx="24"
+                ry="24"
                 fill="none"
                 stroke="url(#litgraph-beam-grad)"
-                strokeWidth="3.5"
+                strokeWidth="2.4"
                 strokeLinecap="round"
                 pathLength={100}
-                className="svg-beam-glow opacity-65"
+                className="svg-beam-glow opacity-28"
               />
               <rect
                 x="1"
                 y="1"
                 width="calc(100% - 2px)"
                 height="calc(100% - 2px)"
-                rx="26"
-                ry="26"
+                rx="24"
+                ry="24"
                 fill="none"
                 stroke="url(#litgraph-beam-grad)"
-                strokeWidth="1.6"
+                strokeWidth="1.1"
                 strokeLinecap="round"
                 pathLength={100}
-                className="svg-beam-path"
+                className="svg-beam-path opacity-65"
               />
             </svg>
           )}
 
-          <div className="relative z-10 flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 px-2 py-1 shadow-xl backdrop-blur-xl">
-            <div className="min-w-0 flex-1 [&>form]:!h-10 [&>form]:!max-w-none [&>form]:!bg-transparent [&>form]:!shadow-none [&>form_input]:!pl-4 [&>form_input]:!text-[13.5px]">
-              <PlaceholdersAndVanishInput
-                placeholders={composerAirborne ? ["Indexing your papers… click any archer to tickle"] : messages.length > 0 ? ["Ask a follow-up question…", ...PLACEHOLDERS] : PLACEHOLDERS}
-                value={input}
-                disabled={isStreaming || !composerDocked}
-                onChange={(e) => setInput(e.target.value)}
-                onSubmit={handleSubmit}
-              />
-            </div>
-
-            <GlyphMoundVoiceInput
-              currentValue={input}
-              onValueChange={setInput}
-              disabled={isStreaming || !composerDocked}
+          {/* Unified Composer Card: TOP = Text Field (+ Crystallizing Words), BOTTOM = ASCII Glyph Mound */}
+          <div className="relative z-10 overflow-hidden rounded-[24px] border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 shadow-xl backdrop-blur-xl">
+            <canvas
+              ref={vanishCanvasRef}
+              className="pointer-events-none absolute inset-x-0 top-0 z-20 h-14 w-full"
+              aria-hidden="true"
             />
 
-            {isStreaming && (
-              <button
-                type="button"
-                onClick={onStop}
-                className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-orange-500/40 bg-orange-500/15 px-3 font-mono text-[11px] text-orange-300 transition-colors hover:bg-orange-500/25 cursor-pointer"
-              >
-                <Square className="h-3 w-3 fill-current" /> Stop
-              </button>
-            )}
+            <div className="flex items-end gap-2 px-3.5 py-2.5">
+              {/* Top Text Area (Enter sends, Shift+Enter inserts newline) */}
+              <div className="relative min-w-0 flex-1">
+                {voice.listening ? (
+                  <CrystallizingWordOverlay
+                    baseText={voiceBaseRef.current}
+                    words={voice.spokenWords}
+                  />
+                ) : (
+                  <>
+                    <textarea
+                      ref={textareaRef}
+                      rows={1}
+                      value={input}
+                      disabled={composerDisabled}
+                      onChange={(e) => setInput(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      aria-label="Ask LitGraph"
+                      className="block max-h-[148px] w-full resize-none bg-transparent py-0.5 text-[13.5px] leading-[1.55] text-[var(--text-primary)] outline-none disabled:cursor-pointer"
+                    />
+                    {!input && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center overflow-hidden">
+                        <AnimatePresence mode="wait">
+                          <motion.span
+                            key={activePlaceholder}
+                            initial={{ opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.24 }}
+                            className="truncate text-[13.5px] text-[var(--text-muted)]"
+                          >
+                            {activePlaceholder}
+                          </motion.span>
+                        </AnimatePresence>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Right Action Cluster: Voice Toggle + Send / Stop */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!voice.listening) voiceBaseRef.current = input.trim();
+                    voice.toggle();
+                  }}
+                  disabled={composerDisabled || !voice.supported}
+                  title={
+                    !voice.supported
+                      ? "Voice dictation unavailable in this browser"
+                      : voice.listening
+                        ? "Stop dictation"
+                        : "Dictate query"
+                  }
+                  className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
+                    voice.listening
+                      ? "border-[#fe5f14]/65 bg-[#fe5f14]/18 text-[#fffe71]"
+                      : "border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {voice.listening ? (
+                    <Square className="h-3 w-3 fill-current" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" />
+                  )}
+                </button>
+
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={onStop}
+                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#fe5f14]/45 bg-[#fe5f14]/16 px-3 font-mono text-[11px] text-[#fffe71] transition-colors hover:bg-[#fe5f14]/26"
+                  >
+                    <Square className="h-3 w-3 fill-current" /> Stop
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      submitQuery();
+                    }}
+                    disabled={composerDisabled || !input.trim()}
+                    title="Send (Enter) · New line (Shift+Enter)"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#f1f0ff] text-[#050410] transition-all hover:opacity-90 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--text-muted)] disabled:opacity-60"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* ASCII Glyph Mound unfolds DIRECTLY BELOW the text field when dictating */}
+            <GlyphMoundBelowField voice={voice} />
           </div>
         </div>
       </div>

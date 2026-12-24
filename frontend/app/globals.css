@@ -85,14 +85,14 @@
 }
 
 .svg-beam-path {
-  stroke-dasharray: 22 78;
-  animation: svg-perimeter-beam 3.2s linear infinite;
+  stroke-dasharray: 16 84;
+  animation: svg-perimeter-beam 9.5s linear infinite;
 }
 
 .svg-beam-glow {
-  stroke-dasharray: 22 78;
-  animation: svg-perimeter-beam 3.2s linear infinite;
-  filter: blur(4.5px);
+  stroke-dasharray: 16 84;
+  animation: svg-perimeter-beam 9.5s linear infinite;
+  filter: blur(5px);
 }
 
 /* Streaming Focus-Blur Ink Reveal — prose words ONLY */

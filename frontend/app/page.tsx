@@ -583,6 +583,7 @@ export default function LitgraphWorkbench() {
     }
   };
 
+  const composerStandby = statusLoaded && !status?.llm_online && !balloonStageActive && viewMode === "workbench";
   const activeWsName =
     workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
 
@@ -680,7 +681,7 @@ export default function LitgraphWorkbench() {
       </header>
 
       {/* Main 3-Surface Spatial Workbench */}
-      <div className={`relative flex min-h-0 flex-1 ${balloonStageActive ? "overflow-visible" : "overflow-hidden"}`}>
+      <div className={`relative flex min-h-0 flex-1 ${balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"}`}>
         <LitgraphSidebar
           open={sidebarOpen}
           setOpen={setSidebarOpen}
@@ -726,7 +727,7 @@ export default function LitgraphWorkbench() {
           onToggleLlm={handleToggleLlm}
         />
 
-        <main className={`relative flex min-w-0 flex-1 ${balloonStageActive ? "overflow-visible" : "overflow-hidden"}`}>
+        <main className={`relative flex min-w-0 flex-1 ${balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"}`}>
           {viewMode === "workbench" ? (
             <>
               <ChatPanel
@@ -735,7 +736,9 @@ export default function LitgraphWorkbench() {
                 corpusCount={corpus.length}
                 composerDocked={composerDocked}
                 composerAirborne={balloonStageActive}
+                composerStandby={composerStandby}
                 composerShellRef={composerShellRef}
+                onWakeLlm={async () => { await startLlm().catch(() => {}); await refreshAll(); }}
                 llmActive={Boolean(status?.llm_online)}
                 hideEmptyState={balloonStageActive || ingestTelemetry.active}
                 onSend={handleSend}
@@ -825,6 +828,7 @@ export default function LitgraphWorkbench() {
         ingest={ingestTelemetry}
         llmOnline={Boolean(status?.llm_online)}
         statusLoaded={statusLoaded}
+        workbenchActive={viewMode === "workbench"}
         composerShellRef={composerShellRef}
         onComposerDockedChange={setComposerDocked}
         onStageActiveChange={setBalloonStageActive}

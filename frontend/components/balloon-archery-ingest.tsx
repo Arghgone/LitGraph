@@ -7,13 +7,13 @@ export interface BalloonArcheryIngestProps {
   ingest: IngestTelemetryState;
   llmOnline: boolean;
   statusLoaded: boolean;
+  workbenchActive: boolean;
   composerShellRef: React.RefObject<HTMLDivElement | null>;
   onComposerDockedChange: (docked: boolean) => void;
   onStageActiveChange?: (active: boolean) => void;
   onStartLlm: () => void;
 }
 
-// Louis Studios Thermal Balloon Spectrum
 const BALLOON_COLORS = [
   "#4949fe",
   "#fe5f14",
@@ -118,19 +118,74 @@ interface ShockRing {
   alpha: number;
 }
 
+function drawGlossyTeardrop(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  color: string,
+  wobble: number,
+  isKeystone: boolean,
+  now: number
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  const wScale = 1 + Math.sin(now * 0.032) * wobble * 0.14;
+  ctx.scale(wScale, 1 / wScale);
+
+  if (isKeystone) {
+    ctx.strokeStyle = "rgba(255, 254, 113, 0.75)";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 7 + Math.sin(now * 0.007) * 3, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(0, r * 1.18);
+  ctx.bezierCurveTo(-r * 1.18, r * 0.65, -r * 1.12, -r * 0.95, 0, -r * 1.05);
+  ctx.bezierCurveTo(r * 1.12, -r * 0.95, r * 1.18, r * 0.65, 0, r * 1.18);
+  ctx.closePath();
+
+  const grad = ctx.createRadialGradient(-r * 0.34, -r * 0.38, r * 0.1, 0, 0, r * 1.35);
+  grad.addColorStop(0, "#ffffff");
+  grad.addColorStop(0.24, color);
+  grad.addColorStop(0.82, color);
+  grad.addColorStop(1, "rgba(10, 8, 24, 0.92)");
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.34, -r * 0.32, r * 0.18, r * 0.34, -0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-3.5, r * 1.16);
+  ctx.lineTo(3.5, r * 1.16);
+  ctx.lineTo(0, r * 1.32);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 export function BalloonArcheryIngest({
   ingest,
   llmOnline,
   statusLoaded,
+  workbenchActive,
   composerShellRef,
   onComposerDockedChange,
   onStageActiveChange,
   onStartLlm,
 }: BalloonArcheryIngestProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ingestCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const standbyCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
   const [stageVisible, setStageVisible] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
-  const [standbyWakePending, setStandbyWakePending] = useState(false);
+  const [standbyActive, setStandbyActive] = useState(false);
 
   const ingestRef = useRef(ingest);
   ingestRef.current = ingest;
@@ -140,6 +195,8 @@ export function BalloonArcheryIngest({
   onDockedRef.current = onComposerDockedChange;
   const onStageRef = useRef(onStageActiveChange);
   onStageRef.current = onStageActiveChange;
+  const onStartLlmRef = useRef(onStartLlm);
+  onStartLlmRef.current = onStartLlm;
 
   useEffect(() => {
     onStageRef.current?.(stageVisible);
@@ -147,28 +204,31 @@ export function BalloonArcheryIngest({
 
   useEffect(() => {
     if (ingest.active) {
+      setStandbyActive(false);
       setFadingOut(false);
       setStageVisible(true);
       onDockedRef.current(false);
     }
   }, [ingest.active]);
 
+  // Enter Standby Float smoothly whenever LLM is offline while idle on Workbench
   useEffect(() => {
-    if (stageVisible) return;
-    if (!statusLoaded) return;
-    onDockedRef.current(llmOnline);
-    if (llmOnline) {
-      setStandbyWakePending(false);
-      if (composerShellRef.current) {
-        composerShellRef.current.style.transform = "";
-      }
+    if (stageVisible || !statusLoaded) return;
+    if (!llmOnline && workbenchActive) {
+      onDockedRef.current(false);
+      setStandbyActive(true);
+    } else if (llmOnline && !standbyActive) {
+      onDockedRef.current(true);
+      if (composerShellRef.current) composerShellRef.current.style.transform = "";
     }
-  }, [stageVisible, llmOnline, statusLoaded, composerShellRef]);
+  }, [stageVisible, statusLoaded, llmOnline, workbenchActive, standbyActive, composerShellRef]);
 
-  // Continuous 144Hz Physics Driving the ACTUAL Composer Bar
+  // =========================================================================
+  // MODE A: Full Balloon-Archery Ingest Choreography tied to REAL Composer
+  // =========================================================================
   useEffect(() => {
     if (!stageVisible) return;
-    const canvas = canvasRef.current;
+    const canvas = ingestCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -229,14 +289,12 @@ export function BalloonArcheryIngest({
 
     let W = window.innerWidth;
     let H = window.innerHeight;
-
-    // Start smoothly from the real composer's resting docked offset (liftY = 0 -> hoists up smoothly)
-    let liftY = 0; // negative = lifted up from bottom dock
+    let liftY = 0;
     let liftVy = 0;
     let boxTilt = 0;
     let landed = false;
     let fadeTriggered = false;
-    let nextShotTimer = 0.55;
+    let nextShotTimer = 0.5;
     let preferSide: "left" | "right" = "left";
     let keystoneMissTimer = 0.9;
     let mouseX = W * 0.5;
@@ -246,9 +304,7 @@ export function BalloonArcheryIngest({
       const el = composerShellRef.current;
       if (el) {
         const r = el.getBoundingClientRect();
-        if (r.width > 40) {
-          return { cx: r.left + r.width * 0.5, top: r.top, w: r.width };
-        }
+        if (r.width > 40) return { cx: r.left + r.width * 0.5, top: r.top, w: r.width };
       }
       return { cx: W * 0.5, top: H - 68 + liftY, w: Math.min(680, W - 280) };
     };
@@ -349,7 +405,7 @@ export function BalloonArcheryIngest({
       const owner = archers.find((u) => u.id === targetB.archerId);
       if (owner) owner.popped = true;
       const anc = getComposerAnchor();
-      boxTilt += (targetB.x < anc.cx ? -1 : 1) * 3.2;
+      boxTilt += (targetB.x < anc.cx ? -1 : 1) * 3.0;
       rings.push({
         x: targetB.x,
         y: targetB.y,
@@ -402,50 +458,6 @@ export function BalloonArcheryIngest({
 
     window.addEventListener("pointermove", onMove);
     canvas.addEventListener("click", onClick);
-
-    const drawTeardropBalloon = (b: BalloonUnit, now: number) => {
-      ctx.save();
-      ctx.translate(b.x, b.y);
-      const wScale = 1 + Math.sin(now * 0.032) * b.wobble * 0.14;
-      ctx.scale(wScale, 1 / wScale);
-
-      if (b.isKeystone) {
-        ctx.strokeStyle = "rgba(255, 254, 113, 0.82)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(0, 0, b.r + 8 + Math.sin(now * 0.008) * 3.5, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      const r = b.r;
-      ctx.beginPath();
-      ctx.moveTo(0, r * 1.18);
-      ctx.bezierCurveTo(-r * 1.18, r * 0.65, -r * 1.12, -r * 0.95, 0, -r * 1.05);
-      ctx.bezierCurveTo(r * 1.12, -r * 0.95, r * 1.18, r * 0.65, 0, r * 1.18);
-      ctx.closePath();
-
-      const grad = ctx.createRadialGradient(-r * 0.34, -r * 0.38, r * 0.1, 0, 0, r * 1.35);
-      grad.addColorStop(0, "#ffffff");
-      grad.addColorStop(0.24, b.color);
-      grad.addColorStop(0.82, b.color);
-      grad.addColorStop(1, "rgba(10, 8, 24, 0.92)");
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
-      ctx.beginPath();
-      ctx.ellipse(-r * 0.34, -r * 0.32, r * 0.18, r * 0.34, -0.45, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = b.color;
-      ctx.beginPath();
-      ctx.moveTo(-3.5, r * 1.16);
-      ctx.lineTo(3.5, r * 1.16);
-      ctx.lineTo(0, r * 1.32);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    };
 
     const drawPaperArcher = (a: ArcherUnit, now: number) => {
       const dir = a.side === "left" ? 1 : -1;
@@ -703,7 +715,6 @@ export function BalloonArcheryIngest({
       const ingestFinished = !st.active || st.phase === "complete";
       const readyToDrop = ingestFinished && llmRef.current;
 
-      // 1. Update Liquid Fill + Arming
       for (const a of archers) {
         const matched = a.paperIds.map((pid) => st.papers[pid]).filter(Boolean);
         const allCached =
@@ -758,7 +769,6 @@ export function BalloonArcheryIngest({
         }
       }
 
-      // 2. Deadlock-Proof Choreography Director
       const aliveBalloons = balloons.filter((b) => !b.popped);
       balloons.forEach((b) => {
         b.isKeystone = !b.popped && aliveBalloons.length === 1;
@@ -766,7 +776,6 @@ export function BalloonArcheryIngest({
 
       const hasHomingInFlight = (archerId: string) =>
         arrows.some((ar) => ar.kind === "homing" && ar.targetArcherId === archerId);
-
       const inFlightHomingCount = arrows.filter((ar) => ar.kind === "homing").length;
       const unallocatedAlive = aliveBalloons.length - inFlightHomingCount;
 
@@ -800,7 +809,6 @@ export function BalloonArcheryIngest({
         }
       }
 
-      // 3. Drive the ACTUAL Real Composer DOM Element Continuously (liftY <= 0)
       const maxLift = -(H * 0.42);
       const aliveRatio = aliveBalloons.length / balloons.length;
       if (aliveBalloons.length > 0) {
@@ -819,7 +827,6 @@ export function BalloonArcheryIngest({
             liftVy = 0;
             boxTilt = 0;
             landed = true;
-            // Ignite real composer Border Beam immediately upon landing, then dissolve stage
             onDockedRef.current(true);
             if (!fadeTriggered) {
               fadeTriggered = true;
@@ -841,7 +848,6 @@ export function BalloonArcheryIngest({
             : `translate3d(0, ${liftY.toFixed(1)}px, 0) rotate(${boxTilt.toFixed(2)}deg)`;
       }
 
-      // Measure REAL composer top edge so strings lock pixel-perfectly onto it
       const anchor = getComposerAnchor();
       const spreadW = Math.min(anchor.w * 0.78, Math.max(170, aliveBalloons.length * 46));
       aliveBalloons.forEach((b, idx) => {
@@ -854,11 +860,9 @@ export function BalloonArcheryIngest({
         b.wobble *= Math.pow(0.06, dt);
       });
 
-      // 4. Update Arrows & Particles
       for (let i = arrows.length - 1; i >= 0; i--) {
         const ar = arrows[i];
         const targetB = balloons.find((bl) => bl.archerId === ar.targetArcherId && !bl.popped);
-
         if (ar.kind === "homing") {
           if (!targetB) {
             arrows.splice(i, 1);
@@ -874,7 +878,6 @@ export function BalloonArcheryIngest({
           ar.x = inv * inv * ar.startX + 2 * inv * u * cx + u * u * targetB.x;
           ar.y = inv * inv * ar.startY + 2 * inv * u * cy + u * u * targetB.y;
           ar.angle = Math.atan2(ar.y - prevY, ar.x - prevX);
-
           if (ar.t >= 0.98) {
             popBalloon(targetB);
             arrows.splice(i, 1);
@@ -910,10 +913,8 @@ export function BalloonArcheryIngest({
         if (rg.alpha <= 0) rings.splice(i, 1);
       }
 
-      // ================== RENDER FOREGROUND (TRANSPARENT OVER REAL COMPOSER) ==================
       ctx.clearRect(0, 0, W, H);
 
-      // Strings anchored directly to the real composer's live top bezel
       for (const b of aliveBalloons) {
         const knotX = b.x;
         const knotY = b.y + b.r * 1.3;
@@ -936,7 +937,7 @@ export function BalloonArcheryIngest({
         ctx.arc(anchorX, anchorY, 2.2, 0, Math.PI * 2);
         ctx.fill();
 
-        drawTeardropBalloon(b, now);
+        drawGlossyTeardrop(ctx, b.x, b.y, b.r, b.color, b.wobble, b.isKeystone, now);
       }
 
       for (const a of archers) drawPaperArcher(a, now);
@@ -993,8 +994,232 @@ export function BalloonArcheryIngest({
     };
   }, [stageVisible, composerShellRef]);
 
-  // 2-Layer Continuous Stage:
-  // z-[80] cosmic backdrop sits BEHIND real composer (z-[90]), while z-[95] transparent canvas draws strings/balloons/archers!
+  // =========================================================================
+  // MODE B: Standby Float — Suspends the REAL Composer Bar on 2 Glossy
+  //         Louis-Thermal Balloons; Pop to Wake -> Gravity Drop -> Dock!
+  // =========================================================================
+  useEffect(() => {
+    if (!standbyActive || stageVisible || !workbenchActive) return;
+    const canvas = standbyCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let W = window.innerWidth;
+    let H = window.innerHeight;
+    let liftY = 0;
+    let liftVy = 0;
+    let tilt = 0;
+    let wakeRequested = false;
+    let dropped = false;
+
+    const sBalloons = [
+      { id: 0, side: -1, color: "#4949fe", x: W * 0.5 - 70, y: H - 190, r: 22, popped: false, wobble: 0 },
+      { id: 1, side: 1, color: "#fe5f14", x: W * 0.5 + 70, y: H - 190, r: 22, popped: false, wobble: 0 },
+    ];
+    const particles: PopParticle[] = [];
+    const rings: ShockRing[] = [];
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener("resize", resize);
+
+    const burstBalloon = (b: (typeof sBalloons)[number]) => {
+      if (b.popped) return;
+      b.popped = true;
+      tilt += b.side * -3.6;
+      rings.push({ x: b.x, y: b.y, r: b.r * 0.5, maxR: b.r * 2.8, color: b.color, alpha: 0.9 });
+      for (let k = 0; k < 18; k++) {
+        const ang = (Math.PI * 2 * k) / 18 + Math.random() * 0.25;
+        const spd = 80 + Math.random() * 170;
+        particles.push({
+          x: b.x,
+          y: b.y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          color: k % 3 === 0 ? "#ffffff" : b.color,
+          r: 2 + Math.random() * 2.2,
+          alpha: 1,
+        });
+      }
+    };
+
+    const onWindowClick = (e: MouseEvent) => {
+      const mx = e.clientX;
+      const my = e.clientY;
+      for (const b of sBalloons) {
+        if (!b.popped && Math.hypot(mx - b.x, my - b.y) <= b.r + 12) {
+          if (!wakeRequested) {
+            wakeRequested = true;
+            burstBalloon(b);
+            onStartLlmRef.current();
+          } else {
+            b.wobble = 1.0;
+          }
+          return;
+        }
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const over = sBalloons.some(
+        (b) => !b.popped && Math.hypot(e.clientX - b.x, e.clientY - b.y) <= b.r + 12
+      );
+      document.body.style.cursor = over ? "pointer" : "";
+    };
+
+    window.addEventListener("click", onWindowClick);
+    window.addEventListener("pointermove", onPointerMove);
+
+    let raf = 0;
+    let last = performance.now();
+
+    const frame = (now: number) => {
+      const dt = Math.min(0.04, (now - last) / 1000);
+      last = now;
+
+      // Once LLM comes online, pop any remaining standby balloon(s) so the real composer drops!
+      if (llmRef.current) {
+        sBalloons.forEach((b) => {
+          if (!b.popped) burstBalloon(b);
+        });
+      }
+
+      const alive = sBalloons.filter((b) => !b.popped);
+      if (alive.length > 0) {
+        const baseLift = alive.length === 2 ? -70 : -46;
+        const bob = Math.sin(now * 0.0022) * 5;
+        liftY += (baseLift + bob - liftY) * Math.min(1, dt * 4.2);
+        tilt *= Math.pow(0.08, dt);
+      } else {
+        dropped = true;
+        liftVy += 2100 * dt;
+        liftY += liftVy * dt;
+        tilt *= Math.pow(0.03, dt);
+        if (liftY >= 0) {
+          liftY = 0;
+          if (Math.abs(liftVy) > 120) {
+            liftVy = -liftVy * 0.3;
+          } else {
+            liftVy = 0;
+            if (composerShellRef.current) composerShellRef.current.style.transform = "";
+            onDockedRef.current(true);
+            setStandbyActive(false);
+            return;
+          }
+        }
+      }
+
+      const el = composerShellRef.current;
+      if (el) {
+        el.style.transform =
+          dropped && liftY === 0
+            ? ""
+            : `translate3d(0, ${liftY.toFixed(1)}px, 0) rotate(${tilt.toFixed(2)}deg)`;
+      }
+
+      ctx.clearRect(0, 0, W, H);
+
+      if (el) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 40) {
+          const cx = r.left + r.width * 0.5;
+          const top = r.top;
+
+          alive.forEach((b, idx) => {
+            const offset = alive.length === 2 ? b.side * Math.min(110, r.width * 0.22) : 0;
+            const tx = cx + offset + Math.sin(now * 0.0024 + idx * 2) * 5;
+            const ty = top - 82 + Math.cos(now * 0.0028 + idx) * 4;
+            b.x += (tx - b.x) * Math.min(1, dt * 7);
+            b.y += (ty - b.y) * Math.min(1, dt * 7);
+            b.wobble *= Math.pow(0.06, dt);
+
+            const anchorX = cx + offset * 0.65;
+            const anchorY = top + 2;
+            ctx.strokeStyle = "rgba(222, 220, 255, 0.34)";
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(b.x, b.y + b.r * 1.28);
+            ctx.quadraticCurveTo(
+              (b.x + anchorX) * 0.5 + Math.sin(now * 0.003 + idx) * 3,
+              (b.y + anchorY) * 0.5 + 12,
+              anchorX,
+              anchorY
+            );
+            ctx.stroke();
+
+            ctx.fillStyle = "rgba(241,240,255,0.65)";
+            ctx.beginPath();
+            ctx.arc(anchorX, anchorY, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            drawGlossyTeardrop(
+              ctx,
+              b.x,
+              b.y,
+              b.r,
+              b.color,
+              b.wobble,
+              alive.length === 1 && wakeRequested,
+              now
+            );
+          });
+        }
+      }
+
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const rg = rings[i];
+        rg.r += (rg.maxR - rg.r) * Math.min(1, dt * 10);
+        rg.alpha -= dt * 2.2;
+        if (rg.alpha <= 0) rings.splice(i, 1);
+      }
+      for (const rg of rings) {
+        ctx.globalAlpha = Math.max(0, rg.alpha);
+        ctx.strokeStyle = rg.color;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.vy += 240 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.alpha -= dt * 1.5;
+        if (p.alpha <= 0) particles.splice(i, 1);
+      }
+      for (const p of particles) {
+        ctx.globalAlpha = Math.max(0, p.alpha);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      raf = requestAnimationFrame(frame);
+    };
+
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.body.style.cursor = "";
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("click", onWindowClick);
+      window.removeEventListener("pointermove", onPointerMove);
+      if (composerShellRef.current) composerShellRef.current.style.transform = "";
+    };
+  }, [standbyActive, stageVisible, workbenchActive, composerShellRef]);
+
   if (stageVisible) {
     return (
       <>
@@ -1004,7 +1229,7 @@ export function BalloonArcheryIngest({
           }`}
         />
         <canvas
-          ref={canvasRef}
+          ref={ingestCanvasRef}
           className={`fixed inset-0 z-[95] block h-full w-full transition-opacity duration-350 ${
             fadingOut ? "pointer-events-none opacity-0" : "opacity-100"
           }`}
@@ -1026,48 +1251,12 @@ export function BalloonArcheryIngest({
     );
   }
 
-  // Standby Float (LLM stopped while idle — floats 2 Louis-thermal balloons right above the docked area)
-  if (statusLoaded && !llmOnline) {
+  if (standbyActive && workbenchActive) {
     return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-14 z-40 flex flex-col items-center">
-        <div className="pointer-events-auto mb-1 flex items-end gap-12">
-          {[0, 1].map((idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => {
-                if (standbyWakePending) return;
-                setStandbyWakePending(true);
-                onStartLlm();
-              }}
-              className="group relative flex cursor-pointer flex-col items-center transition-transform hover:scale-110"
-              title="Click balloon to wake local engine"
-            >
-              <span
-                className={`block h-11 w-9 rounded-full border border-white/25 bg-gradient-to-b shadow-lg backdrop-blur-md ${
-                  idx === 0
-                    ? "from-[#cedffc]/85 via-[#4949fe]/70 to-[#170816]/85"
-                    : "from-[#fffe71]/85 via-[#fe5f14]/70 to-[#5c0a03]/85"
-                }`}
-              />
-              <span className="block h-7 w-px bg-[#cedffc]/30" />
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (standbyWakePending) return;
-            setStandbyWakePending(true);
-            onStartLlm();
-          }}
-          className="pointer-events-auto cursor-pointer rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-5 py-2.5 text-xs text-[var(--text-secondary)] shadow-2xl backdrop-blur-xl transition-colors hover:border-[#fe5f14]/55 hover:text-[var(--text-primary)]"
-        >
-          {standbyWakePending
-            ? "Waking local engine…"
-            : "Engine in standby · Pop a balloon to dock & activate"}
-        </button>
-      </div>
+      <canvas
+        ref={standbyCanvasRef}
+        className="pointer-events-none fixed inset-0 z-[45] block h-full w-full"
+      />
     );
   }
 
