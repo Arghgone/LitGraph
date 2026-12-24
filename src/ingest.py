@@ -11,17 +11,20 @@ from pathlib import Path
 
 from src.indexer import Neo4jIndexer
 from src.parser import parse_pdfs
-from src.paths import LOCAL_GRAPH_DIR
 from src.server_manager import disable_ecoqos_and_set_normal_priority
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
+from src.workspaces import get_workspace_paths
 
-_INDEXED_MANIFEST_PATH = LOCAL_GRAPH_DIR / "indexed_manifest.json"
+
+def _manifest_path() -> Path:
+    return get_workspace_paths()["local_graph"] / "indexed_manifest.json"
 
 
 def _load_indexed_manifest() -> dict[str, str]:
     try:
-        if _INDEXED_MANIFEST_PATH.exists():
-            data = json.loads(_INDEXED_MANIFEST_PATH.read_text(encoding="utf-8"))
+        mp = _manifest_path()
+        if mp.exists():
+            data = json.loads(mp.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return {str(k): str(v) for k, v in data.items() if v}
     except Exception:
@@ -31,8 +34,9 @@ def _load_indexed_manifest() -> dict[str, str]:
 
 def _save_indexed_manifest(manifest: dict[str, str]) -> None:
     try:
-        _INDEXED_MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _INDEXED_MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+        mp = _manifest_path()
+        mp.parent.mkdir(parents=True, exist_ok=True)
+        mp.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     except Exception:
         pass
 

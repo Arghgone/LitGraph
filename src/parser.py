@@ -19,9 +19,10 @@ from pathlib import Path
 import pymupdf
 
 from src.config import get_settings
-from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
+from src.paths import ensure_dirs
 from src.server_manager import disable_ecoqos_and_set_normal_priority
 from src.telemetry import log_event, set_run_id, timed_span
+from src.workspaces import get_workspace_paths
 
 
 def _sha256_file(path: Path) -> str:
@@ -1728,12 +1729,15 @@ def parse_pdfs(
     heights_map: dict[str, dict[int, float]] = {}
     sha_map: dict[str, str] = {}
     pdf_stats: list[dict] = []
+    ws_paths = get_workspace_paths()
+    raw_pdfs_dir = ws_paths["raw_pdfs"]
+    docling_cache_dir = ws_paths["docling_cache"]
     with timed_span("parser.stage_and_inspect", count=len(pdf_paths)) as meta:
         for raw in pdf_paths:
             src = Path(raw).resolve()
             if not src.exists():
                 raise FileNotFoundError(src)
-            dest = RAW_PDFS / src.name
+            dest = raw_pdfs_dir / src.name
             if src != dest:
                 dest.write_bytes(src.read_bytes())
             staged.append(dest)
@@ -1753,7 +1757,7 @@ def parse_pdfs(
     delta_completed = 0
 
     for pdf_file in staged:
-        cached_ast = DOCLING_CACHE / f"{pdf_file.stem}.json"
+        cached_ast = docling_cache_dir / f"{pdf_file.stem}.json"
         if not force and cached_ast.exists():
             try:
                 cached_data = json.loads(cached_ast.read_text(encoding="utf-8"))
@@ -1809,7 +1813,7 @@ def parse_pdfs(
             ast_data = _apply_coverage_guard_and_links(_parse_with_pymupdf(pdf_file), pdf_file)
             ast_data["source_sha256"] = sha_map[pdf_file.name]
             ast_data["parse_mode"] = "pymupdf"
-            out_file = DOCLING_CACHE / f"{pdf_file.stem}.json"
+            out_file = docling_cache_dir / f"{pdf_file.stem}.json"
             out_file.write_text(json.dumps(ast_data, indent=2, ensure_ascii=False), encoding="utf-8")
             chunks = ast_data["text_chunks"]
             tables = ast_data["tables"]
@@ -1872,7 +1876,7 @@ def parse_pdfs(
             odl_json = tmp_dir / f"{pdf_file.stem}.json"
             if not odl_json.exists():
                 raise FileNotFoundError(f"OpenDataLoader did not emit JSON for {pdf_file.name}")
-            out_file = DOCLING_CACHE / f"{pdf_file.stem}.json"
+            out_file = docling_cache_dir / f"{pdf_file.stem}.json"
             jobs.append((
                 str(odl_json),
                 str(pdf_file),

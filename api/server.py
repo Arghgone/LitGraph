@@ -31,10 +31,19 @@ from src.hybrid_manager import (
     start_hybrid_server,
     stop_hybrid_server,
 )
+from src.exporter import build_bibtex, build_citation_audit, build_comparison_matrix
 from src.indexer import Neo4jIndexer, get_embedder
 from src.ingest import run_ingest_pipeline
-from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
+from src.paths import ensure_dirs
 from src.reranker import get_reranker
+from src.workspaces import (
+    create_workspace,
+    delete_workspace,
+    get_active_workspace,
+    get_workspace_paths,
+    list_workspaces,
+    switch_workspace,
+)
 from src.retriever import LitGraphRetriever
 from src.server_manager import (
     choose_ingest_vram_tier,
@@ -237,8 +246,11 @@ def _require_services() -> tuple[LitGraphRetriever, LitGraphSynthesizer]:
 
 def _list_corpus_items() -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    for pdf in sorted(RAW_PDFS.glob("*.pdf")):
-        cache_path = DOCLING_CACHE / f"{pdf.stem}.json"
+    ws_paths = get_workspace_paths()
+    raw_pdfs = ws_paths["raw_pdfs"]
+    docling_cache = ws_paths["docling_cache"]
+    for pdf in sorted(raw_pdfs.glob("*.pdf")):
+        cache_path = docling_cache / f"{pdf.stem}.json"
         meta: dict[str, Any] = {
             "paper_id": pdf.name,
             "title": pdf.stem,
@@ -372,8 +384,9 @@ async def wipe_corpus() -> dict[str, Any]:
     async with state.store_lock:
         rid = new_run_id("clear_corpus")
         set_run_id(rid)
+        ws_paths = get_workspace_paths()
         removed_files = 0
-        for folder in (RAW_PDFS, DOCLING_CACHE):
+        for folder in (ws_paths["raw_pdfs"], ws_paths["docling_cache"]):
             for fp in folder.glob("*"):
                 if fp.is_file():
                     fp.unlink(missing_ok=True)
@@ -393,11 +406,14 @@ async def delete_corpus_item(paper_id: str) -> dict[str, Any]:
     async with state.store_lock:
         rid = new_run_id("delete_paper")
         set_run_id(rid)
-        pdf_path = (RAW_PDFS / safe_name).resolve()
-        if pdf_path.parent == RAW_PDFS.resolve():
+        ws_paths = get_workspace_paths()
+        raw_pdfs = ws_paths["raw_pdfs"]
+        docling_cache = ws_paths["docling_cache"]
+        pdf_path = (raw_pdfs / safe_name).resolve()
+        if pdf_path.parent == raw_pdfs.resolve():
             pdf_path.unlink(missing_ok=True)
-        cache_path = (DOCLING_CACHE / f"{Path(safe_name).stem}.json").resolve()
-        if cache_path.parent == DOCLING_CACHE.resolve():
+        cache_path = (docling_cache / f"{Path(safe_name).stem}.json").resolve()
+        if cache_path.parent == docling_cache.resolve():
             cache_path.unlink(missing_ok=True)
         await asyncio.to_thread(retriever.backend.delete_paper, safe_name)
         await asyncio.to_thread(retriever.reload_store)
@@ -408,8 +424,9 @@ async def delete_corpus_item(paper_id: str) -> dict[str, Any]:
 @app.api_route("/api/pdfs/{paper_id}", methods=["GET", "HEAD"])
 def serve_pdf(paper_id: str) -> FileResponse:
     safe_name = Path(paper_id).name
-    target = (RAW_PDFS / safe_name).resolve()
-    if target.parent != RAW_PDFS.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
+    raw_pdfs = get_workspace_paths()["raw_pdfs"]
+    target = (raw_pdfs / safe_name).resolve()
+    if target.parent != raw_pdfs.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
         raise HTTPException(status_code=404, detail=f"PDF not found: {safe_name}")
     return FileResponse(path=str(target), media_type="application/pdf", filename=safe_name)
 
@@ -520,10 +537,11 @@ def locate_pdf_snippet(paper_id: str, req: LocateBBoxRequest) -> dict[str, Any]:
     import pymupdf
 
     safe_name = Path(paper_id).name
-    target = (RAW_PDFS / safe_name).resolve()
+    raw_pdfs = get_workspace_paths()["raw_pdfs"]
+    target = (raw_pdfs / safe_name).resolve()
     fallback = req.fallback_bbox if (isinstance(req.fallback_bbox, list) and len(req.fallback_bbox) == 4) else None
     empty_sub = {"sub_bboxes": [], "sub_bboxes_norm": [], "matched_text": "", "match_score": 0.0}
-    if target.parent != RAW_PDFS.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
+    if target.parent != raw_pdfs.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
         return {"bbox": fallback, "exact": False, "page_no": req.page_no, **empty_sub}
 
     snippet = re.sub(r"\[[^\[\]]+?\.pdf,\s*Page\s+\d+\]", " ", req.snippet or "", flags=re.I)
@@ -806,10 +824,31 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                     },
                 )
                 tel = payload.get("telemetry") or {}
-                for ev_key in ("query_route", "retrieval_candidates", "rerank_survivors", "abstain"):
+                for ev_key in ("query_route", "retrieval_candidates", "rerank_survivors"):
                     ev_obj = tel.get(ev_key)
                     if isinstance(ev_obj, dict):
                         yield _sse(ev_key, ev_obj)
+                rr_ev = tel.get("rerank_survivors") or {}
+                top1_logit = rr_ev.get("top1_logit")
+                survivor_cnt = len(rr_ev.get("survivors") or [])
+                if survivor_cnt == 0 or (low_conf and (top1_logit is None or float(top1_logit) <= -6.0)):
+                    yield _sse(
+                        "abstain",
+                        {
+                            "type": "abstain",
+                            "reason": "no_surviving_records" if survivor_cnt == 0 else "low_rerank_confidence",
+                            "top1_logit": top1_logit,
+                        },
+                    )
+                elif low_conf:
+                    yield _sse(
+                        "low_confidence",
+                        {
+                            "type": "low_confidence",
+                            "reason": "marginal_rerank_confidence",
+                            "top1_logit": top1_logit,
+                        },
+                    )
 
                 # Stream tokens from worker thread without blocking asyncio loop
                 loop = asyncio.get_running_loop()
@@ -907,7 +946,7 @@ async def ingest_stream(
         if not raw or len(raw) < 5 or not raw[:1024].lstrip().startswith(b"%PDF-"):
             rejected.append(f"{safe_name}: empty or invalid PDF header")
             continue
-        dest = RAW_PDFS / safe_name
+        dest = get_workspace_paths()["raw_pdfs"] / safe_name
         dest.write_bytes(raw)
         saved_paths.append(dest)
         file_meta.append({"name": safe_name, "size_mb": round(len(raw) / (1024 ** 2), 2)})
@@ -1253,6 +1292,112 @@ def api_get_report() -> str:
 @app.delete("/api/diagnostics/logs")
 def api_clear_logs() -> dict[str, Any]:
     return {"ok": True, "removed": clear_logs()}
+
+
+class CreateWorkspaceRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    switch: bool = True
+
+
+class ExportMatrixRequest(BaseModel):
+    paper_ids: list[str] | None = None
+    columns: list[str] | None = None
+    format: str = Field(default="markdown")
+
+
+class ExportAuditRequest(BaseModel):
+    query: str = Field(default="")
+    answer: str = Field(default="")
+    records: list[dict[str, Any]] = Field(default_factory=list)
+    format: str = Field(default="markdown")
+
+
+@app.get("/api/workspaces")
+def api_list_workspaces() -> dict[str, Any]:
+    return {
+        "active": get_active_workspace(),
+        "workspaces": list_workspaces(),
+    }
+
+
+@app.post("/api/workspaces")
+async def api_create_workspace(req: CreateWorkspaceRequest) -> dict[str, Any]:
+    retriever, _ = _require_services()
+    try:
+        ws = await asyncio.to_thread(create_workspace, req.name, req.description)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if req.switch:
+        async with state.store_lock:
+            ws = await asyncio.to_thread(switch_workspace, ws["id"])
+            await asyncio.to_thread(retriever.reload_store)
+    return {
+        "ok": True,
+        "workspace": ws,
+        "active": get_active_workspace(),
+        "workspaces": list_workspaces(),
+    }
+
+
+@app.post("/api/workspaces/{workspace_id}/switch")
+async def api_switch_workspace(workspace_id: str) -> dict[str, Any]:
+    retriever, _ = _require_services()
+    async with state.store_lock:
+        try:
+            ws = await asyncio.to_thread(switch_workspace, workspace_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        await asyncio.to_thread(retriever.reload_store)
+        corpus = _list_corpus_items()
+    return {
+        "ok": True,
+        "active": ws["id"],
+        "workspace": ws,
+        "corpus_count": len(corpus),
+    }
+
+
+@app.delete("/api/workspaces/{workspace_id}")
+async def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
+    retriever, _ = _require_services()
+    async with state.store_lock:
+        try:
+            res = await asyncio.to_thread(delete_workspace, workspace_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if res.get("switched_to_default"):
+            await asyncio.to_thread(retriever.reload_store)
+    return {"ok": True, **res, "workspaces": list_workspaces()}
+
+
+@app.post("/api/export/matrix")
+def api_export_matrix(req: ExportMatrixRequest) -> dict[str, Any]:
+    ast_dir = get_workspace_paths()["docling_cache"]
+    return build_comparison_matrix(
+        ast_dir,
+        paper_ids=req.paper_ids,
+        columns=req.columns,
+        fmt=req.format,
+    )
+
+
+@app.get("/api/export/bibtex")
+def api_export_bibtex(
+    paper_ids: str | None = Query(default=None),
+    format: str = Query(default="text"),
+):
+    ast_dir = get_workspace_paths()["docling_cache"]
+    ids = [p.strip() for p in paper_ids.split(",") if p.strip()] if paper_ids else None
+    bib = build_bibtex(ast_dir, paper_ids=ids)
+    if format.strip().lower() == "json":
+        return {"format": "json", "content": bib}
+    return PlainTextResponse(content=bib, media_type="text/plain; charset=utf-8")
+
+
+@app.post("/api/export/audit")
+def api_export_audit(req: ExportAuditRequest) -> dict[str, Any]:
+    return build_citation_audit(req.query, req.answer, req.records, fmt=req.format)
 
 
 # Optional production static serve if Next.js static export exists at frontend/out

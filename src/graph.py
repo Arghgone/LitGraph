@@ -18,6 +18,7 @@ from rank_bm25 import BM25Okapi
 from src.config import FASTEMBED_CACHE_DIR, get_settings
 from src.paths import LOCAL_GRAPH_DIR, ensure_dirs
 from src.telemetry import log_event, tcp_probe, timed_span
+from src.workspaces import get_workspace_paths
 
 EMBED_DIM = 384
 
@@ -954,10 +955,12 @@ class Neo4jBackend(GraphBackend):
 class LocalBackend(GraphBackend):
     name = "local"
 
-    def __init__(self):
+    def __init__(self, workspace_id: str | None = None):
         ensure_dirs()
-        self.path = LOCAL_GRAPH_DIR / "store.json"
-        self.emb_path = LOCAL_GRAPH_DIR / "embeddings.npy"
+        self._workspace_id = workspace_id
+        lg_dir = get_workspace_paths(workspace_id)["local_graph"]
+        self.path = lg_dir / "store.json"
+        self.emb_path = lg_dir / "embeddings.npy"
         self.embed_model: str = get_settings().embed_model
         self.data: dict[str, Any] = {"papers": {}, "chunks": [], "tables": [], "figures": [], "embed_model": self.embed_model}
         self._emb_raw = np.empty((0, EMBED_DIM), dtype=np.float32)
@@ -973,6 +976,9 @@ class LocalBackend(GraphBackend):
         self.reload()
 
     def reload(self) -> None:
+        lg_dir = get_workspace_paths(self._workspace_id)["local_graph"]
+        self.path = lg_dir / "store.json"
+        self.emb_path = lg_dir / "embeddings.npy"
         self.data = {"papers": {}, "chunks": [], "tables": [], "figures": []}
         self._emb_raw = np.empty((0, EMBED_DIM), dtype=np.float32)
 

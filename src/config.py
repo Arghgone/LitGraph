@@ -19,6 +19,13 @@ MODELS_DIR = ROOT / "models"
 FASTEMBED_CACHE_DIR = MODELS_DIR / "fastembed_cache"
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
+
+def get_active_workspace_paths() -> dict[str, Path]:
+    """Dynamic getter returning active workspace directories (never stale import-time constants)."""
+    from src.workspaces import get_workspace_paths
+
+    return get_workspace_paths()
+
 HARDWARE_PROFILES: dict[str, dict[str, object]] = {
     "cpu_8gb": {
         "ngl": 0,
