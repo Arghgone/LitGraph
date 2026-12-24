@@ -51,6 +51,8 @@ import {
   type QueryTelemetryState,
 } from "@/components/engineering-drawer";
 import { GraphExplorer } from "@/components/graph-explorer";
+import { GravitationalDropField } from "@/components/gravitational-drop-field";
+import { IngestionCinema } from "@/components/ingestion-cinema";
 import { PdfInspector } from "@/components/pdf-inspector";
 import { Sidebar, type SavedSessionSummary, type TuningState } from "@/components/sidebar";
 
@@ -96,15 +98,10 @@ export default function LitGraphWorkspace() {
   const [deepScientific, setDeepScientific] = useState<boolean>(false);
   const [queryTelemetry, setQueryTelemetry] = useState<QueryTelemetryState>({});
   const [ingestTelemetry, setIngestTelemetry] = useState<IngestTelemetryState>({ papers: {} });
-
-  const [globalDrag, setGlobalDrag] = useState(false);
-  const dragDepthRef = useRef(0);
+  const [ingestActive, setIngestActive] = useState(false);
+  const [ingestLines, setIngestLines] = useState<string[]>([]);
+  const [ingestElapsedSec, setIngestElapsedSec] = useState<number | null>(null);
   const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
-
-  const clearGlobalDrag = useCallback(() => {
-    dragDepthRef.current = 0;
-    setGlobalDrag(false);
-  }, []);
 
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [corpus, setCorpus] = useState<CorpusItem[]>([]);
@@ -270,7 +267,6 @@ export default function LitGraphWorkspace() {
         return;
       }
       if (e.key === "Escape") {
-        clearGlobalDrag();
         setPaletteOpen(false);
         setWsMenuOpen(false);
         setTuningOpen(false);
@@ -280,22 +276,11 @@ export default function LitGraphWorkspace() {
         setRightOpen(false);
       }
     };
-    const onDragEnd = () => clearGlobalDrag();
-    const onBlur = () => clearGlobalDrag();
-    const onVisibilityChange = () => {
-      if (document.hidden) clearGlobalDrag();
-    };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("dragend", onDragEnd);
-    window.addEventListener("blur", onBlur);
-    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("dragend", onDragEnd);
-      window.removeEventListener("blur", onBlur);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [clearGlobalDrag]);
+  }, []);
 
   const handleNewChat = () => {
     abortRef.current?.abort();
@@ -639,45 +624,30 @@ export default function LitGraphWorkspace() {
   const currentWsLabel =
     workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
 
-  // Keep handleIngestEvent referenced cleanly for Batch 6 drop-in
-  void handleIngestEvent;
-
   return (
-    <div
-      className="optical-canvas relative flex h-screen w-screen flex-col overflow-hidden"
-      onDragEnter={(e) => {
-        const hasFiles = Array.from(e.dataTransfer?.types ?? []).includes("Files");
-        if (!hasFiles) return;
-        e.preventDefault();
-        dragDepthRef.current += 1;
-        setGlobalDrag(true);
-      }}
-      onDragOver={(e) => {
-        const hasFiles = Array.from(e.dataTransfer?.types ?? []).includes("Files");
-        if (!hasFiles) return;
-        e.preventDefault();
-        setGlobalDrag(true);
-      }}
-      onDragLeave={(e) => {
-        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-        if (!e.relatedTarget || dragDepthRef.current === 0) {
-          clearGlobalDrag();
-        }
-      }}
-      onDragEnd={clearGlobalDrag}
-      onDrop={(e) => {
-        clearGlobalDrag();
-        if (!e.dataTransfer?.files?.length) return;
-        e.preventDefault();
-        const pdfs = Array.from(e.dataTransfer.files).filter((f) =>
-          f.name.toLowerCase().endsWith(".pdf")
-        );
-        if (pdfs.length) {
+    <div className="optical-canvas relative flex h-screen w-screen flex-col overflow-hidden">
+      {/* Gravitational Refraction Drop Field (window-level drag-and-drop) */}
+      <GravitationalDropField
+        onDropFiles={(pdfs) => {
           setQueuedFiles(pdfs);
           setLeftOpen(true);
-        }
-      }}
-    >
+        }}
+      />
+
+      {/* Telemetry-Driven Ingestion Motion Cinema */}
+      <IngestionCinema
+        active={ingestActive}
+        telemetry={ingestTelemetry}
+        lines={ingestLines}
+        modeLabel={status?.parser_mode ?? "local"}
+        deepScientific={deepScientific}
+        elapsedSec={ingestElapsedSec}
+        onDismiss={() => {
+          setIngestActive(false);
+          setIngestTelemetry({ papers: {} });
+          setIngestElapsedSec(null);
+        }}
+      />
       {/* Optical Aperture Cold-Boot Overlay */}
       <ApertureBoot
         apiOnline={apiOnline}
@@ -719,27 +689,6 @@ export default function LitGraphWorkspace() {
         queryTelemetry={queryTelemetry}
         ingestTelemetry={ingestTelemetry}
       />
-
-      {/* Global drag-and-drop overlay */}
-      <AnimatePresence>
-        {globalDrag && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#050609]/85"
-            onClick={clearGlobalDrag}
-          >
-            <div className="glass-surface pointer-events-none rounded-2xl border-dashed border-cyan-400/50 px-10 py-8 text-center">
-              <Upload className="mx-auto mb-2 h-8 w-8 text-cyan-300" />
-              <p className="text-sm font-medium text-white">Drop PDF(s) to queue for ingestion</p>
-              <p className="mt-1 text-xs text-zinc-400">
-                Opens Corpus Rail automatically · Esc to dismiss
-              </p>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Minimal Floating Glass Top Bar */}
       <header className="relative z-40 px-3 pt-2.5">
@@ -1078,6 +1027,29 @@ export default function LitGraphWorkspace() {
                 onClearChat={handleNewChat}
                 onRefreshAll={refreshAll}
                 onFinishBatch={handleFinishBatch}
+                deepScientific={deepScientific}
+                onIngestStart={() => {
+                  setIngestActive(true);
+                  setIngestLines([]);
+                  setIngestElapsedSec(null);
+                  setIngestTelemetry({ papers: {} });
+                }}
+                onIngestEvent={handleIngestEvent}
+                onIngestLine={(line) => setIngestLines((prev) => [...prev.slice(-120), line])}
+                onIngestDone={(done) => {
+                  setIngestActive(false);
+                  setIngestElapsedSec(done.elapsed_s);
+                  setIngestTelemetry((prev) => ({
+                    ...prev,
+                    phase: {
+                      type: "phase",
+                      phase: "complete",
+                      ts_ms: Date.now(),
+                      meta: { elapsed_s: done.elapsed_s, returncode: done.returncode },
+                    },
+                  }));
+                }}
+                onIngestError={() => setIngestActive(false)}
               />
 
               {/* Center Kinetic Query & Synthesis Stream */}

@@ -22,6 +22,8 @@ import {
   streamIngest,
   syncCache,
   type CorpusItem,
+  type IngestDoneEvent,
+  type IngestTypedEvent,
   type StatusResponse,
 } from "@/lib/api";
 
@@ -60,6 +62,12 @@ interface SidebarProps {
   onClearChat: () => void;
   onRefreshAll: () => Promise<void>;
   onFinishBatch: () => Promise<void>;
+  deepScientific?: boolean;
+  onIngestStart?: (files: File[]) => void;
+  onIngestEvent?: (ev: IngestTypedEvent) => void;
+  onIngestLine?: (line: string) => void;
+  onIngestDone?: (done: IngestDoneEvent) => void;
+  onIngestError?: (msg: string) => void;
 }
 
 export function Sidebar({
@@ -81,6 +89,12 @@ export function Sidebar({
   onClearChat,
   onRefreshAll,
   onFinishBatch,
+  deepScientific = false,
+  onIngestStart,
+  onIngestEvent,
+  onIngestLine,
+  onIngestDone,
+  onIngestError,
 }: SidebarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -129,7 +143,10 @@ export function Sidebar({
     if (!selectedFiles.length || ingesting) return;
     setIngesting(true);
     setLogsOpen(true);
-    setLogLines([`[+  0.00s] Uploading ${selectedFiles.length} PDF(s)...`]);
+    const startMsg = `[+  0.00s] Uploading ${selectedFiles.length} PDF(s)...`;
+    setLogLines([startMsg]);
+    onIngestStart?.(selectedFiles);
+    onIngestLine?.(startMsg);
 
     const form = new FormData();
     for (const f of selectedFiles) form.append("files", f);
@@ -138,23 +155,38 @@ export function Sidebar({
     form.append("ocr", String(useOcr));
     form.append("vram_swap", String(resolvedMode === "hybrid" ? vramSwap : false));
     form.append("keep_hybrid_warm", String(resolvedMode === "hybrid" ? keepHybridWarm : false));
+    form.append("deep_scientific", String(deepScientific));
     form.append("verbose", String(verboseLogs));
 
     try {
-      await streamIngest(form, {
-        onLog: (line) => setLogLines((prev) => [...prev.slice(-120), line]),
-        onDone: async (done) => {
-          setLogLines((prev) => [
-            ...prev,
-            `[done] rc=${done.returncode} elapsed=${done.elapsed_s}s corpus=${done.corpus.length}`,
-          ]);
-          setSelectedFiles([]);
-          await onRefreshAll();
+      await streamIngest(
+        form,
+        {
+          onLog: (line) => {
+            setLogLines((prev) => [...prev.slice(-120), line]);
+            onIngestLine?.(line);
+          },
+          onEvent: (ev) => onIngestEvent?.(ev),
+          onDone: async (done) => {
+            const doneLine = `[done] rc=${done.returncode} elapsed=${done.elapsed_s}s corpus=${done.corpus.length}`;
+            setLogLines((prev) => [...prev, doneLine]);
+            onIngestLine?.(doneLine);
+            onIngestDone?.(done);
+            setSelectedFiles([]);
+            await onRefreshAll();
+          },
+          onError: (msg) => {
+            setLogLines((prev) => [...prev, `[error] ${msg}`]);
+            onIngestError?.(msg);
+          },
         },
-        onError: (msg) => setLogLines((prev) => [...prev, `[error] ${msg}`]),
-      });
+        undefined,
+        { deep_scientific: deepScientific }
+      );
     } catch (err) {
-      setLogLines((prev) => [...prev, `[error] ${err instanceof Error ? err.message : String(err)}`]);
+      const msg = err instanceof Error ? err.message : String(err);
+      setLogLines((prev) => [...prev, `[error] ${msg}`]);
+      onIngestError?.(msg);
     } finally {
       setIngesting(false);
     }
