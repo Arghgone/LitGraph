@@ -12,6 +12,7 @@
   "dependencies": {
     "katex": "^0.19.1",
     "lucide-react": "^0.475.0",
+    "motion": "^15.0.3",
     "next": "^15.2.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.0.0",

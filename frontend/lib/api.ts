@@ -154,13 +154,18 @@ export interface LocateBBoxResponse {
   bbox: number[] | null;
   exact: boolean;
   page_no: number;
+  sub_bboxes?: number[][];
+  sub_bboxes_norm?: number[][];
+  matched_text?: string;
+  match_score?: number;
 }
 
 export function locatePdfSnippet(
   paperId: string,
   pageNo: number,
   snippet: string,
-  fallbackBbox?: number[] | null
+  fallbackBbox?: number[] | null,
+  opts?: { quote?: string; chunk_bbox?: string }
 ): Promise<LocateBBoxResponse> {
   return fetchJson<LocateBBoxResponse>(`/api/pdf/${encodeURIComponent(paperId)}/locate`, {
     method: "POST",
@@ -169,6 +174,8 @@ export function locatePdfSnippet(
       page_no: pageNo,
       snippet,
       fallback_bbox: fallbackBbox && fallbackBbox.length === 4 ? fallbackBbox : null,
+      quote: opts?.quote ?? null,
+      chunk_bbox: opts?.chunk_bbox ?? null,
     }),
   });
 }
@@ -182,9 +189,192 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export function getHealth(): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>("/api/health");
+}
+
 export function getStatus(): Promise<StatusResponse> {
   return fetchJson<StatusResponse>("/api/status");
 }
+
+// ---------------------------------------------------------------------------
+// v4 Workspaces
+// ---------------------------------------------------------------------------
+export interface WorkspaceInfo {
+  id: string;
+  name: string;
+  description: string;
+  active: boolean;
+  is_default: boolean;
+  paper_count: number;
+  created_at?: number;
+}
+
+export interface WorkspacesResponse {
+  active: string;
+  workspaces: WorkspaceInfo[];
+}
+
+export function listWorkspaces(): Promise<WorkspacesResponse> {
+  return fetchJson<WorkspacesResponse>("/api/workspaces");
+}
+
+export function createWorkspace(
+  name: string,
+  description = "",
+  switchTo = true
+): Promise<{ ok: boolean; workspace: WorkspaceInfo; active: string; workspaces: WorkspaceInfo[] }> {
+  return fetchJson("/api/workspaces", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, description, switch: switchTo }),
+  });
+}
+
+export function switchWorkspace(
+  id: string
+): Promise<{ ok: boolean; active: string; workspace: WorkspaceInfo; corpus_count: number }> {
+  return fetchJson(`/api/workspaces/${encodeURIComponent(id)}/switch`, { method: "POST" });
+}
+
+export function deleteWorkspace(
+  id: string
+): Promise<{ ok: boolean; deleted: string; active: string; switched_to_default: boolean; workspaces: WorkspaceInfo[] }> {
+  return fetchJson(`/api/workspaces/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------------------
+// v4 Exports (Matrix, BibTeX, Citation Audit)
+// ---------------------------------------------------------------------------
+export interface ExportMatrixOptions {
+  paper_ids?: string[] | null;
+  columns?: string[] | null;
+  format?: "markdown" | "csv" | "json";
+}
+
+export interface ExportMatrixResponse {
+  format: "markdown" | "csv" | "json";
+  content: string | Record<string, unknown>[];
+  paper_count: number;
+  columns: string[];
+}
+
+export function exportMatrix(opts: ExportMatrixOptions = {}): Promise<ExportMatrixResponse> {
+  return fetchJson<ExportMatrixResponse>("/api/export/matrix", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      paper_ids: opts.paper_ids ?? null,
+      columns: opts.columns ?? null,
+      format: opts.format ?? "markdown",
+    }),
+  });
+}
+
+export async function exportBibtex(paperIds?: string[]): Promise<string> {
+  const qs = paperIds && paperIds.length ? `?paper_ids=${encodeURIComponent(paperIds.join(","))}` : "";
+  const res = await fetch(`${getApiBase()}/api/export/bibtex${qs}`);
+  if (!res.ok) {
+    throw new Error(`${res.status} ${res.statusText}`);
+  }
+  return res.text();
+}
+
+export interface ExportAuditPayload {
+  query: string;
+  answer: string;
+  records: EvidenceRecord[];
+  format?: "markdown" | "json";
+}
+
+export interface ExportAuditResponse {
+  format: "markdown" | "json";
+  content?: string;
+  rows?: Record<string, unknown>[];
+  row_count?: number;
+  cited_count?: number;
+}
+
+export function exportAudit(payload: ExportAuditPayload): Promise<ExportAuditResponse> {
+  return fetchJson<ExportAuditResponse>("/api/export/audit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: payload.query,
+      answer: payload.answer,
+      records: payload.records,
+      format: payload.format ?? "markdown",
+    }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// v4 Typed Telemetry Contracts
+// ---------------------------------------------------------------------------
+export interface IngestPhaseEvent {
+  type: "phase";
+  phase: "preflight" | "odl_parse" | "ast_build" | "embed_index" | "llm_restore" | "complete";
+  ts_ms: number;
+  meta: Record<string, unknown>;
+}
+
+export interface PaperProgressEvent {
+  type: "paper_progress";
+  phase: "ast_build" | "embed_index" | "delta_skip";
+  paper_id: string;
+  completed: number;
+  total: number;
+  stats: {
+    chunks: number;
+    tables: number;
+    figures: number;
+    formulas: number;
+  };
+}
+
+export type IngestTypedEvent = IngestPhaseEvent | PaperProgressEvent;
+
+export interface QueryRouteEvent {
+  type: "query_route";
+  mode: string;
+  rewrite_from: string | null;
+  rewrite_to: string | null;
+  route_ms: number;
+}
+
+export interface RetrievalCandidatesEvent {
+  type: "retrieval_candidates";
+  candidates: { paper_id: string; page: number | null; score: number }[];
+  recall_ms: number;
+}
+
+export interface RerankSurvivorsEvent {
+  type: "rerank_survivors";
+  survivors: { paper_id: string; page: number | null; logit: number }[];
+  pruned_count: number;
+  top1_logit: number | null;
+  low_conf: boolean;
+  rerank_ms: number;
+}
+
+export interface LowConfidenceEvent {
+  type: "low_confidence";
+  reason: string;
+  top1_logit: number | null;
+}
+
+export interface AbstainEvent {
+  type: "abstain";
+  reason: string;
+  top1_logit: number | null;
+}
+
+export type ChatTelemetryEvent =
+  | QueryRouteEvent
+  | RetrievalCandidatesEvent
+  | RerankSurvivorsEvent
+  | LowConfidenceEvent
+  | AbstainEvent;
 
 export function getCorpus(): Promise<CorpusResponse> {
   return fetchJson<CorpusResponse>("/api/corpus");
@@ -299,6 +489,7 @@ export async function streamChat(
     onToken?: (text: string) => void;
     onDone?: (done: ChatDoneEvent) => void;
     onError?: (err: string) => void;
+    onTelemetry?: (ev: ChatTelemetryEvent) => void;
   },
   signal?: AbortSignal
 ): Promise<void> {
@@ -319,6 +510,16 @@ export async function streamChat(
     else if (event === "token" && handlers.onToken) handlers.onToken(String(obj.text ?? ""));
     else if (event === "done" && handlers.onDone) handlers.onDone(data as ChatDoneEvent);
     else if (event === "error" && handlers.onError) handlers.onError(String(obj.message ?? "Unknown error"));
+    else if (
+      handlers.onTelemetry &&
+      (event === "query_route" ||
+        event === "retrieval_candidates" ||
+        event === "rerank_survivors" ||
+        event === "low_confidence" ||
+        event === "abstain")
+    ) {
+      handlers.onTelemetry(data as ChatTelemetryEvent);
+    }
   });
 }
 
@@ -326,11 +527,20 @@ export async function streamIngest(
   formData: FormData,
   handlers: {
     onLog?: (line: string) => void;
+    onLine?: (line: string) => void;
+    onEvent?: (ev: IngestTypedEvent) => void;
     onDone?: (done: IngestDoneEvent) => void;
     onError?: (err: string) => void;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  opts?: { force?: boolean; deep_scientific?: boolean }
 ): Promise<void> {
+  if (opts?.force !== undefined && !formData.has("force")) {
+    formData.set("force", String(opts.force));
+  }
+  if (opts?.deep_scientific !== undefined && !formData.has("deep_scientific")) {
+    formData.set("deep_scientific", String(opts.deep_scientific));
+  }
   const res = await fetch(`${getApiBase()}/api/ingest/stream`, {
     method: "POST",
     body: formData,
@@ -342,8 +552,19 @@ export async function streamIngest(
   }
   await streamSSE(res, (event, data) => {
     const obj = (data ?? {}) as Record<string, unknown>;
-    if (event === "log" && handlers.onLog) handlers.onLog(String(obj.line ?? ""));
-    else if (event === "done" && handlers.onDone) handlers.onDone(data as IngestDoneEvent);
-    else if (event === "error" && handlers.onError) handlers.onError(String(obj.message ?? "Unknown error"));
+    if (event === "log") {
+      const line = String(obj.line ?? "");
+      if (handlers.onLog) handlers.onLog(line);
+      if (handlers.onLine) handlers.onLine(line);
+    } else if (event === "done" && handlers.onDone) {
+      handlers.onDone(data as IngestDoneEvent);
+    } else if (event === "error" && handlers.onError) {
+      handlers.onError(String(obj.message ?? "Unknown error"));
+    } else if (
+      handlers.onEvent &&
+      (obj.type === "phase" || obj.type === "paper_progress")
+    ) {
+      handlers.onEvent(obj as unknown as IngestTypedEvent);
+    }
   });
 }

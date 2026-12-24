@@ -1,33 +1,55 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
+  ChevronDown,
+  Command,
   Database,
   FileText,
+  FlaskConical,
   Flame,
+  Layers,
   MessageSquarePlus,
   Network,
-  Plus,
+  PanelLeft,
+  PanelRight,
   Sliders,
   Sparkles,
   Upload,
   X,
 } from "lucide-react";
 import {
+  createWorkspace,
+  exportBibtex,
+  exportMatrix,
   getCorpus,
+  getHealth,
   getStatus,
+  listWorkspaces,
   locatePdfSnippet,
   startLlm,
   stopHybrid,
   stopLlm,
   streamChat,
+  switchWorkspace,
+  type ChatTelemetryEvent,
   type CorpusItem,
   type EvidenceRecord,
+  type IngestTypedEvent,
   type StatusResponse,
+  type WorkspaceInfo,
 } from "@/lib/api";
+import { ApertureBoot } from "@/components/aperture-boot";
 import { ChatPanel, type ChatMessage } from "@/components/chat-panel";
+import { CommandPalette } from "@/components/command-palette";
 import { DiagnosticsModal } from "@/components/diagnostics-modal";
+import {
+  EngineeringDrawer,
+  type IngestTelemetryState,
+  type QueryTelemetryState,
+} from "@/components/engineering-drawer";
 import { GraphExplorer } from "@/components/graph-explorer";
 import { PdfInspector } from "@/components/pdf-inspector";
 import { Sidebar, type SavedSessionSummary, type TuningState } from "@/components/sidebar";
@@ -42,13 +64,38 @@ interface StoredSession {
   focusedPaperId: string | null;
 }
 
+function downloadText(filename: string, content: string, mime = "text/plain;charset=utf-8") {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default function LitGraphWorkspace() {
+  // Spatial layout & overlays
+  const [viewMode, setViewMode] = useState<"workbench" | "graph">("workbench");
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
-  const [rightTab, setRightTab] = useState<"pdf" | "graph">("pdf");
-  const [diagOpen, setDiagOpen] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [apertureForceOpen, setApertureForceOpen] = useState(false);
+  const [apiOnline, setApiOnline] = useState(false);
   const [llmBusy, setLlmBusy] = useState(false);
+
+  // Lifted v4 workspace & mode state (ready for Batches 6-8)
+  const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
+  const [activeWorkspace, setActiveWorkspace] = useState<string>("default");
+  const [deepScientific, setDeepScientific] = useState<boolean>(false);
+  const [queryTelemetry, setQueryTelemetry] = useState<QueryTelemetryState>({});
+  const [ingestTelemetry, setIngestTelemetry] = useState<IngestTelemetryState>({ papers: {} });
 
   const [globalDrag, setGlobalDrag] = useState(false);
   const dragDepthRef = useRef(0);
@@ -87,7 +134,7 @@ export default function LitGraphWorkspace() {
   const [activeSection, setActiveSection] = useState("");
   const [pageHits, setPageHits] = useState<EvidenceRecord[]>([]);
 
-  // Restore saved sessions from localStorage on mount
+  // Restore saved sessions from localStorage
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -104,7 +151,7 @@ export default function LitGraphWorkspace() {
     }
   }, []);
 
-  // Persist active chat thread to localStorage whenever messages settle
+  // Persist active chat thread whenever messages settle
   useEffect(() => {
     if (messages.length === 0) return;
     if (messages.some((m) => m.streaming)) return;
@@ -124,12 +171,139 @@ export default function LitGraphWorkspace() {
     });
   }, [messages, activeSessionId, focusedPaperId]);
 
+  const handleIngestEvent = useCallback((ev: IngestTypedEvent) => {
+    if (ev.type === "phase") {
+      setIngestTelemetry((prev) => ({
+        ...prev,
+        phase: ev,
+        papers: ev.phase === "preflight" ? {} : prev.papers,
+      }));
+    } else if (ev.type === "paper_progress") {
+      setIngestTelemetry((prev) => ({
+        ...prev,
+        papers: { ...prev.papers, [ev.paper_id]: ev },
+      }));
+    }
+  }, []);
+
+  const handleChatTelemetry = useCallback((ev: ChatTelemetryEvent) => {
+    setQueryTelemetry((prev) => {
+      if (ev.type === "query_route") return { route: ev };
+      if (ev.type === "retrieval_candidates") return { ...prev, candidates: ev };
+      if (ev.type === "rerank_survivors") return { ...prev, rerank: ev };
+      if (ev.type === "low_confidence") return { ...prev, lowConfidence: ev };
+      if (ev.type === "abstain") return { ...prev, abstain: ev };
+      return prev;
+    });
+  }, []);
+
+  const refreshWorkspaces = useCallback(async () => {
+    try {
+      const res = await listWorkspaces();
+      setActiveWorkspace(res.active);
+      setWorkspaces(res.workspaces);
+    } catch {
+      // Backend might still be booting
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const [hl, st, cp] = await Promise.all([getHealth().catch(() => ({ ok: false })), getStatus(), getCorpus()]);
+      setApiOnline(Boolean(hl.ok));
+      setStatus(st);
+      setCorpus((prev) => {
+        if (prev.length > 0 && cp.papers.length === prev.length + 1) {
+          const prevIds = new Set(prev.map((p) => p.paper_id));
+          const added = cp.papers.find((p) => !prevIds.has(p.paper_id));
+          if (added) setFocusedPaperId(added.paper_id);
+        }
+        return cp.papers;
+      });
+      setGraphRefresh((n) => n + 1);
+      setTuning((prev) =>
+        messages.length === 0
+          ? {
+              ...prev,
+              topK: st.defaults.top_k,
+              maxContextChars: st.defaults.max_context_chars,
+              rerank: st.defaults.reranker_enabled,
+              decompose: st.defaults.decompose_enabled,
+              disableThinking: st.defaults.disable_thinking,
+            }
+          : prev
+      );
+      void refreshWorkspaces();
+    } catch {
+      setApiOnline(false);
+    }
+  }, [messages.length, refreshWorkspaces]);
+
+  useEffect(() => {
+    void refreshAll();
+    const id = setInterval(() => {
+      void getStatus()
+        .then((st) => {
+          setApiOnline(true);
+          setStatus(st);
+        })
+        .catch(() => setApiOnline(false));
+    }, 10000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Global keyboard shortcuts (Ctrl+K palette, Ctrl+Shift+D engineering drawer, Esc)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        setWsMenuOpen(false);
+        setTuningOpen(false);
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        setDrawerOpen((v) => !v);
+        return;
+      }
+      if (e.key === "Escape") {
+        clearGlobalDrag();
+        setPaletteOpen(false);
+        setWsMenuOpen(false);
+        setTuningOpen(false);
+        setDiagOpen(false);
+        setDrawerOpen(false);
+        setLeftOpen(false);
+        setRightOpen(false);
+      }
+    };
+    const onDragEnd = () => clearGlobalDrag();
+    const onBlur = () => clearGlobalDrag();
+    const onVisibilityChange = () => {
+      if (document.hidden) clearGlobalDrag();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("dragend", onDragEnd);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("dragend", onDragEnd);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [clearGlobalDrag]);
+
   const handleNewChat = () => {
     abortRef.current?.abort();
     setActiveSessionId(`s-${Date.now()}`);
     setMessages([]);
     setInput("");
     setFocusedPaperId(null);
+    setQueryTelemetry({});
   };
 
   const handleSelectSession = (id: string) => {
@@ -152,9 +326,7 @@ export default function LitGraphWorkspace() {
       }
       return next;
     });
-    if (id === activeSessionId) {
-      handleNewChat();
-    }
+    if (id === activeSessionId) handleNewChat();
   };
 
   const sessionSummaries: SavedSessionSummary[] = sessions.map((s) => ({
@@ -164,75 +336,62 @@ export default function LitGraphWorkspace() {
     messageCount: s.messages.length,
   }));
 
-  const refreshAll = useCallback(async () => {
+  const handleSwitchWorkspace = async (id: string) => {
     try {
-      const [st, cp] = await Promise.all([getStatus(), getCorpus()]);
-      setStatus(st);
-      setCorpus((prev) => {
-        // Auto-focus a newly uploaded single PDF
-        if (prev.length > 0 && cp.papers.length === prev.length + 1) {
-          const prevIds = new Set(prev.map((p) => p.paper_id));
-          const added = cp.papers.find((p) => !prevIds.has(p.paper_id));
-          if (added) setFocusedPaperId(added.paper_id);
-        }
-        return cp.papers;
-      });
-      setGraphRefresh((n) => n + 1);
-      setTuning((prev) =>
-        messages.length === 0
-          ? {
-              ...prev,
-              topK: st.defaults.top_k,
-              maxContextChars: st.defaults.max_context_chars,
-              rerank: st.defaults.reranker_enabled,
-              decompose: st.defaults.decompose_enabled,
-              disableThinking: st.defaults.disable_thinking,
-            }
-          : prev
-      );
+      await switchWorkspace(id);
+      setActiveWorkspace(id);
+      setWsMenuOpen(false);
+      // Cleanly reset PDF inspection on workspace switch
+      setActivePaperId(null);
+      setFocusedPaperId(null);
+      setActiveBbox(null);
+      setActiveBboxes([]);
+      setActiveSection("");
+      setPageHits([]);
+      setRightOpen(false);
+      await refreshAll();
     } catch {
-      // Backend might still be booting
+      // ignore
     }
-  }, [messages.length]);
+  };
 
-  useEffect(() => {
-    void refreshAll();
-    const id = setInterval(() => {
-      void getStatus()
-        .then(setStatus)
-        .catch(() => {});
-    }, 10000);
-    return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const handleCreateWorkspace = async (name: string) => {
+    try {
+      const res = await createWorkspace(name, "", true);
+      setActiveWorkspace(res.active);
+      setWorkspaces(res.workspaces);
+      setActivePaperId(null);
+      setFocusedPaperId(null);
+      setActiveBbox(null);
+      setActiveBboxes([]);
+      setPageHits([]);
+      setRightOpen(false);
+      await refreshAll();
+    } catch {
+      // ignore
+    }
+  };
 
-  // Esc closes drawers, popovers & drag overlay back to pure 1-window chat view
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        clearGlobalDrag();
-        setLeftOpen(false);
-        setRightOpen(false);
-        setTuningOpen(false);
-        setDiagOpen(false);
-      }
-    };
-    const onDragEnd = () => clearGlobalDrag();
-    const onBlur = () => clearGlobalDrag();
-    const onVisibilityChange = () => {
-      if (document.hidden) clearGlobalDrag();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("dragend", onDragEnd);
-    window.addEventListener("blur", onBlur);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("dragend", onDragEnd);
-      window.removeEventListener("blur", onBlur);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [clearGlobalDrag]);
+  const handleExportMatrix = async (fmt: "markdown" | "csv") => {
+    try {
+      const res = await exportMatrix({ format: fmt });
+      const content = typeof res.content === "string" ? res.content : JSON.stringify(res.content, null, 2);
+      const ext = fmt === "csv" ? "csv" : "md";
+      const mime = fmt === "csv" ? "text/csv;charset=utf-8" : "text/markdown;charset=utf-8";
+      downloadText(`litgraph-matrix-${activeWorkspace}.${ext}`, content, mime);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleExportBibtex = async () => {
+    try {
+      const bib = await exportBibtex();
+      downloadText(`litgraph-${activeWorkspace}.bib`, bib, "application/x-bibtex;charset=utf-8");
+    } catch {
+      // ignore
+    }
+  };
 
   const openLeftDrawer = (open: boolean) => {
     setLeftOpen(open);
@@ -257,11 +416,10 @@ export default function LitGraphWorkspace() {
     snippet?: string
   ) => {
     if (!paperId || !paperId.toLowerCase().endsWith(".pdf")) {
-      setRightTab("graph");
-      openRightDrawer(true);
+      setViewMode("graph");
       return;
     }
-    setRightTab("pdf");
+    setViewMode("workbench");
     openRightDrawer(true);
     setActivePaperId(paperId);
     setActivePage(pageNo);
@@ -278,9 +436,15 @@ export default function LitGraphWorkspace() {
     if (siblingRecords) setPageHits(siblingRecords);
 
     if (snippet && snippet.trim().length >= 4) {
-      void locatePdfSnippet(paperId, pageNo, snippet, fallback)
+      void locatePdfSnippet(paperId, pageNo, snippet, fallback, {
+        quote: snippet,
+        chunk_bbox: fallback ? fallback.join(",") : undefined,
+      })
         .then((res) => {
-          if (res.bbox && res.bbox.length === 4) {
+          if (res.sub_bboxes && res.sub_bboxes.length > 0) {
+            setActiveBboxes(res.sub_bboxes);
+            setActiveBbox(res.sub_bboxes[0]);
+          } else if (res.bbox && res.bbox.length === 4) {
             setActiveBbox(res.bbox);
             setActiveBboxes([res.bbox]);
           }
@@ -293,7 +457,7 @@ export default function LitGraphWorkspace() {
 
   const handleSelectPaper = (paperId: string) => {
     if (!paperId || !paperId.toLowerCase().endsWith(".pdf")) return;
-    setRightTab("pdf");
+    setViewMode("workbench");
     openRightDrawer(true);
     setActivePaperId(paperId);
     setActivePage(1);
@@ -335,6 +499,7 @@ export default function LitGraphWorkspace() {
     };
 
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setQueryTelemetry({});
     setIsStreaming(true);
 
     const controller = new AbortController();
@@ -363,11 +528,11 @@ export default function LitGraphWorkspace() {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, statusText: msg } : m))
             ),
+          onTelemetry: handleChatTelemetry,
           onMeta: (meta) => {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, meta, statusText: undefined } : m))
             );
-            // Keep right drawer closed unless user clicks; cache first real PDF hit metadata only
             const firstPdfHit = meta.records.find(
               (r) => r.paper_id && r.paper_id.toLowerCase().endsWith(".pdf")
             );
@@ -389,7 +554,9 @@ export default function LitGraphWorkspace() {
             ),
           onDone: (done) => {
             setMessages((prev) => {
-              const next = prev.map((m) => (m.id === assistantId ? { ...m, done, streaming: false } : m));
+              const next = prev.map((m) =>
+                m.id === assistantId ? { ...m, done, streaming: false } : m
+              );
               const finished = next.find((m) => m.id === assistantId);
               const ans = finished?.content || "";
               const recs = finished?.meta?.records || [];
@@ -402,9 +569,17 @@ export default function LitGraphWorkspace() {
                   (r) => r.paper_id?.toLowerCase() === pid.toLowerCase() && r.page_no === pno
                 );
                 if (snip.length >= 6) {
-                  void locatePdfSnippet(matched?.paper_id ?? pid, pno, snip, matched?.bbox ?? null)
+                  void locatePdfSnippet(matched?.paper_id ?? pid, pno, snip, matched?.bbox ?? null, {
+                    quote: snip,
+                    chunk_bbox: matched?.bbox?.length === 4 ? matched.bbox.join(",") : undefined,
+                  })
                     .then((res) => {
-                      if (res.bbox && res.bbox.length === 4) {
+                      if (res.sub_bboxes && res.sub_bboxes.length > 0) {
+                        setActivePaperId(matched?.paper_id ?? pid);
+                        setActivePage(pno);
+                        setActiveBbox(res.sub_bboxes[0]);
+                        setActiveBboxes(res.sub_bboxes);
+                      } else if (res.bbox && res.bbox.length === 4) {
                         setActivePaperId(matched?.paper_id ?? pid);
                         setActivePage(pno);
                         setActiveBbox(res.bbox);
@@ -461,9 +636,15 @@ export default function LitGraphWorkspace() {
     abortRef.current?.abort();
   };
 
+  const currentWsLabel =
+    workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
+
+  // Keep handleIngestEvent referenced cleanly for Batch 6 drop-in
+  void handleIngestEvent;
+
   return (
     <div
-      className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090b10]"
+      className="optical-canvas relative flex h-screen w-screen flex-col overflow-hidden"
       onDragEnter={(e) => {
         const hasFiles = Array.from(e.dataTransfer?.types ?? []).includes("Files");
         if (!hasFiles) return;
@@ -483,9 +664,7 @@ export default function LitGraphWorkspace() {
           clearGlobalDrag();
         }
       }}
-      onDragEnd={() => {
-        clearGlobalDrag();
-      }}
+      onDragEnd={clearGlobalDrag}
       onDrop={(e) => {
         clearGlobalDrag();
         if (!e.dataTransfer?.files?.length) return;
@@ -499,136 +678,268 @@ export default function LitGraphWorkspace() {
         }
       }}
     >
+      {/* Optical Aperture Cold-Boot Overlay */}
+      <ApertureBoot
+        apiOnline={apiOnline}
+        status={status}
+        forceOpen={apertureForceOpen}
+        onDismiss={() => setApertureForceOpen(false)}
+      />
+
+      {/* Command Palette (Ctrl+K) */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        workspaces={workspaces}
+        activeWorkspace={activeWorkspace}
+        corpus={corpus}
+        llmOnline={Boolean(status?.llm_online)}
+        deepScientific={deepScientific}
+        onSwitchWorkspace={handleSwitchWorkspace}
+        onCreateWorkspace={handleCreateWorkspace}
+        onExportMatrix={handleExportMatrix}
+        onExportBibtex={handleExportBibtex}
+        onToggleLeft={() => openLeftDrawer(!leftOpen)}
+        onToggleRight={() => openRightDrawer(!rightOpen)}
+        onToggleGraphView={() => setViewMode((v) => (v === "graph" ? "workbench" : "graph"))}
+        onToggleDeepScientific={() => setDeepScientific((v) => !v)}
+        onToggleEngineering={() => setDrawerOpen((v) => !v)}
+        onReplayBoot={() => setApertureForceOpen(true)}
+        onToggleLlm={handleToggleLlm}
+        onOpenPaper={handleSelectPaper}
+      />
+
+      {/* Hidden Engineering Inspector Drawer (Ctrl+Shift+D) */}
+      <EngineeringDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        activeWorkspace={activeWorkspace}
+        deepScientific={deepScientific}
+        status={status}
+        queryTelemetry={queryTelemetry}
+        ingestTelemetry={ingestTelemetry}
+      />
+
       {/* Global drag-and-drop overlay */}
-      {globalDrag && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#090b10]/85 backdrop-blur-sm"
-          onClick={clearGlobalDrag}
-        >
-          <div className="pointer-events-none rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-500/10 px-10 py-8 text-center">
-            <Upload className="mx-auto mb-2 h-8 w-8 text-cyan-300" />
-            <p className="text-sm font-semibold text-white">Drop PDF(s) to queue for ingestion</p>
-            <p className="mt-1 text-xs text-zinc-400">Opens Library drawer automatically · Click or press Esc to dismiss</p>
-          </div>
-        </div>
-      )}
-
-      {/* Slim Top Header Bar */}
-      <header className="relative z-40 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#11151f]/90 px-4 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/20 ring-1 ring-indigo-400/35">
-            <Sparkles className="h-3.5 w-3.5 text-indigo-300" />
-          </div>
-          <span className="text-sm font-semibold tracking-tight text-white">LitGraph</span>
-
-          <span className="mx-1 h-4 w-px bg-white/10" />
-
-          <button
-            onClick={() => openLeftDrawer(!leftOpen)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium ring-1 transition ${
-              leftOpen
-                ? "bg-indigo-500/20 text-indigo-200 ring-indigo-400/35"
-                : "bg-white/5 text-zinc-300 ring-white/10 hover:bg-white/10"
-            }`}
+      <AnimatePresence>
+        {globalDrag && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#050609]/85"
+            onClick={clearGlobalDrag}
           >
-            <Database className="h-3.5 w-3.5 text-emerald-400" />
-            Library ({corpus.length})
-          </button>
+            <div className="glass-surface pointer-events-none rounded-2xl border-dashed border-cyan-400/50 px-10 py-8 text-center">
+              <Upload className="mx-auto mb-2 h-8 w-8 text-cyan-300" />
+              <p className="text-sm font-medium text-white">Drop PDF(s) to queue for ingestion</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                Opens Corpus Rail automatically · Esc to dismiss
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          <button
-            onClick={() => openLeftDrawer(true)}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-xs font-medium text-zinc-200 ring-1 ring-white/10 transition hover:bg-white/10"
-            title="Upload PDF"
-          >
-            <Plus className="h-3.5 w-3.5 text-cyan-400" />
-            PDF
-          </button>
+      {/* Minimal Floating Glass Top Bar */}
+      <header className="relative z-40 px-3 pt-2.5">
+        <div className="glass-surface flex h-11 items-center justify-between gap-2 rounded-2xl px-3">
+          {/* Left: Wordmark + Workspace Switcher + Pane Toggle */}
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-cyan-400/15 ring-1 ring-cyan-300/30">
+              <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+            </div>
+            <span className="text-sm font-semibold tracking-tight text-white">LitGraph</span>
 
-          <button
-            onClick={handleNewChat}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-xs font-medium text-zinc-200 ring-1 ring-white/10 transition hover:bg-white/10"
-            title="Start a new chat thread"
-          >
-            <MessageSquarePlus className="h-3.5 w-3.5 text-indigo-300" />
-            New Chat
-          </button>
-        </div>
+            <span className="mx-0.5 h-3.5 w-px bg-white/10" />
 
-        <div className="flex items-center gap-2 text-[11px]">
-          {status?.hybrid_warm_online && (
+            {/* Workspace Switcher Pill */}
+            <div className="relative">
+              <button
+                onClick={() => setWsMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 ring-1 ring-white/[0.08] transition hover:bg-white/[0.08]"
+              >
+                <Layers className="h-3 w-3 text-cyan-300" />
+                <span className="max-w-[120px] truncate">{currentWsLabel}</span>
+                <ChevronDown className="h-3 w-3 text-zinc-500" />
+              </button>
+              {wsMenuOpen && (
+                <div className="glass-surface absolute left-0 top-9 z-50 w-56 rounded-xl p-1.5 text-xs">
+                  {workspaces.map((ws) => (
+                    <button
+                      key={ws.id}
+                      onClick={() => void handleSwitchWorkspace(ws.id)}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                        ws.id === activeWorkspace
+                          ? "bg-cyan-400/15 text-cyan-200"
+                          : "text-zinc-300 hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <span className="truncate">{ws.name}</span>
+                      <span className="font-mono text-[10px] text-zinc-500">{ws.paper_count}</span>
+                    </button>
+                  ))}
+                  <div className="my-1 h-px bg-white/[0.08]" />
+                  <button
+                    onClick={() => {
+                      setWsMenuOpen(false);
+                      setPaletteOpen(true);
+                    }}
+                    className="w-full rounded-lg px-2.5 py-1.5 text-left text-[11px] text-indigo-300 hover:bg-white/[0.06]"
+                  >
+                    + Manage via Ctrl+K...
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
-              onClick={() => void handleFinishBatch()}
-              className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/35 hover:bg-amber-500/30"
-              title="Stop warm HybridServer and reload LLM"
-            >
-              <Flame className="h-3 w-3" />
-              Warm Hybrid
-            </button>
-          )}
-
-          {/* Clickable Sleep/Wake LLM pill */}
-          <button
-            onClick={() => void handleToggleLlm()}
-            disabled={llmBusy}
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium ring-1 transition disabled:opacity-50 ${
-              status?.llm_online
-                ? "bg-emerald-500/15 text-emerald-200 ring-emerald-400/30 hover:bg-emerald-500/25"
-                : "bg-white/5 text-zinc-300 ring-white/10 hover:bg-white/10"
-            }`}
-            title={
-              status?.llm_online
-                ? "Click to sleep LLM and free VRAM immediately"
-                : "LLM is sleeping (lazy-loads on prompt). Click to wake now."
-            }
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                status?.llm_online ? "bg-emerald-400" : "bg-zinc-500"
+              onClick={() => openLeftDrawer(!leftOpen)}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium ring-1 transition ${
+                leftOpen
+                  ? "bg-white/[0.09] text-white ring-white/20"
+                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
               }`}
-            />
-            {llmBusy ? "..." : status?.llm_online ? "LLM: Online" : "LLM: Sleeping"}
-          </button>
+              title="Toggle Corpus Rail"
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{corpus.length}</span>
+            </button>
 
-          <button
-            onClick={() => {
-              const nextOpen = rightTab === "graph" ? !rightOpen : true;
-              setRightTab("graph");
-              openRightDrawer(nextOpen);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium ring-1 transition ${
-              rightOpen && rightTab === "graph"
-                ? "bg-cyan-500/20 text-cyan-200 ring-cyan-400/35"
-                : "bg-white/5 text-zinc-200 ring-white/10 hover:bg-white/10"
-            }`}
-          >
-            <Network className="h-3.5 w-3.5 text-cyan-400" />
-            Graph
-          </button>
+            <button
+              onClick={handleNewChat}
+              className="inline-flex items-center gap-1 rounded-full bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-300 ring-1 ring-white/[0.07] transition hover:bg-white/[0.08]"
+              title="New Chat"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 text-indigo-300" />
+            </button>
+          </div>
 
-          <button
-            onClick={() => setTuningOpen((v) => !v)}
-            className={`rounded-lg p-1.5 ring-1 transition ${
-              tuningOpen
-                ? "bg-indigo-500/20 text-indigo-200 ring-indigo-400/35"
-                : "bg-white/5 text-zinc-300 ring-white/10 hover:bg-white/10"
-            }`}
-            title="Retrieval & LLM Tuning"
-          >
-            <Sliders className="h-3.5 w-3.5" />
-          </button>
+          {/* Center: Segmented View Mode Pill + Command Palette Trigger */}
+          <div className="hidden items-center gap-2 md:flex">
+            <div className="flex items-center rounded-full bg-black/35 p-0.5 ring-1 ring-white/[0.08]">
+              <button
+                onClick={() => setViewMode("workbench")}
+                className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                  viewMode === "workbench"
+                    ? "bg-white/[0.11] text-white shadow-sm"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Workbench
+              </button>
+              <button
+                onClick={() => setViewMode("graph")}
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                  viewMode === "graph"
+                    ? "bg-cyan-400/20 text-cyan-200"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Network className="h-3 w-3" />
+                Graph
+              </button>
+            </div>
 
-          <button
-            onClick={() => setDiagOpen(true)}
-            className="rounded-lg bg-white/5 p-1.5 text-zinc-300 ring-1 ring-white/10 transition hover:bg-white/10"
-            title="Diagnostics & Telemetry"
-          >
-            <Activity className="h-3.5 w-3.5 text-cyan-400" />
-          </button>
+            <button
+              onClick={() => setPaletteOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full bg-white/[0.03] px-3 py-1 text-[11px] text-zinc-400 ring-1 ring-white/[0.07] transition hover:bg-white/[0.07] hover:text-zinc-200"
+            >
+              <Command className="h-3 w-3" />
+              <span>Command</span>
+              <kbd className="font-mono text-[9px] text-zinc-500">Ctrl+K</kbd>
+            </button>
+          </div>
+
+          {/* Right: Deep Sci indicator, LLM Pill, Telemetry Pill, Right Toggle */}
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {status?.hybrid_warm_online && (
+              <button
+                onClick={() => void handleFinishBatch()}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-1 text-[10px] font-medium text-amber-200 ring-1 ring-amber-300/30 hover:bg-amber-400/25"
+                title="Stop warm HybridServer and reload LLM"
+              >
+                <Flame className="h-3 w-3" />
+                Warm
+              </button>
+            )}
+
+            <button
+              onClick={() => setDeepScientific((v) => !v)}
+              className={`rounded-full p-1.5 ring-1 transition ${
+                deepScientific
+                  ? "bg-amber-400/15 text-amber-300 ring-amber-300/35"
+                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
+              }`}
+              title={deepScientific ? "Deep Scientific Mode ON" : "Enable Deep Scientific Mode"}
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={() => void handleToggleLlm()}
+              disabled={llmBusy}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium ring-1 transition disabled:opacity-50 ${
+                status?.llm_online
+                  ? "bg-cyan-400/12 text-cyan-200 ring-cyan-300/25 hover:bg-cyan-400/20"
+                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
+              }`}
+              title={status?.llm_online ? "Click to sleep LLM" : "Click to wake LLM"}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  status?.llm_online ? "bg-cyan-300" : "bg-zinc-600"
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {llmBusy ? "..." : status?.llm_online ? "LLM" : "Sleep"}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setDrawerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-1 ring-1 transition ${
+                drawerOpen
+                  ? "bg-cyan-400/15 text-cyan-200 ring-cyan-300/30"
+                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
+              }`}
+              title="Engineering Inspector (Ctrl+Shift+D)"
+            >
+              <Activity className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={() => setTuningOpen((v) => !v)}
+              className={`rounded-full p-1.5 ring-1 transition ${
+                tuningOpen
+                  ? "bg-indigo-400/20 text-indigo-200 ring-indigo-300/35"
+                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
+              }`}
+              title="Retrieval & LLM Tuning"
+            >
+              <Sliders className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={() => {
+                setViewMode("workbench");
+                openRightDrawer(!rightOpen);
+              }}
+              className={`rounded-full p-1.5 ring-1 transition ${
+                rightOpen && viewMode === "workbench"
+                  ? "bg-white/[0.09] text-white ring-white/20"
+                  : "bg-white/[0.03] text-zinc-400 ring-white/[0.07] hover:text-zinc-200"
+              }`}
+              title="Toggle PDF Reader"
+            >
+              <PanelRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Compact Tuning Popover */}
         {tuningOpen && (
-          <div className="absolute right-4 top-14 z-50 w-72 space-y-3 rounded-xl border border-white/10 bg-[#11151f]/98 p-4 text-xs text-zinc-200 shadow-2xl backdrop-blur-xl">
+          <div className="glass-surface absolute right-3 top-14 z-50 w-72 space-y-3 rounded-2xl p-4 text-xs text-zinc-200">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-white">Retrieval &amp; LLM Tuning</span>
               <button onClick={() => setTuningOpen(false)} className="text-zinc-400 hover:text-white">
@@ -646,7 +957,7 @@ export default function LitGraphWorkspace() {
                 max={12}
                 value={tuning.topK}
                 onChange={(e) => setTuning({ ...tuning, topK: Number(e.target.value) })}
-                className="w-full accent-indigo-500"
+                className="w-full accent-cyan-400"
               />
             </div>
             <div>
@@ -661,7 +972,7 @@ export default function LitGraphWorkspace() {
                 step={500}
                 value={tuning.maxContextChars}
                 onChange={(e) => setTuning({ ...tuning, maxContextChars: Number(e.target.value) })}
-                className="w-full accent-indigo-500"
+                className="w-full accent-cyan-400"
               />
             </div>
             <div>
@@ -676,7 +987,7 @@ export default function LitGraphWorkspace() {
                 step={0.05}
                 value={tuning.temperature}
                 onChange={(e) => setTuning({ ...tuning, temperature: Number(e.target.value) })}
-                className="w-full accent-indigo-500"
+                className="w-full accent-cyan-400"
               />
             </div>
             <label className="flex items-center justify-between">
@@ -685,7 +996,7 @@ export default function LitGraphWorkspace() {
                 type="checkbox"
                 checked={tuning.rerank}
                 onChange={(e) => setTuning({ ...tuning, rerank: e.target.checked })}
-                className="accent-indigo-500"
+                className="accent-cyan-400"
               />
             </label>
             <label className="flex items-center justify-between">
@@ -694,7 +1005,7 @@ export default function LitGraphWorkspace() {
                 type="checkbox"
                 checked={tuning.decompose}
                 onChange={(e) => setTuning({ ...tuning, decompose: e.target.checked })}
-                className="accent-indigo-500"
+                className="accent-cyan-400"
               />
             </label>
             <label className="flex items-center justify-between">
@@ -703,126 +1014,139 @@ export default function LitGraphWorkspace() {
                 type="checkbox"
                 checked={tuning.disableThinking}
                 onChange={(e) => setTuning({ ...tuning, disableThinking: e.target.checked })}
-                className="accent-indigo-500"
+                className="accent-cyan-400"
               />
             </label>
           </div>
         )}
       </header>
 
-      {/* Main 1-Window Non-Overlapping Flex Workspace */}
-      <main className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar
-          open={leftOpen}
-          onClose={() => setLeftOpen(false)}
-          status={status}
-          corpus={corpus}
-          activePaperId={activePaperId}
-          queuedFiles={queuedFiles}
-          onConsumeQueuedFiles={() => setQueuedFiles([])}
-          sessions={sessionSummaries}
-          activeSessionId={activeSessionId}
-          onSelectSession={handleSelectSession}
-          onDeleteSession={handleDeleteSession}
-          tuning={tuning}
-          onTuningChange={setTuning}
-          onSelectPaper={handleSelectPaper}
-          onPaperDeleted={(pid) => {
-            if (focusedPaperId === pid) setFocusedPaperId(null);
-            if (activePaperId === pid) {
-              setActivePaperId(null);
-              setActiveBbox(null);
-              setActiveBboxes([]);
-            }
-          }}
-          onClearChat={handleNewChat}
-          onRefreshAll={refreshAll}
-          onFinishBatch={handleFinishBatch}
-        />
-
-        <div className="flex h-full min-w-[360px] flex-1 flex-col overflow-hidden">
-          <ChatPanel
-            messages={messages}
-            input={input}
-            isStreaming={isStreaming}
-            centered={!leftOpen && !rightOpen}
-            corpusCount={corpus.length}
-            corpusItems={corpus}
-            focusedPaperId={focusedPaperId}
-            onClearFocus={() => setFocusedPaperId(null)}
-            onInputChange={setInput}
-            onSend={() => void handleSend()}
-            onStop={handleStop}
-            onOpenCitation={handleOpenCitation}
-          />
-        </div>
-
-        {/* Right In-Flow Inspector Panel (PDF / Graph) */}
-        {rightOpen && (
-          <section className="flex h-full w-[46%] min-w-[400px] max-w-[680px] shrink-0 flex-col overflow-hidden border-l border-white/10 bg-[#11151f]/90 backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-white/10 bg-black/25 px-3 py-2">
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => setRightTab("pdf")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    rightTab === "pdf"
-                      ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/35"
-                      : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-                  }`}
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  PDF Inspector
-                </button>
-                <button
-                  onClick={() => setRightTab("graph")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    rightTab === "graph"
-                      ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/35"
-                      : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-                  }`}
-                >
-                  <Network className="h-3.5 w-3.5" />
-                  Knowledge Graph
-                </button>
-              </div>
-              <button
-                onClick={() => setRightOpen(false)}
-                className="rounded-md p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-                title="Close drawer (Esc)"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="min-h-0 flex-1">
-              {rightTab === "pdf" ? (
-                <PdfInspector
-                  paperId={activePaperId}
-                  pageNo={activePage}
-                  activeBbox={activeBbox}
-                  activeBboxes={activeBboxes}
-                  activeSection={activeSection}
-                  pageHits={pageHits}
-                  onPageChange={setActivePage}
-                  onFocusHit={(hit) =>
-                    handleOpenCitation(hit.paper_id, hit.page_no, hit.bbox, hit.section, pageHits)
+      {/* Main Spatial Canvas */}
+      <main className="relative flex min-h-0 flex-1 overflow-hidden p-2.5">
+        <AnimatePresence mode="wait">
+          {viewMode === "graph" ? (
+            <motion.section
+              key="view-graph"
+              initial={{ opacity: 0, scale: 0.985 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.985 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="glass-surface flex h-full w-full flex-col overflow-hidden rounded-2xl"
+            >
+              <GraphExplorer
+                refreshToken={graphRefresh}
+                onOpenPdf={(pid) => handleSelectPaper(pid)}
+                onPrefillQuery={(q) => {
+                  setInput(q);
+                  setViewMode("workbench");
+                }}
+              />
+            </motion.section>
+          ) : (
+            <motion.div
+              key="view-workbench"
+              initial={{ opacity: 0, scale: 0.99 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.99 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="flex h-full w-full min-h-0 gap-2.5 overflow-hidden"
+            >
+              {/* Left Corpus & Minimap Rail */}
+              <Sidebar
+                open={leftOpen}
+                onClose={() => setLeftOpen(false)}
+                status={status}
+                corpus={corpus}
+                activePaperId={activePaperId}
+                queuedFiles={queuedFiles}
+                onConsumeQueuedFiles={() => setQueuedFiles([])}
+                sessions={sessionSummaries}
+                activeSessionId={activeSessionId}
+                onSelectSession={handleSelectSession}
+                onDeleteSession={handleDeleteSession}
+                tuning={tuning}
+                onTuningChange={setTuning}
+                onSelectPaper={handleSelectPaper}
+                onPaperDeleted={(pid) => {
+                  if (focusedPaperId === pid) setFocusedPaperId(null);
+                  if (activePaperId === pid) {
+                    setActivePaperId(null);
+                    setActiveBbox(null);
+                    setActiveBboxes([]);
                   }
+                }}
+                onClearChat={handleNewChat}
+                onRefreshAll={refreshAll}
+                onFinishBatch={handleFinishBatch}
+              />
+
+              {/* Center Kinetic Query & Synthesis Stream */}
+              <div className="glass-surface flex h-full min-w-[360px] flex-1 flex-col overflow-hidden rounded-2xl">
+                <ChatPanel
+                  messages={messages}
+                  input={input}
+                  isStreaming={isStreaming}
+                  centered={!leftOpen && !rightOpen}
+                  corpusCount={corpus.length}
+                  corpusItems={corpus}
+                  focusedPaperId={focusedPaperId}
+                  onClearFocus={() => setFocusedPaperId(null)}
+                  onInputChange={setInput}
+                  onSend={() => void handleSend()}
+                  onStop={handleStop}
+                  onOpenCitation={handleOpenCitation}
                 />
-              ) : (
-                <GraphExplorer
-                  refreshToken={graphRefresh}
-                  onOpenPdf={(pid) => handleSelectPaper(pid)}
-                  onPrefillQuery={(q) => {
-                    setInput(q);
-                    setRightOpen(false);
-                  }}
-                />
+              </div>
+
+              {/* Right Interactive BBox PDF Reader */}
+              {rightOpen && (
+                <section className="glass-surface flex h-full w-[45%] min-w-[380px] max-w-[680px] shrink-0 flex-col overflow-hidden rounded-2xl">
+                  <div className="flex items-center justify-between border-b border-white/[0.08] bg-black/25 px-3 py-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
+                      <FileText className="h-3.5 w-3.5 text-cyan-300" />
+                      <span>PDF Inspector</span>
+                      {activePaperId && (
+                        <span className="max-w-[180px] truncate font-mono text-[10px] text-zinc-500">
+                          {activePaperId}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => setRightOpen(false)}
+                      className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                      title="Close PDF Reader (Esc)"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    <PdfInspector
+                      paperId={activePaperId}
+                      pageNo={activePage}
+                      activeBbox={activeBbox}
+                      activeBboxes={activeBboxes}
+                      activeSection={activeSection}
+                      pageHits={pageHits}
+                      onPageChange={setActivePage}
+                      onFocusHit={(hit) =>
+                        handleOpenCitation(
+                          hit.paper_id,
+                          hit.page_no,
+                          hit.bbox,
+                          hit.section,
+                          pageHits
+                        )
+                      }
+                    />
+                  </div>
+                </section>
               )}
-            </div>
-          </section>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
+      {/* Legacy Diagnostics Modal kept accessible */}
       <DiagnosticsModal open={diagOpen} onClose={() => setDiagOpen(false)} />
     </div>
   );
