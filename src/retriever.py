@@ -10,9 +10,10 @@ from pathlib import Path
 
 from src.config import get_settings
 from src.decomposer import decompose_query
-from src.graph import GraphBackend, STOPWORDS, _embedder, connect_backend, embed_texts, tokenize
-from src.reranker import LitGraphReranker
-from src.server_manager import is_server_online
+from src.graph import GraphBackend, STOPWORDS, connect_backend, embed_texts, tokenize
+from src.indexer import get_embedder
+from src.reranker import LitGraphReranker, get_reranker
+from src.server_manager import get_active_model_id, is_server_online
 from src.telemetry import log_event
 
 GLOBAL_PATTERNS = [
@@ -200,7 +201,7 @@ def _rewrite_query_with_history(
         client = OpenAI(base_url=s.llm_base_url, api_key="llama-server", timeout=3.0)
         transcript = "\n".join(f"{m['role']}: {m['content']}" for m in recent)
         resp = client.chat.completions.create(
-            model=s.llm_model_name,
+            model=get_active_model_id(),
             temperature=0.0,
             max_tokens=120,
             messages=[
@@ -327,10 +328,16 @@ def route_query(
 
 
 class LitGraphRetriever:
-    def __init__(self, backend: GraphBackend | None = None, reranker: LitGraphReranker | None = None):
+    def __init__(
+        self,
+        backend: GraphBackend | None = None,
+        reranker: LitGraphReranker | None = None,
+        *,
+        embedder=None,
+    ):
         self.backend = backend or connect_backend()
-        self.embedder = _embedder()
-        self.reranker = reranker or LitGraphReranker()
+        self.embedder = embedder if embedder is not None else get_embedder(provider_mode="cpu")
+        self.reranker = reranker or get_reranker()
 
     @property
     def store_name(self) -> str:

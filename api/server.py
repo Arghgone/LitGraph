@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -32,15 +31,19 @@ from src.hybrid_manager import (
     start_hybrid_server,
     stop_hybrid_server,
 )
-from src.indexer import Neo4jIndexer
+from src.indexer import Neo4jIndexer, get_embedder
+from src.ingest import run_ingest_pipeline
 from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
+from src.reranker import get_reranker
 from src.retriever import LitGraphRetriever
 from src.server_manager import (
+    choose_ingest_vram_tier,
     disable_ecoqos_and_set_normal_priority,
     evict_for_ingestion,
-    hidden_subprocess_kwargs,
+    get_gpu_vram_info,
     is_server_online,
     resume_after_ingestion,
+    router_mode_enabled,
     should_keep_llm_warm_after_upload,
     start_llm_server,
     stop_llm_server,
@@ -159,10 +162,37 @@ async def lifespan(_app: FastAPI):
     state.synthesizer = LitGraphSynthesizer()
     state.last_activity = time.monotonic()
     watchdog = asyncio.create_task(_llm_idle_watchdog())
+
+    def _warmup_workers() -> None:
+        wt0 = time.perf_counter()
+        try:
+            # Query embedder is already cached on CPU via LitGraphRetriever; warm cross-encoder reranker
+            get_embedder(provider_mode="cpu")
+            reranker = get_reranker()
+            warmed_ce = reranker.warm()
+            log_event(
+                "api.warmup",
+                "ok",
+                reranker_warmed=warmed_ce,
+                reranker_enabled=reranker.enabled,
+                router_mode=router_mode_enabled(),
+                vram=get_gpu_vram_info(),
+                elapsed_ms=round((time.perf_counter() - wt0) * 1000, 1),
+            )
+        except Exception as exc:
+            log_event(
+                "api.warmup",
+                "error",
+                error=f"{type(exc).__name__}: {exc}",
+                status="warn",
+            )
+
+    threading.Thread(target=_warmup_workers, daemon=True, name="litgraph-warmup").start()
     log_event(
         "api.startup",
         "ok",
         backend=state.retriever.store_name,
+        router_mode=router_mode_enabled(),
         elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
     )
     try:
@@ -790,7 +820,14 @@ async def ingest_stream(
     if resolved_mode not in {"local", "hybrid", "pymupdf"}:
         raise HTTPException(status_code=400, detail=f"Invalid parser mode: {mode}")
 
-    should_swap = (settings.vram_swap and resolved_mode == "hybrid") if vram_swap is None else (vram_swap and resolved_mode == "hybrid")
+    vram_decision = choose_ingest_vram_tier(resolved_mode)
+    tier = str(vram_decision["tier"])
+    provider_mode = str(vram_decision["provider_mode"])
+    gpu_mem_limit = vram_decision["gpu_mem_limit"]
+    if vram_swap is None:
+        should_swap = bool(vram_decision["evict_llm"]) and settings.vram_swap
+    else:
+        should_swap = bool(vram_swap) and (resolved_mode == "hybrid")
 
     run_id = new_run_id("upload")
     set_run_id(run_id)
@@ -816,9 +853,21 @@ async def ingest_stream(
                 hybrid_mode=hybrid_mode,
                 ocr=ocr,
                 vram_swap=should_swap,
+                vram_tier=tier,
+                vram_reason=vram_decision.get("reason"),
+                vram_free_mb=vram_decision.get("free_mb"),
                 keep_hybrid_warm=keep_hybrid_warm,
+                in_process=True,
             )
-            yield _sse("log", {"line": _stamp(f"Run ID: {run_id} | mode={resolved_mode} | swap={should_swap} | warm={keep_hybrid_warm}")})
+            yield _sse(
+                "log",
+                {
+                    "line": _stamp(
+                        f"Run ID: {run_id} | mode={resolved_mode} | tier={tier} "
+                        f"| free_vram={vram_decision.get('free_mb')}MB | swap={should_swap} | warm={keep_hybrid_warm}"
+                    )
+                },
+            )
 
             did_evict = False
             if should_swap or (resolved_mode == "hybrid" and keep_hybrid_warm):
@@ -826,9 +875,14 @@ async def ingest_stream(
                     state.gpu_state = GpuState.SWAPPING_HYBRID
                     state.gpu_error = None
                     if should_swap:
-                        yield _sse("log", {"line": _stamp("Evicting llama-server from VRAM...")})
+                        action_label = (
+                            "Unloading LLM model via router mode..."
+                            if router_mode_enabled()
+                            else "Evicting llama-server from VRAM..."
+                        )
+                        yield _sse("log", {"line": _stamp(action_label)})
                         did_evict = await asyncio.to_thread(evict_for_ingestion, force=True)
-                        yield _sse("log", {"line": _stamp("llama-server stopped." if did_evict else "VRAM eviction skipped.")})
+                        yield _sse("log", {"line": _stamp("LLM unloaded from VRAM." if did_evict else "VRAM eviction skipped.")})
                     if resolved_mode == "hybrid" and keep_hybrid_warm:
                         yield _sse("log", {"line": _stamp("Ensuring warm HybridServer daemon is online...")})
                         warm_url = await asyncio.to_thread(start_hybrid_server, do_ocr=ocr)
@@ -837,62 +891,58 @@ async def ingest_stream(
                     else:
                         state.gpu_state = GpuState.IDLE
 
-            cmd = [
-                sys.executable,
-                "-u",
-                "-m",
-                "src.ingest",
-                "--pdfs",
-                *[str(p) for p in saved_paths],
-                "--mode",
-                resolved_mode,
-                "--hybrid-mode",
-                hybrid_mode,
-                "--run-id",
-                run_id,
-            ]
-            if ocr and resolved_mode == "hybrid":
-                cmd.append("--ocr")
-            if not verbose:
-                cmd.append("--quiet")
-
-            child_env = os.environ.copy()
-            child_env["PYTHONUNBUFFERED"] = "1"
-            child_env["PYTHONIOENCODING"] = "utf-8"
-            child_env["LITGRAPH_RUN_ID"] = run_id
-
             loop = asyncio.get_running_loop()
             line_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
-            def _run_subprocess() -> None:
-                try:
-                    with timed_span("api.ingest_subprocess", run_id=run_id, include_hw=True) as sub_meta:
-                        proc = subprocess.Popen(
-                            cmd,
-                            cwd=str(ROOT),
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT,
-                            text=True,
-                            encoding="utf-8",
-                            errors="replace",
-                            env=child_env,
-                            bufsize=1,
-                            **hidden_subprocess_kwargs(),
-                        )
-                        sched_ing = disable_ecoqos_and_set_normal_priority(handle=int(getattr(proc, "_handle", 0)) or None)
-                        log_event("api.ingest_scheduling", "ok" if sched_ing.get("ecoqos_disabled") or sched_ing.get("priority_set") else "noop", run_id=run_id, **sched_ing)
-                        assert proc.stdout is not None
-                        for raw_line in proc.stdout:
-                            clean = raw_line.rstrip("\r\n")
-                            if clean:
-                                loop.call_soon_threadsafe(line_queue.put_nowait, ("line", clean))
-                        proc.wait()
-                        sub_meta["returncode"] = proc.returncode
-                        loop.call_soon_threadsafe(line_queue.put_nowait, ("rc", proc.returncode))
-                except Exception as exc:
-                    loop.call_soon_threadsafe(line_queue.put_nowait, ("err", str(exc)))
+            def _log_cb(clean: str) -> None:
+                if clean:
+                    loop.call_soon_threadsafe(line_queue.put_nowait, ("line", clean))
 
-            threading.Thread(target=_run_subprocess, daemon=True).start()
+            def _run_in_process() -> None:
+                set_run_id(run_id)
+                try:
+                    sched_ing = disable_ecoqos_and_set_normal_priority()
+                    log_event(
+                        "api.ingest_scheduling",
+                        "ok" if sched_ing.get("ecoqos_disabled") or sched_ing.get("priority_set") else "noop",
+                        run_id=run_id,
+                        in_process=True,
+                        **sched_ing,
+                    )
+                    with timed_span(
+                        "api.ingest_in_process",
+                        run_id=run_id,
+                        include_hw=True,
+                        vram_tier=tier,
+                        provider_mode=provider_mode,
+                    ) as sub_meta:
+                        warm_emb = (
+                            retriever.embedder
+                            if provider_mode == "cpu"
+                            else get_embedder(
+                                provider_mode=provider_mode,
+                                gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
+                            )
+                        )
+                        indexed = run_ingest_pipeline(
+                            saved_paths,
+                            do_ocr=(ocr and resolved_mode == "hybrid"),
+                            mode=resolved_mode,
+                            hybrid_mode=hybrid_mode,
+                            verbose=verbose,
+                            log_cb=_log_cb,
+                            embedder=warm_emb,
+                            store=retriever.backend,
+                            provider_mode=provider_mode,
+                            gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
+                        )
+                        sub_meta["indexed"] = len(indexed)
+                        sub_meta["returncode"] = 0
+                        loop.call_soon_threadsafe(line_queue.put_nowait, ("rc", 0))
+                except Exception as exc:
+                    loop.call_soon_threadsafe(line_queue.put_nowait, ("err", f"{type(exc).__name__}: {exc}"))
+
+            threading.Thread(target=_run_in_process, daemon=True, name=f"ingest-{run_id}").start()
 
             rc = 0
             while True:
@@ -909,7 +959,7 @@ async def ingest_stream(
 
             if resolved_mode == "hybrid" and keep_hybrid_warm:
                 yield _sse("log", {"line": _stamp("HybridServer kept warm for next upload. Reload LLM when ready to chat.")})
-            elif await asyncio.to_thread(lambda: should_keep_llm_warm_after_upload(did_evict=did_evict)):
+            elif not did_evict and await asyncio.to_thread(lambda: should_keep_llm_warm_after_upload(did_evict=did_evict)):
                 state.last_activity = time.monotonic()
                 state.gpu_state = GpuState.LLM_READY
                 yield _sse("log", {"line": _stamp("LLM remained warm (skipping cold reload).")})
@@ -917,7 +967,12 @@ async def ingest_stream(
                 async with state.llm_lock:
                     state.gpu_state = GpuState.LOADING_LLM
                     state.gpu_error = None
-                    yield _sse("log", {"line": _stamp("Restoring local LLM into memory/VRAM...")})
+                    reload_label = (
+                        "Reloading LLM model via router mode..."
+                        if router_mode_enabled() and await asyncio.to_thread(is_server_online)
+                        else "Restoring local LLM into memory/VRAM..."
+                    )
+                    yield _sse("log", {"line": _stamp(reload_label)})
                     ok = await asyncio.to_thread(resume_after_ingestion, 45)
                     state.gpu_state = GpuState.LLM_READY if ok else GpuState.ERROR
                     if ok:
@@ -926,7 +981,8 @@ async def ingest_stream(
                         state.gpu_error = "LLM server did not come online after ingestion."
                     yield _sse("log", {"line": _stamp("LLM server online." if ok else "WARNING: LLM server did not come online.")})
 
-            await asyncio.to_thread(retriever.reload_store)
+            if retriever.store_name != "local":
+                await asyncio.to_thread(retriever.reload_store)
             total_s = round(time.perf_counter() - t_batch, 2)
             log_event(
                 "api.upload_complete",

@@ -3,12 +3,125 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+from collections.abc import Callable
 from pathlib import Path
 
 from src.indexer import Neo4jIndexer
 from src.parser import parse_pdfs
 from src.server_manager import disable_ecoqos_and_set_normal_priority
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
+
+
+class _LineStreamRedirect(io.TextIOBase):
+    """Forward line-buffered writes to a callback while keeping CLI stdout intact when None."""
+
+    def __init__(self, cb: Callable[[str], None]):
+        super().__init__()
+        self._cb = cb
+        self._buf = ""
+
+    def write(self, s: str) -> int:
+        if not s:
+            return 0
+        self._buf += s
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            clean = line.rstrip("\r")
+            if clean:
+                self._cb(clean)
+        return len(s)
+
+    def flush(self) -> None:
+        if self._buf:
+            clean = self._buf.rstrip("\r")
+            if clean:
+                self._cb(clean)
+            self._buf = ""
+
+
+def _emit(msg: str, log_cb: Callable[[str], None] | None) -> None:
+    if log_cb is not None:
+        log_cb(msg)
+    else:
+        print(msg, flush=True)
+
+
+def run_ingest_pipeline(
+    pdf_paths: list[str | Path],
+    *,
+    do_ocr: bool = False,
+    mode: str | None = None,
+    hybrid_mode: str = "auto",
+    verbose: bool = True,
+    log_cb: Callable[[str], None] | None = None,
+    embedder=None,
+    store=None,
+    provider_mode: str = "auto",
+    gpu_mem_limit: int | None = None,
+) -> list[Path]:
+    """Core callable ingestion pipeline reusable in-process by FastAPI and via CLI."""
+    owns_store = store is None
+    redirect_ctx = (
+        contextlib.redirect_stdout(_LineStreamRedirect(log_cb))
+        if log_cb is not None
+        else contextlib.nullcontext()
+    )
+    with redirect_ctx:
+        with timed_span(
+            "ingest.total",
+            include_hw=True,
+            file_count=len(pdf_paths),
+            requested_mode=mode or "config_default",
+            hybrid_mode=hybrid_mode,
+            ocr=do_ocr,
+            in_process=log_cb is not None,
+        ) as total_meta:
+            json_paths = parse_pdfs(
+                pdf_paths,
+                do_ocr=do_ocr,
+                mode=mode,
+                hybrid_mode=hybrid_mode,
+                verbose=verbose,
+            )
+            if not json_paths:
+                total_meta["indexed"] = 0
+                return []
+
+            _emit("[Ingest] Initializing graph store & FastEmbed...", log_cb)
+            with timed_span(
+                "ingest.indexer_init",
+                include_hw=True,
+                reused_embedder=embedder is not None,
+                reused_store=not owns_store,
+                provider_mode=provider_mode,
+            ) as init_meta:
+                indexer = Neo4jIndexer(
+                    backend=store,
+                    embedder=embedder,
+                    provider_mode=provider_mode,
+                    gpu_mem_limit=gpu_mem_limit,
+                )
+                init_meta["backend"] = indexer.backend.name
+                init_meta["active_cuda"] = indexer._use_cuda
+
+            try:
+                with timed_span("ingest.init_schema", backend=indexer.backend.name):
+                    indexer.init_schema()
+                _emit(
+                    f"[Ingest] Batch-embedding & indexing {len(json_paths)} file(s) -> {indexer.backend.name} "
+                    f"(provider={'cuda' if indexer._use_cuda else 'cpu'})...",
+                    log_cb,
+                )
+                indexer.index_files([str(jp) for jp in json_paths])
+                total_meta["backend"] = indexer.backend.name
+                total_meta["indexed"] = len(json_paths)
+                total_meta["active_cuda"] = indexer._use_cuda
+            finally:
+                if owns_store:
+                    indexer.close()
+            return json_paths
 
 
 def ingest_batch(
@@ -19,40 +132,13 @@ def ingest_batch(
     hybrid_mode: str = "auto",
     verbose: bool = True,
 ) -> list[Path]:
-    with timed_span(
-        "ingest.total",
-        include_hw=True,
-        file_count=len(pdf_paths),
-        requested_mode=mode or "config_default",
+    return run_ingest_pipeline(
+        pdf_paths,
+        do_ocr=do_ocr,
+        mode=mode,
         hybrid_mode=hybrid_mode,
-        ocr=do_ocr,
-    ) as total_meta:
-        json_paths = parse_pdfs(
-            pdf_paths,
-            do_ocr=do_ocr,
-            mode=mode,
-            hybrid_mode=hybrid_mode,
-            verbose=verbose,
-        )
-        if not json_paths:
-            total_meta["indexed"] = 0
-            return []
-
-        print(f"[Ingest] Initializing graph store & FastEmbed...", flush=True)
-        with timed_span("ingest.indexer_init", include_hw=True) as init_meta:
-            indexer = Neo4jIndexer()
-            init_meta["backend"] = indexer.backend.name
-
-        try:
-            with timed_span("ingest.init_schema", backend=indexer.backend.name):
-                indexer.init_schema()
-            print(f"[Ingest] Batch-embedding & indexing {len(json_paths)} file(s) -> {indexer.backend.name}...", flush=True)
-            indexer.index_files([str(jp) for jp in json_paths])
-            total_meta["backend"] = indexer.backend.name
-            total_meta["indexed"] = len(json_paths)
-        finally:
-            indexer.close()
-        return json_paths
+        verbose=verbose,
+    )
 
 
 def ingest(pdf_path: str | Path, *, do_ocr: bool = False, mode: str | None = None) -> None:

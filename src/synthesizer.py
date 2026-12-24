@@ -9,7 +9,7 @@ import httpx
 from openai import OpenAI
 
 from src.config import get_settings
-from src.server_manager import is_server_online
+from src.server_manager import get_active_model_id, is_server_online
 from src.telemetry import log_event
 
 SYSTEM_PROMPT = (
@@ -386,9 +386,10 @@ class LitGraphSynthesizer:
         messages, ctx_meta, _ = _fit_context(max_context_chars)
 
         try:
+            active_model = get_active_model_id()
             try:
                 stream = self.client.chat.completions.create(
-                    model=self.model,
+                    model=active_model,
                     messages=messages,
                     temperature=temperature,
                     stream=True,
@@ -406,7 +407,7 @@ class LitGraphSynthesizer:
                     )
                     messages, ctx_meta, _ = _fit_context(shrunk)
                     stream = self.client.chat.completions.create(
-                        model=self.model,
+                        model=active_model,
                         messages=messages,
                         temperature=temperature,
                         stream=True,

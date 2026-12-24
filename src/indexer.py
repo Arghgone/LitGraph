@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from pathlib import Path
 
 from fastembed import TextEmbedding
@@ -16,6 +17,116 @@ from src.paths import DOCLING_CACHE, ensure_dirs
 from src.telemetry import log_event, timed_span
 
 _PAREN_ABBREV_RE = re.compile(r"\(([A-Z][A-Za-z0-9\-]{1,10})\)")
+_EMBEDDER_LOCK = threading.RLock()
+_EMBEDDER_CACHE: dict[tuple[str, str, int | None], tuple[TextEmbedding, bool]] = {}
+
+
+def _cuda_provider_available() -> bool:
+    try:
+        import onnxruntime as ort
+
+        try:
+            ort.preload_dlls(directory="")
+        except Exception:
+            pass
+        return "CUDAExecutionProvider" in (ort.get_available_providers() or [])
+    except Exception:
+        return False
+
+
+def get_embedder(
+    provider_mode: str = "auto",
+    gpu_mem_limit: int | None = None,
+    *,
+    model_name: str | None = None,
+) -> TextEmbedding:
+    """Thread-safe cached TextEmbedding accessor keyed by (model, resolved_provider, gpu_mem_limit)."""
+    settings = get_settings()
+    resolved_model = model_name or settings.embed_model
+    mode = (provider_mode or "auto").strip().lower()
+    if mode == "auto":
+        use_cuda_req = settings.llm_n_gpu_layers > 0 and _cuda_provider_available()
+        resolved_provider = "cuda" if use_cuda_req else "cpu"
+    elif mode == "cuda":
+        use_cuda_req = _cuda_provider_available()
+        resolved_provider = "cuda" if use_cuda_req else "cpu"
+    else:
+        use_cuda_req = False
+        resolved_provider = "cpu"
+
+    norm_limit = int(gpu_mem_limit) if (resolved_provider == "cuda" and gpu_mem_limit) else None
+    cache_key = (resolved_model, resolved_provider, norm_limit)
+
+    with _EMBEDDER_LOCK:
+        cached = _EMBEDDER_CACHE.get(cache_key)
+        if cached is not None:
+            return cached[0]
+
+        FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        threads = min(8, max(2, (os.cpu_count() or 4) // 2))
+        use_cuda = False
+        emb: TextEmbedding | None = None
+
+        with timed_span(
+            "embed.model_load",
+            model=resolved_model,
+            threads=threads,
+            provider_mode=mode,
+            cuda=resolved_provider == "cuda",
+            gpu_mem_limit_mb=round(norm_limit / (1024 * 1024), 1) if norm_limit else None,
+        ) as meta:
+            if resolved_provider == "cuda":
+                cuda_provider: object = (
+                    ("CUDAExecutionProvider", {"gpu_mem_limit": norm_limit})
+                    if norm_limit
+                    else "CUDAExecutionProvider"
+                )
+                try:
+                    emb = TextEmbedding(
+                        model_name=resolved_model,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        providers=[cuda_provider, "CPUExecutionProvider"],
+                    )
+                    use_cuda = True
+                except Exception as exc:
+                    meta["cuda_init_error"] = f"{type(exc).__name__}: {exc}"[:200]
+                    log_event(
+                        "embed.cuda_init_fallback",
+                        "warn",
+                        model=resolved_model,
+                        gpu_mem_limit_mb=round(norm_limit / (1024 * 1024), 1) if norm_limit else None,
+                        error=f"{type(exc).__name__}: {exc}"[:240],
+                    )
+                    use_cuda = False
+
+            if emb is None:
+                try:
+                    emb = TextEmbedding(
+                        model_name=resolved_model,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        threads=threads,
+                        providers=["CPUExecutionProvider"],
+                    )
+                except TypeError:
+                    emb = TextEmbedding(
+                        model_name=resolved_model,
+                        cache_dir=str(FASTEMBED_CACHE_DIR),
+                        threads=threads,
+                    )
+            meta["active_cuda"] = use_cuda
+
+        try:
+            setattr(emb, "_litgraph_use_cuda", use_cuda)
+            setattr(emb, "_litgraph_provider_key", cache_key)
+        except Exception:
+            pass
+        _EMBEDDER_CACHE[cache_key] = (emb, use_cuda)
+        return emb
+
+
+def is_embedder_cuda(embedder: TextEmbedding) -> bool:
+    """Return True if the cached TextEmbedding was initialized with CUDAExecutionProvider."""
+    return bool(getattr(embedder, "_litgraph_use_cuda", False))
 
 
 def _extract_structural_aliases(data: dict) -> list[str]:
@@ -108,60 +219,59 @@ def _encode_ram_aware(
 
 
 class Neo4jIndexer:
-    def __init__(self, backend: GraphBackend | None = None):
+    def __init__(
+        self,
+        backend: GraphBackend | None = None,
+        *,
+        embedder: TextEmbedding | None = None,
+        provider_mode: str = "auto",
+        gpu_mem_limit: int | None = None,
+    ):
         ensure_dirs()
         self.backend = backend or connect_backend()
         settings = get_settings()
-        model_name = settings.embed_model
-        self.embed_model = model_name
-        self._max_embed_chars = 1000 if "minilm" in model_name.lower() else 1500
-        self._use_cuda = False
-        FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        threads = min(8, max(2, (os.cpu_count() or 4) // 2))
-        cuda_available = False
-        if settings.llm_n_gpu_layers > 0:
-            try:
-                import onnxruntime as ort
+        self.embed_model = settings.embed_model
+        self._max_embed_chars = 1000 if "minilm" in self.embed_model.lower() else 1500
+        if embedder is not None:
+            self.embedder = embedder
+        else:
+            self.embedder = get_embedder(
+                provider_mode=provider_mode,
+                gpu_mem_limit=gpu_mem_limit,
+                model_name=self.embed_model,
+            )
+        self._use_cuda = is_embedder_cuda(self.embedder)
 
-                try:
-                    ort.preload_dlls(directory="")
-                except Exception:
-                    pass
-                cuda_available = "CUDAExecutionProvider" in (ort.get_available_providers() or [])
-            except Exception:
-                cuda_available = False
-
-        with timed_span("embed.model_load", model=model_name, threads=threads, cuda=cuda_available):
-            if cuda_available:
-                try:
-                    self.embedder = TextEmbedding(
-                        model_name=model_name,
-                        cache_dir=str(FASTEMBED_CACHE_DIR),
-                        providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
-                    )
-                    self._use_cuda = True
-                except Exception:
-                    self._use_cuda = False
-                    self.embedder = TextEmbedding(
-                        model_name=model_name,
-                        cache_dir=str(FASTEMBED_CACHE_DIR),
-                        threads=threads,
-                        providers=["CPUExecutionProvider"],
-                    )
-            else:
-                try:
-                    self.embedder = TextEmbedding(
-                        model_name=model_name,
-                        cache_dir=str(FASTEMBED_CACHE_DIR),
-                        threads=threads,
-                        providers=["CPUExecutionProvider"],
-                    )
-                except TypeError:
-                    self.embedder = TextEmbedding(
-                        model_name=model_name,
-                        cache_dir=str(FASTEMBED_CACHE_DIR),
-                        threads=threads,
-                    )
+    def _encode_with_fallback(self, texts: list[str], base_batch_size: int) -> list[list[float]]:
+        if not texts:
+            return []
+        try:
+            return _encode_ram_aware(
+                self.embedder,
+                texts,
+                base_batch_size,
+                max_chars=self._max_embed_chars,
+                use_cuda=self._use_cuda,
+            )
+        except Exception as exc:
+            if not self._use_cuda:
+                raise
+            log_event(
+                "embed.cuda_fallback_cpu",
+                "warn",
+                model=self.embed_model,
+                chunks=len(texts),
+                error=f"{type(exc).__name__}: {exc}"[:240],
+            )
+            self._use_cuda = False
+            self.embedder = get_embedder(provider_mode="cpu", model_name=self.embed_model)
+            return _encode_ram_aware(
+                self.embedder,
+                texts,
+                base_batch_size,
+                max_chars=self._max_embed_chars,
+                use_cuda=False,
+            )
 
     def init_schema(self) -> None:
         self.backend.init_schema()
@@ -202,13 +312,7 @@ class Neo4jIndexer:
 
             if embed_inputs:
                 base_bs = get_settings().embed_batch_size
-                new_vecs = _encode_ram_aware(
-                    self.embedder,
-                    embed_inputs,
-                    base_bs,
-                    max_chars=self._max_embed_chars,
-                    use_cuda=self._use_cuda,
-                )
+                new_vecs = self._encode_with_fallback(embed_inputs, base_bs)
                 for idx, vec in zip(missing_indices, new_vecs):
                     resolved_embeddings[idx] = vec
 
@@ -269,13 +373,7 @@ class Neo4jIndexer:
 
         if pending_texts:
             base_bs = get_settings().embed_batch_size
-            new_vecs = _encode_ram_aware(
-                self.embedder,
-                pending_texts,
-                base_bs,
-                max_chars=self._max_embed_chars,
-                use_cuda=self._use_cuda,
-            )
+            new_vecs = self._encode_with_fallback(pending_texts, base_bs)
             for (d_idx, c_idx), vec in zip(pending_refs, new_vecs):
                 docs[d_idx]["text_chunks"][c_idx]["embedding"] = vec
 

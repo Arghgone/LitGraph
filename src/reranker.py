@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import threading
 import time
 from collections import Counter
 from typing import Any
@@ -14,6 +15,8 @@ from src.telemetry import log_event, timed_span
 
 MD_SEP_LINE_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
 _WORD_RE = re.compile(r"[a-z0-9]+")
+_RERANKER_LOCK = threading.RLock()
+_RERANKER_CACHE: dict[tuple[str, bool], "LitGraphReranker"] = {}
 
 
 def _sigmoid(logit: float) -> float:
@@ -113,6 +116,7 @@ class LitGraphReranker:
         self.default_max_per_page = s.reranker_max_per_page
         self._encoder: Any = None
         self._load_failed = False
+        self._lock = threading.RLock()
 
     def _ensure_loaded(self) -> Any | None:
         if not self.enabled or self._load_failed:
@@ -120,36 +124,46 @@ class LitGraphReranker:
         if self._encoder is not None:
             return self._encoder
 
-        threads = min(4, max(1, (os.cpu_count() or 4) // 2))
-        FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        try:
-            from fastembed.rerank.cross_encoder import TextCrossEncoder
+        with self._lock:
+            if not self.enabled or self._load_failed:
+                return None
+            if self._encoder is not None:
+                return self._encoder
 
-            with timed_span("rerank.model_load", model=self.model_name, threads=threads):
-                try:
-                    self._encoder = TextCrossEncoder(
-                        model_name=self.model_name,
-                        cache_dir=str(FASTEMBED_CACHE_DIR),
-                        threads=threads,
-                        providers=["CPUExecutionProvider"],
-                    )
-                except TypeError:
-                    self._encoder = TextCrossEncoder(
-                        model_name=self.model_name,
-                        cache_dir=str(FASTEMBED_CACHE_DIR),
-                        threads=threads,
-                    )
-            return self._encoder
-        except Exception as exc:
-            self._load_failed = True
-            log_event(
-                "rerank.model_load",
-                "unavailable_fallback_wrrf",
-                model=self.model_name,
-                error=f"{type(exc).__name__}: {exc}",
-                status="warn",
-            )
-            return None
+            threads = min(4, max(1, (os.cpu_count() or 4) // 2))
+            FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            try:
+                from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+                with timed_span("rerank.model_load", model=self.model_name, threads=threads):
+                    try:
+                        self._encoder = TextCrossEncoder(
+                            model_name=self.model_name,
+                            cache_dir=str(FASTEMBED_CACHE_DIR),
+                            threads=threads,
+                            providers=["CPUExecutionProvider"],
+                        )
+                    except TypeError:
+                        self._encoder = TextCrossEncoder(
+                            model_name=self.model_name,
+                            cache_dir=str(FASTEMBED_CACHE_DIR),
+                            threads=threads,
+                        )
+                return self._encoder
+            except Exception as exc:
+                self._load_failed = True
+                log_event(
+                    "rerank.model_load",
+                    "unavailable_fallback_wrrf",
+                    model=self.model_name,
+                    error=f"{type(exc).__name__}: {exc}",
+                    status="warn",
+                )
+                return None
+
+    def warm(self) -> bool:
+        """Eagerly load the cross-encoder model into memory."""
+        return self._ensure_loaded() is not None
 
     def _score_one(self, encoder: Any, query: str, docs: list[str]) -> list[float]:
         try:
@@ -326,3 +340,24 @@ class LitGraphReranker:
             elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
         return out
+
+
+def get_reranker(
+    model_name: str | None = None,
+    *,
+    enabled: bool | None = None,
+    warm: bool = False,
+) -> LitGraphReranker:
+    """Thread-safe cached LitGraphReranker accessor keyed by (model_name, enabled)."""
+    s = get_settings()
+    resolved_model = model_name or s.reranker_model
+    resolved_enabled = s.reranker_enabled if enabled is None else bool(enabled)
+    key = (resolved_model, resolved_enabled)
+    with _RERANKER_LOCK:
+        inst = _RERANKER_CACHE.get(key)
+        if inst is None:
+            inst = LitGraphReranker(model_name=resolved_model, enabled=resolved_enabled)
+            _RERANKER_CACHE[key] = inst
+    if warm and resolved_enabled:
+        inst.warm()
+    return inst

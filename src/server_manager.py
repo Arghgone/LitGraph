@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -9,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from functools import lru_cache
+from pathlib import Path
 
 from src.config import MODELS_DIR, get_settings
 from src.paths import LOGS_DIR, ensure_dirs
@@ -16,6 +18,8 @@ from src.telemetry import log_event, timed_span
 
 SERVER_BAT = MODELS_DIR / "start_server.bat"
 LLAMA_LOG = LOGS_DIR / "llama_server.log"
+
+_LAST_ROUTER_MODEL_ID: str | None = None
 
 
 NORMAL_PRIORITY_CLASS = 0x00000020
@@ -149,6 +153,153 @@ def _server_help_text(binary: str) -> str:
         return ""
 
 
+@lru_cache(maxsize=8)
+def _supports_router_mode_cached(resolved_binary: str) -> bool:
+    help_text = _server_help_text(resolved_binary)
+    return "--models-dir" in help_text
+
+
+def supports_router_mode(exe_path: str | Path | None = None) -> bool:
+    """Return True if the installed llama-server binary advertises router mode (--models-dir)."""
+    try:
+        if exe_path is None:
+            bin_path = get_settings().llama_server_bin
+            if not bin_path:
+                return False
+            resolved = str(bin_path.resolve())
+        else:
+            p = Path(exe_path)
+            if not p.exists():
+                return False
+            resolved = str(p.resolve())
+        return _supports_router_mode_cached(resolved)
+    except Exception:
+        return False
+
+
+def router_mode_enabled(exe_path: str | Path | None = None) -> bool:
+    """Return True when router mode is supported and not disabled via LITGRAPH_ROUTER_MODE=0."""
+    if os.getenv("LITGRAPH_ROUTER_MODE", "").strip() == "0":
+        return False
+    s = get_settings()
+    if not s.llm_model_path or not MODELS_DIR.exists():
+        return False
+    return supports_router_mode(exe_path or s.llama_server_bin)
+
+
+def _http_json(
+    method: str,
+    url: str,
+    payload: dict | None = None,
+    *,
+    timeout: float = 5.0,
+) -> tuple[int, dict | list | None]:
+    data = None
+    headers: dict[str, str] = {}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+            return resp.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read().decode("utf-8", errors="replace").strip()
+            return exc.code, (json.loads(raw) if raw else None)
+        except Exception:
+            return exc.code, None
+    except Exception:
+        return 0, None
+
+
+def _list_router_models(host: str | None = None, port: int | None = None) -> list[dict]:
+    s = get_settings()
+    h = host or s.llm_host
+    p = port or s.llm_port
+    status, body = _http_json("GET", f"http://{h}:{p}/models", timeout=3.0)
+    if status == 200 and isinstance(body, dict) and isinstance(body.get("data"), list):
+        return [m for m in body["data"] if isinstance(m, dict)]
+    if status == 200 and isinstance(body, list):
+        return [m for m in body if isinstance(m, dict)]
+    return []
+
+
+def _extract_model_state(entry: dict) -> str:
+    st = entry.get("status")
+    if isinstance(st, dict):
+        return str(st.get("value") or "").lower()
+    if isinstance(st, str):
+        return st.lower()
+    return ""
+
+
+def resolve_router_model_id(
+    preferred: str | None = None,
+    *,
+    host: str | None = None,
+    port: int | None = None,
+    refresh: bool = False,
+) -> str:
+    """Resolve the exact model ID exposed by llama-server router mode (cached)."""
+    global _LAST_ROUTER_MODEL_ID
+    s = get_settings()
+    fallback = (preferred or s.llm_model_name or "local-model").strip()
+    if not router_mode_enabled():
+        return fallback
+    if _LAST_ROUTER_MODEL_ID and not refresh and preferred is None:
+        return _LAST_ROUTER_MODEL_ID
+
+    models = _list_router_models(host=host, port=port)
+    if not models:
+        return _LAST_ROUTER_MODEL_ID or fallback
+
+    candidates = [str(m.get("id") or "") for m in models if m.get("id")]
+    if not candidates:
+        return _LAST_ROUTER_MODEL_ID or fallback
+
+    targets = [fallback]
+    if s.llm_model_path:
+        targets.extend([s.llm_model_path.stem, s.llm_model_path.name])
+    targets_low = [t.lower() for t in targets if t]
+
+    for cid in candidates:
+        if cid in targets or cid.lower() in targets_low:
+            _LAST_ROUTER_MODEL_ID = cid
+            return cid
+    for cid in candidates:
+        clow = cid.lower()
+        cstem = Path(cid).stem.lower()
+        if any(clow == t or cstem == t or t in clow for t in targets_low):
+            _LAST_ROUTER_MODEL_ID = cid
+            return cid
+
+    _LAST_ROUTER_MODEL_ID = candidates[0]
+    return candidates[0]
+
+
+def get_active_model_id() -> str:
+    """Return the exact model ID to pass to chat/completion requests."""
+    if router_mode_enabled():
+        return resolve_router_model_id()
+    return get_settings().llm_model_name
+
+
+def get_model_status(
+    model_id: str | None = None,
+    *,
+    host: str | None = None,
+    port: int | None = None,
+) -> str | None:
+    """Return 'loaded' | 'loading' | 'unloaded' | None from GET /models."""
+    target = model_id or resolve_router_model_id(host=host, port=port, refresh=True)
+    for entry in _list_router_models(host=host, port=port):
+        if str(entry.get("id") or "") == target:
+            return _extract_model_state(entry) or None
+    return None
+
+
 def _build_llama_cmd() -> list[str] | None:
     s = get_settings()
     if not s.llama_server_bin or not s.llm_model_path:
@@ -161,9 +312,17 @@ def _build_llama_cmd() -> list[str] | None:
     if s.hardware_profile == "cpu_8gb":
         threads = min(threads, min(6, max(2, (os.cpu_count() or 4) // 2)))
 
-    cmd = [
-        binary,
-        "-m", str(s.llm_model_path.resolve()),
+    use_router = router_mode_enabled(binary)
+    cmd = [binary]
+    if use_router:
+        cmd.extend([
+            "--models-dir", str(MODELS_DIR.resolve()),
+            "--models-max", "1",
+        ])
+    else:
+        cmd.extend(["-m", str(s.llm_model_path.resolve())])
+
+    cmd.extend([
         "--host", s.llm_host,
         "--port", str(s.llm_port),
         "-c", str(s.llm_ctx_size),
@@ -172,7 +331,7 @@ def _build_llama_cmd() -> list[str] | None:
         "-np", "1",
         "-b", "512",
         "-ub", "256",
-    ]
+    ])
 
     if ngl > 0 and s.llm_flash_attn:
         if "--flash-attn [on|off|auto]" in help_text or "flash-attn [on" in help_text:
@@ -278,9 +437,105 @@ def stop_llm_server() -> None:
         time.sleep(0.25)
 
 
+def load_llm_model(model_id: str | None = None, timeout: int = 45) -> bool:
+    """Load the configured model via router mode POST /models/load and wait until loaded."""
+    s = get_settings()
+    if not router_mode_enabled():
+        return start_llm_server(timeout=timeout)
+    if not is_server_online():
+        return start_llm_server(timeout=timeout)
+
+    target = resolve_router_model_id(model_id, refresh=True)
+    current = get_model_status(target)
+    if current == "loaded":
+        log_event("llm.model_load", "already_loaded", model=target)
+        return True
+
+    with timed_span("llm.model_load", include_hw=True, model=target) as meta:
+        code, body = _http_json(
+            "POST",
+            f"http://{s.llm_host}:{s.llm_port}/models/load",
+            {"model": target},
+            timeout=10.0,
+        )
+        meta["http_status"] = code
+        if code not in (200, 202, 204):
+            meta["response"] = str(body)[:200] if body is not None else None
+            # Some router builds auto-load on demand or return 400 if already loading
+            cur = get_model_status(target)
+            if cur == "loaded":
+                meta["loaded"] = True
+                return True
+            if code >= 400:
+                meta["loaded"] = False
+                return False
+
+        deadline = time.perf_counter() + timeout
+        while time.perf_counter() < deadline:
+            st = get_model_status(target)
+            if st == "loaded":
+                meta["loaded"] = True
+                return True
+            time.sleep(0.25)
+        meta["loaded"] = False
+        meta["reason"] = "timeout"
+        return False
+
+
+def unload_llm_model(model_id: str | None = None, timeout: float = 15.0) -> bool:
+    """Unload the active model via router mode POST /models/unload and wait until unloaded."""
+    s = get_settings()
+    if not router_mode_enabled():
+        if is_server_online():
+            stop_llm_server()
+            return True
+        return False
+    if not is_server_online():
+        log_event("llm.model_unload", "skipped", reason="server_offline")
+        return False
+
+    target = resolve_router_model_id(model_id, refresh=True)
+    current = get_model_status(target)
+    if current == "unloaded":
+        log_event("llm.model_unload", "already_unloaded", model=target)
+        return True
+
+    with timed_span("llm.model_unload", include_hw=True, model=target) as meta:
+        code, body = _http_json(
+            "POST",
+            f"http://{s.llm_host}:{s.llm_port}/models/unload",
+            {"model": target},
+            timeout=10.0,
+        )
+        meta["http_status"] = code
+        if code not in (200, 202, 204):
+            meta["response"] = str(body)[:200] if body is not None else None
+            if get_model_status(target) == "unloaded":
+                time.sleep(0.25)
+                meta["unloaded"] = True
+                return True
+            meta["unloaded"] = False
+            return False
+
+        deadline = time.perf_counter() + timeout
+        while time.perf_counter() < deadline:
+            st = get_model_status(target)
+            if st == "unloaded":
+                time.sleep(0.25)
+                meta["unloaded"] = True
+                return True
+            time.sleep(0.2)
+        meta["unloaded"] = False
+        meta["reason"] = "timeout"
+        return False
+
+
 def start_llm_server(timeout: int = 45) -> bool:
-    """Boot llama-server silently using the active hardware profile (or fallback .bat)."""
+    """Boot llama-server silently using the active hardware profile (router mode when supported)."""
+    use_router = router_mode_enabled()
     if is_server_online():
+        if use_router:
+            return load_llm_model(timeout=timeout)
         log_event("llm.start", "already_online")
         return True
 
@@ -288,7 +543,12 @@ def start_llm_server(timeout: int = 45) -> bool:
     cmd = _build_llama_cmd()
     win_kw = hidden_subprocess_kwargs()
 
-    with timed_span("llm.start", include_hw=True, cmd=" ".join(cmd) if cmd else str(SERVER_BAT)) as meta:
+    with timed_span(
+        "llm.start",
+        include_hw=True,
+        router_mode=use_router,
+        cmd=" ".join(cmd) if cmd else str(SERVER_BAT),
+    ) as meta:
         if cmd is not None:
             with open(LLAMA_LOG, "ab") as log_f:
                 proc = subprocess.Popen(
@@ -304,6 +564,10 @@ def start_llm_server(timeout: int = 45) -> bool:
             log_event("llm.scheduling", "ok" if sched.get("ecoqos_disabled") or sched.get("priority_set") else "noop", **sched)
             ok = wait_for_server(timeout=timeout)
             meta["online"] = ok
+            if ok and use_router:
+                loaded = load_llm_model(timeout=timeout)
+                meta["model_loaded"] = loaded
+                return loaded
             return ok
 
         if SERVER_BAT.exists():
@@ -330,35 +594,193 @@ def start_llm_server(timeout: int = 45) -> bool:
 
 
 def evict_for_ingestion(*, force: bool | None = None) -> bool:
-    """Unload LLM when VRAM swap is enabled (or explicitly forced)."""
+    """Unload LLM when VRAM swap is enabled (prefers router /models/unload over taskkill)."""
     should_swap = get_settings().vram_swap if force is None else force
     if not should_swap:
         log_event("llm.evict", "skipped", reason="vram_swap_disabled")
+        return False
+    if router_mode_enabled():
+        if unload_llm_model():
+            return True
+        # Fall back to stopping the process if unload failed
+        if is_server_online():
+            stop_llm_server()
+            return True
         return False
     stop_llm_server()
     return True
 
 
-def _free_vram_mb() -> int | None:
-    """Return free NVIDIA VRAM in MB if nvidia-smi is available, else None."""
+def get_gpu_vram_info() -> dict[str, object]:
+    """Probe live NVIDIA VRAM via Win32 nvml.dll (ctypes) with nvidia-smi fallback. Never raises."""
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class _NvmlMemory(ctypes.Structure):
+                _fields_ = [
+                    ("total", ctypes.c_ulonglong),
+                    ("free", ctypes.c_ulonglong),
+                    ("used", ctypes.c_ulonglong),
+                ]
+
+            nvml = None
+            for dll_name in ("nvml.dll", r"C:\Windows\System32\nvml.dll"):
+                try:
+                    nvml = ctypes.WinDLL(dll_name)
+                    break
+                except OSError:
+                    continue
+
+            if nvml is not None:
+                inited = False
+                try:
+                    nvml.nvmlInit_v2.restype = ctypes.c_int
+                    rc = nvml.nvmlInit_v2()
+                    if rc == 0:
+                        inited = True
+                        handle = ctypes.c_void_p()
+                        nvml.nvmlDeviceGetHandleByIndex_v2.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p)]
+                        nvml.nvmlDeviceGetHandleByIndex_v2.restype = ctypes.c_int
+                        if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) == 0:
+                            mem = _NvmlMemory()
+                            nvml.nvmlDeviceGetMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.POINTER(_NvmlMemory)]
+                            nvml.nvmlDeviceGetMemoryInfo.restype = ctypes.c_int
+                            if nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)) == 0:
+                                return {
+                                    "supported": True,
+                                    "free_mb": int(mem.free // (1024 * 1024)),
+                                    "total_mb": int(mem.total // (1024 * 1024)),
+                                    "source": "nvml",
+                                }
+                finally:
+                    if inited:
+                        try:
+                            nvml.nvmlShutdown()
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+
     import shutil
 
     smi = shutil.which("nvidia-smi")
-    if not smi:
-        return None
-    try:
-        out = subprocess.check_output(
-            [smi, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=3,
-            **hidden_subprocess_kwargs(),
-        ).strip()
-        if out:
-            return max(int(line.strip()) for line in out.splitlines() if line.strip().isdigit())
-    except Exception:
-        pass
-    return None
+    if smi:
+        try:
+            out = subprocess.check_output(
+                [smi, "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+                **hidden_subprocess_kwargs(),
+            ).strip()
+            if out:
+                first_line = out.splitlines()[0].strip()
+                parts = [p.strip() for p in first_line.split(",")]
+                if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                    return {
+                        "supported": True,
+                        "free_mb": int(parts[0]),
+                        "total_mb": int(parts[1]),
+                        "source": "nvidia-smi",
+                    }
+        except Exception:
+            pass
+
+    return {
+        "supported": False,
+        "free_mb": None,
+        "total_mb": None,
+        "source": "unavailable",
+    }
+
+
+def _free_vram_mb() -> int | None:
+    """Return free NVIDIA VRAM in MB if available, else None."""
+    val = get_gpu_vram_info().get("free_mb")
+    return int(val) if isinstance(val, (int, float)) else None
+
+
+def choose_ingest_vram_tier(
+    mode: str,
+    *,
+    min_vram_mb: int | None = None,
+    llm_online: bool | None = None,
+) -> dict[str, object]:
+    """3-tier VRAM lifecycle decision for uploads (keep_llm_cuda / keep_llm_cpu / evict_for_hybrid)."""
+    if min_vram_mb is None:
+        raw_env = os.getenv("LITGRAPH_KEEP_LLM_MIN_VRAM_MB", "750").strip()
+        try:
+            min_vram_mb = max(0, int(raw_env))
+        except ValueError:
+            min_vram_mb = 750
+
+    vram = get_gpu_vram_info()
+    free_mb = vram.get("free_mb")
+    total_mb = vram.get("total_mb")
+    is_online = is_server_online() if llm_online is None else bool(llm_online)
+    mode_norm = (mode or "local").strip().lower()
+
+    tier: str
+    evict_llm: bool
+    provider_mode: str
+    gpu_mem_limit: int | None = None
+    reason: str
+
+    if mode_norm == "hybrid":
+        tier = "evict_for_hybrid"
+        evict_llm = True
+        provider_mode = "cpu"
+        reason = "hybrid_mode_requires_full_vram"
+    elif is_online:
+        evict_llm = False
+        if isinstance(free_mb, int) and free_mb >= min_vram_mb:
+            cap_mb = min(512.0, free_mb * 0.65)
+            gpu_mem_limit = int(cap_mb * 1024 * 1024)
+            tier = "keep_llm_cuda"
+            provider_mode = "cuda"
+            reason = f"llm_online_free_{free_mb}mb_gte_{min_vram_mb}mb"
+        else:
+            tier = "keep_llm_cpu"
+            provider_mode = "cpu"
+            reason = (
+                "llm_online_vram_unknown"
+                if free_mb is None
+                else f"llm_online_free_{free_mb}mb_lt_{min_vram_mb}mb"
+            )
+    else:
+        evict_llm = False
+        if isinstance(free_mb, int) and free_mb >= min_vram_mb:
+            cap_mb = min(512.0, free_mb * 0.65)
+            gpu_mem_limit = int(cap_mb * 1024 * 1024)
+            tier = "keep_llm_cuda"
+            provider_mode = "cuda"
+            reason = f"llm_offline_free_{free_mb}mb_gte_{min_vram_mb}mb"
+        else:
+            tier = "keep_llm_cpu"
+            provider_mode = "cpu"
+            reason = (
+                "llm_offline_vram_unknown"
+                if free_mb is None
+                else f"llm_offline_free_{free_mb}mb_lt_{min_vram_mb}mb"
+            )
+
+    decision: dict[str, object] = {
+        "tier": tier,
+        "mode": mode_norm,
+        "llm_online": is_online,
+        "evict_llm": evict_llm,
+        "provider_mode": provider_mode,
+        "gpu_mem_limit": gpu_mem_limit,
+        "gpu_mem_limit_mb": round(gpu_mem_limit / (1024 * 1024), 1) if gpu_mem_limit else None,
+        "min_vram_mb": min_vram_mb,
+        "vram": vram,
+        "free_mb": free_mb,
+        "total_mb": total_mb,
+        "reason": reason,
+    }
+    log_event("ingest.vram_decision", "ok", **decision)
+    return decision
 
 
 def should_keep_llm_warm_after_upload(*, did_evict: bool, min_free_vram_mb: int = 800) -> bool:
@@ -379,8 +801,10 @@ def should_keep_llm_warm_after_upload(*, did_evict: bool, min_free_vram_mb: int 
 
 
 def resume_after_ingestion(timeout: int = 45) -> bool:
-    """Reload LLM after GPU ingestion; no-op if already online."""
+    """Reload LLM after GPU ingestion; uses router /models/load when online."""
     if is_server_online():
+        if router_mode_enabled():
+            return load_llm_model(timeout=timeout)
         log_event("llm.resume", "already_online")
         return True
     return start_llm_server(timeout=timeout)
