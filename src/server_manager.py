@@ -735,11 +735,11 @@ def choose_ingest_vram_tier(
     elif is_online:
         evict_llm = False
         if isinstance(free_mb, int) and free_mb >= min_vram_mb:
-            cap_mb = min(512.0, free_mb * 0.65)
-            gpu_mem_limit = int(cap_mb * 1024 * 1024)
+            cap_mb = 512 if free_mb >= 800 else 384
+            gpu_mem_limit = cap_mb * 1024 * 1024
             tier = "keep_llm_cuda"
             provider_mode = "cuda"
-            reason = f"llm_online_free_{free_mb}mb_gte_{min_vram_mb}mb"
+            reason = f"llm_online_free_{free_mb}mb_gte_{min_vram_mb}mb_bucket_{cap_mb}mb"
         else:
             tier = "keep_llm_cpu"
             provider_mode = "cpu"
@@ -751,11 +751,11 @@ def choose_ingest_vram_tier(
     else:
         evict_llm = False
         if isinstance(free_mb, int) and free_mb >= min_vram_mb:
-            cap_mb = min(512.0, free_mb * 0.65)
-            gpu_mem_limit = int(cap_mb * 1024 * 1024)
+            cap_mb = 512 if free_mb >= 800 else 384
+            gpu_mem_limit = cap_mb * 1024 * 1024
             tier = "keep_llm_cuda"
             provider_mode = "cuda"
-            reason = f"llm_offline_free_{free_mb}mb_gte_{min_vram_mb}mb"
+            reason = f"llm_offline_free_{free_mb}mb_gte_{min_vram_mb}mb_bucket_{cap_mb}mb"
         else:
             tier = "keep_llm_cpu"
             provider_mode = "cpu"

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -17,7 +19,67 @@ import pymupdf
 
 from src.config import get_settings
 from src.paths import DOCLING_CACHE, RAW_PDFS, ensure_dirs
+from src.server_manager import disable_ecoqos_and_set_normal_priority
 from src.telemetry import log_event, set_run_id, timed_span
+
+
+def _sha256_file(path: Path) -> str:
+    """Fast chunked SHA-256 hex digest for incremental delta ingest."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _ast_worker_init() -> None:
+    """Windows spawn-safe ProcessPoolExecutor initializer."""
+    disable_ecoqos_and_set_normal_priority()
+
+
+def _build_single_ast_worker(
+    odl_json_str: str,
+    pdf_file_str: str,
+    heights: dict[int, float],
+    actual_mode: str,
+    out_file_str: str,
+    source_sha256: str,
+) -> dict:
+    """Top-level picklable worker that builds and writes one canonical AST JSON."""
+    odl_json = Path(odl_json_str)
+    pdf_file = Path(pdf_file_str)
+    out_file = Path(out_file_str)
+    t_ast = time.perf_counter()
+    raw_size_kb = round(odl_json.stat().st_size / 1024, 1)
+    odl_doc = json.loads(odl_json.read_text(encoding="utf-8"))
+    ast_data = _build_ast(odl_doc, pdf_file, heights, parser_mode=actual_mode)
+    ast_data["source_sha256"] = source_sha256
+    ast_data["parse_mode"] = actual_mode
+    out_file.write_text(json.dumps(ast_data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    chunks = ast_data["text_chunks"]
+    tables = ast_data["tables"]
+    figs = ast_data["figures"]
+    c_bbox = sum(1 for c in chunks if isinstance(c.get("bbox"), list) and len(c["bbox"]) == 4)
+    t_bbox = sum(1 for t in tables if isinstance(t.get("bbox"), list) and len(t["bbox"]) == 4)
+    avg_len = round(sum(len(c["text"]) for c in chunks) / max(len(chunks), 1), 1)
+    return {
+        "out_file": str(out_file),
+        "out_name": out_file.name,
+        "file_name": pdf_file.name,
+        "actual_mode": actual_mode,
+        "pages": len(heights),
+        "odl_json_kb": raw_size_kb,
+        "chunks": len(chunks),
+        "chunks_with_bbox": c_bbox,
+        "avg_chunk_chars": avg_len,
+        "tables": len(tables),
+        "tables_with_bbox": t_bbox,
+        "figures": len(figs),
+        "noise_dropped": ast_data.get("noise_blocks_dropped", 0),
+        "sample_bbox": next((c["bbox"] for c in chunks if c.get("bbox")), None),
+        "elapsed_ms": round((time.perf_counter() - t_ast) * 1000, 1),
+    }
 
 TARGET_CHUNK_CHARS = 850
 MAX_CHUNK_CHARS = 1400
@@ -1557,6 +1619,34 @@ def _parse_with_pymupdf(pdf_file: Path) -> dict:
     }
 
 
+def _emit_ast_result(res: dict, *, requested_mode: str, hybrid_mode: str) -> None:
+    log_event(
+        "parser.ast_built",
+        "ok",
+        file=res["file_name"],
+        requested_mode=requested_mode,
+        actual_mode=res["actual_mode"],
+        hybrid_mode=hybrid_mode,
+        pages=res["pages"],
+        odl_json_kb=res["odl_json_kb"],
+        chunks=res["chunks"],
+        chunks_with_bbox=res["chunks_with_bbox"],
+        avg_chunk_chars=res["avg_chunk_chars"],
+        tables=res["tables"],
+        tables_with_bbox=res["tables_with_bbox"],
+        figures=res["figures"],
+        noise_dropped=res["noise_dropped"],
+        sample_bbox=res["sample_bbox"],
+        elapsed_ms=res["elapsed_ms"],
+    )
+    print(
+        f"Saved AST ({res['actual_mode']}): {res['out_name']} "
+        f"[{res['chunks']} chunks ({res['chunks_with_bbox']} bbox), {res['tables']} tables ({res['tables_with_bbox']} bbox), "
+        f"{res['figures']} figures, noise_dropped={res['noise_dropped']}, avg {res['avg_chunk_chars']} chars]",
+        flush=True,
+    )
+
+
 def parse_pdfs(
     pdf_paths: list[str | Path],
     *,
@@ -1564,6 +1654,7 @@ def parse_pdfs(
     mode: str | None = None,
     hybrid_mode: str = "auto",
     verbose: bool = True,
+    force: bool = False,
 ) -> list[Path]:
     """Parse one or more PDFs in a single JVM batch (or pure-Python PyMuPDF fallback) and save canonical AST JSONs."""
     ensure_dirs()
@@ -1580,6 +1671,7 @@ def parse_pdfs(
 
     staged: list[Path] = []
     heights_map: dict[str, dict[int, float]] = {}
+    sha_map: dict[str, str] = {}
     pdf_stats: list[dict] = []
     with timed_span("parser.stage_and_inspect", count=len(pdf_paths)) as meta:
         for raw in pdf_paths:
@@ -1592,6 +1684,7 @@ def parse_pdfs(
             staged.append(dest)
             heights, st_info = _inspect_pdf(dest)
             heights_map[dest.name] = heights
+            sha_map[dest.name] = _sha256_file(dest)
             pdf_stats.append(st_info)
         meta["pdfs"] = pdf_stats
         meta["total_pages"] = sum(x["pages"] for x in pdf_stats)
@@ -1600,11 +1693,40 @@ def parse_pdfs(
         return []
 
     out_files: list[Path] = []
+    pdfs_to_parse: list[Path] = []
+    expected_parse_mode = "pymupdf" if use_pymupdf else resolved_mode
+
+    for pdf_file in staged:
+        cached_ast = DOCLING_CACHE / f"{pdf_file.stem}.json"
+        if not force and cached_ast.exists():
+            try:
+                cached_data = json.loads(cached_ast.read_text(encoding="utf-8"))
+                cached_sha = cached_data.get("source_sha256")
+                cached_mode = cached_data.get("parse_mode") or cached_data.get("parser_mode")
+                if cached_sha and cached_sha == sha_map[pdf_file.name] and cached_mode == expected_parse_mode:
+                    print(f"[Delta] Reusing cached AST: {pdf_file.name}", flush=True)
+                    log_event(
+                        "parser.delta_reuse_ast",
+                        "ok",
+                        file=pdf_file.name,
+                        parse_mode=cached_mode,
+                        source_sha256=cached_sha[:12],
+                    )
+                    out_files.append(cached_ast)
+                    continue
+            except Exception:
+                pass
+        pdfs_to_parse.append(pdf_file)
+
+    if not pdfs_to_parse:
+        return out_files
 
     if use_pymupdf:
-        for pdf_file in staged:
+        for pdf_file in pdfs_to_parse:
             t_ast = time.perf_counter()
             ast_data = _apply_coverage_guard_and_links(_parse_with_pymupdf(pdf_file), pdf_file)
+            ast_data["source_sha256"] = sha_map[pdf_file.name]
+            ast_data["parse_mode"] = "pymupdf"
             out_file = DOCLING_CACHE / f"{pdf_file.stem}.json"
             out_file.write_text(json.dumps(ast_data, indent=2, ensure_ascii=False), encoding="utf-8")
             chunks = ast_data["text_chunks"]
@@ -1629,7 +1751,7 @@ def parse_pdfs(
     with tempfile.TemporaryDirectory(prefix="litgraph_odl_") as tmp:
         tmp_dir = Path(tmp)
         actual_mode = _run_opendataloader(
-            staged,
+            pdfs_to_parse,
             tmp_dir,
             mode=resolved_mode,
             hybrid_mode=hybrid_mode,
@@ -1637,59 +1759,60 @@ def parse_pdfs(
             verbose=verbose,
         )
 
-        for pdf_file in staged:
+        jobs: list[tuple[str, str, dict[int, float], str, str, str]] = []
+        for pdf_file in pdfs_to_parse:
             odl_json = tmp_dir / f"{pdf_file.stem}.json"
             if not odl_json.exists():
                 raise FileNotFoundError(f"OpenDataLoader did not emit JSON for {pdf_file.name}")
-
-            t_ast = time.perf_counter()
-            raw_size_kb = round(odl_json.stat().st_size / 1024, 1)
-            odl_doc = json.loads(odl_json.read_text(encoding="utf-8"))
-            ast_data = _build_ast(odl_doc, pdf_file, heights_map[pdf_file.name], parser_mode=actual_mode)
-
             out_file = DOCLING_CACHE / f"{pdf_file.stem}.json"
-            out_file.write_text(json.dumps(ast_data, indent=2, ensure_ascii=False), encoding="utf-8")
+            jobs.append((
+                str(odl_json),
+                str(pdf_file),
+                heights_map[pdf_file.name],
+                actual_mode,
+                str(out_file),
+                sha_map[pdf_file.name],
+            ))
 
-            chunks = ast_data["text_chunks"]
-            tables = ast_data["tables"]
-            figs = ast_data["figures"]
-            c_bbox = sum(1 for c in chunks if isinstance(c.get("bbox"), list) and len(c["bbox"]) == 4)
-            t_bbox = sum(1 for t in tables if isinstance(t.get("bbox"), list) and len(t["bbox"]) == 4)
-            avg_len = round(sum(len(c["text"]) for c in chunks) / max(len(chunks), 1), 1)
-            pages = len(heights_map[pdf_file.name])
-
-            log_event(
-                "parser.ast_built",
-                "ok",
-                file=pdf_file.name,
-                requested_mode=resolved_mode,
-                actual_mode=actual_mode,
-                hybrid_mode=hybrid_mode,
-                pages=pages,
-                odl_json_kb=raw_size_kb,
-                chunks=len(chunks),
-                chunks_with_bbox=c_bbox,
-                avg_chunk_chars=avg_len,
-                tables=len(tables),
-                tables_with_bbox=t_bbox,
-                figures=len(figs),
-                noise_dropped=ast_data.get("noise_blocks_dropped", 0),
-                sample_bbox=next((c["bbox"] for c in chunks if c.get("bbox")), None),
-                elapsed_ms=round((time.perf_counter() - t_ast) * 1000, 1),
-            )
-            print(
-                f"Saved AST ({actual_mode}): {out_file.name} "
-                f"[{len(chunks)} chunks ({c_bbox} bbox), {len(tables)} tables ({t_bbox} bbox), "
-                f"{len(figs)} figures, noise_dropped={ast_data.get('noise_blocks_dropped', 0)}, avg {avg_len} chars]",
-                flush=True,
-            )
-            out_files.append(out_file)
+        use_pool = len(pdfs_to_parse) >= 2 and os.getenv("LITGRAPH_AST_WORKERS", "").strip() != "1"
+        results: list[dict] = []
+        if use_pool:
+            max_workers = min(4, max(1, (os.cpu_count() or 4) // 2), len(pdfs_to_parse))
+            try:
+                with concurrent.futures.ProcessPoolExecutor(
+                    max_workers=max_workers,
+                    initializer=_ast_worker_init,
+                ) as pool:
+                    fut_map = {pool.submit(_build_single_ast_worker, *job): job[1] for job in jobs}
+                    for fut in concurrent.futures.as_completed(fut_map):
+                        res = fut.result()
+                        _emit_ast_result(res, requested_mode=resolved_mode, hybrid_mode=hybrid_mode)
+                        results.append(res)
+                        out_files.append(Path(res["out_file"]))
+            except Exception as exc:
+                log_event(
+                    "parser.ast_pool_fallback",
+                    "warn",
+                    error=f"{type(exc).__name__}: {exc}"[:200],
+                )
+                done_names = {r["file_name"] for r in results}
+                for job in jobs:
+                    if Path(job[1]).name in done_names:
+                        continue
+                    res = _build_single_ast_worker(*job)
+                    _emit_ast_result(res, requested_mode=resolved_mode, hybrid_mode=hybrid_mode)
+                    out_files.append(Path(res["out_file"]))
+        else:
+            for job in jobs:
+                res = _build_single_ast_worker(*job)
+                _emit_ast_result(res, requested_mode=resolved_mode, hybrid_mode=hybrid_mode)
+                out_files.append(Path(res["out_file"]))
 
     return out_files
 
 
-def parse_pdf(pdf_path: str | Path, *, do_ocr: bool = False, mode: str | None = None) -> Path:
-    return parse_pdfs([pdf_path], do_ocr=do_ocr, mode=mode)[0]
+def parse_pdf(pdf_path: str | Path, *, do_ocr: bool = False, mode: str | None = None, force: bool = False) -> Path:
+    return parse_pdfs([pdf_path], do_ocr=do_ocr, mode=mode, force=force)[0]
 
 
 def main() -> int:
@@ -1699,6 +1822,7 @@ def main() -> int:
     parser.add_argument("--mode", choices=["hybrid", "local", "pymupdf"], default=None, help="Override parser mode")
     parser.add_argument("--hybrid-mode", choices=["auto", "full"], default="auto", help="Hybrid triage mode")
     parser.add_argument("--ocr", action="store_true", help="Force OCR in hybrid mode")
+    parser.add_argument("--force", action="store_true", help="Bypass SHA-256 cached AST reuse")
     parser.add_argument("--quiet", action="store_true", help="Suppress OpenDataLoader verbose logs")
     parser.add_argument("--run-id", default=None, help="Correlation run_id for telemetry")
     args = parser.parse_args()
@@ -1717,6 +1841,7 @@ def main() -> int:
             mode=args.mode,
             hybrid_mode=args.hybrid_mode,
             verbose=not args.quiet,
+            force=args.force,
         )
         return 0
     except Exception as exc:

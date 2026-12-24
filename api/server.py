@@ -772,6 +772,7 @@ async def ingest_stream(
     ocr: bool = Form(default=False),
     vram_swap: bool | None = Form(default=None),
     keep_hybrid_warm: bool = Form(default=False),
+    force: bool = Form(default=False),
     verbose: bool = Form(default=True),
 ) -> StreamingResponse:
     retriever, _ = _require_services()
@@ -857,6 +858,7 @@ async def ingest_stream(
                 vram_reason=vram_decision.get("reason"),
                 vram_free_mb=vram_decision.get("free_mb"),
                 keep_hybrid_warm=keep_hybrid_warm,
+                force=force,
                 in_process=True,
             )
             yield _sse(
@@ -864,7 +866,7 @@ async def ingest_stream(
                 {
                     "line": _stamp(
                         f"Run ID: {run_id} | mode={resolved_mode} | tier={tier} "
-                        f"| free_vram={vram_decision.get('free_mb')}MB | swap={should_swap} | warm={keep_hybrid_warm}"
+                        f"| free_vram={vram_decision.get('free_mb')}MB | swap={should_swap} | warm={keep_hybrid_warm} | force={force}"
                     )
                 },
             )
@@ -935,6 +937,7 @@ async def ingest_stream(
                             store=retriever.backend,
                             provider_mode=provider_mode,
                             gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
+                            force=force,
                         )
                         sub_meta["indexed"] = len(indexed)
                         sub_meta["returncode"] = 0

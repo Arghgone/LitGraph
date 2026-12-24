@@ -5,13 +5,36 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 from collections.abc import Callable
 from pathlib import Path
 
 from src.indexer import Neo4jIndexer
 from src.parser import parse_pdfs
+from src.paths import LOCAL_GRAPH_DIR
 from src.server_manager import disable_ecoqos_and_set_normal_priority
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
+
+_INDEXED_MANIFEST_PATH = LOCAL_GRAPH_DIR / "indexed_manifest.json"
+
+
+def _load_indexed_manifest() -> dict[str, str]:
+    try:
+        if _INDEXED_MANIFEST_PATH.exists():
+            data = json.loads(_INDEXED_MANIFEST_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items() if v}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_indexed_manifest(manifest: dict[str, str]) -> None:
+    try:
+        _INDEXED_MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _INDEXED_MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    except Exception:
+        pass
 
 
 class _LineStreamRedirect(io.TextIOBase):
@@ -60,6 +83,7 @@ def run_ingest_pipeline(
     store=None,
     provider_mode: str = "auto",
     gpu_mem_limit: int | None = None,
+    force: bool = False,
 ) -> list[Path]:
     """Core callable ingestion pipeline reusable in-process by FastAPI and via CLI."""
     owns_store = store is None
@@ -76,6 +100,7 @@ def run_ingest_pipeline(
             requested_mode=mode or "config_default",
             hybrid_mode=hybrid_mode,
             ocr=do_ocr,
+            force=force,
             in_process=log_cb is not None,
         ) as total_meta:
             json_paths = parse_pdfs(
@@ -84,6 +109,7 @@ def run_ingest_pipeline(
                 mode=mode,
                 hybrid_mode=hybrid_mode,
                 verbose=verbose,
+                force=force,
             )
             if not json_paths:
                 total_meta["indexed"] = 0
@@ -109,14 +135,75 @@ def run_ingest_pipeline(
             try:
                 with timed_span("ingest.init_schema", backend=indexer.backend.name):
                     indexer.init_schema()
-                _emit(
-                    f"[Ingest] Batch-embedding & indexing {len(json_paths)} file(s) -> {indexer.backend.name} "
-                    f"(provider={'cuda' if indexer._use_cuda else 'cpu'})...",
-                    log_cb,
+
+                indexed_ids = indexer.indexed_paper_ids() if not force else set()
+                manifest = _load_indexed_manifest()
+                papers_meta = (
+                    getattr(indexer.backend, "data", {}).get("papers")
+                    if getattr(indexer.backend, "name", "") == "local"
+                    else None
                 )
-                indexer.index_files([str(jp) for jp in json_paths])
+
+                pending_json_paths: list[str] = []
+                pending_shas: list[tuple[str, str]] = []
+                skipped_delta = 0
+
+                for jp in json_paths:
+                    try:
+                        ast_meta = json.loads(Path(jp).read_text(encoding="utf-8"))
+                    except Exception:
+                        pending_json_paths.append(str(jp))
+                        continue
+                    fname = str(ast_meta.get("file_name") or f"{Path(jp).stem}.pdf")
+                    src_sha = str(ast_meta.get("source_sha256") or "")
+                    stored_sha = ""
+                    if isinstance(papers_meta, dict) and isinstance(papers_meta.get(fname), dict):
+                        stored_sha = str(papers_meta[fname].get("source_sha256") or "")
+                    if not stored_sha:
+                        stored_sha = manifest.get(fname, "")
+
+                    if not force and src_sha and fname in indexed_ids and stored_sha == src_sha:
+                        _emit(f"[Delta] Already indexed (unchanged): {fname}", log_cb)
+                        log_event(
+                            "ingest.delta_skip_indexed",
+                            "ok",
+                            file=fname,
+                            source_sha256=src_sha[:12],
+                        )
+                        skipped_delta += 1
+                        continue
+
+                    pending_json_paths.append(str(jp))
+                    if src_sha:
+                        pending_shas.append((fname, src_sha))
+
+                if pending_json_paths:
+                    _emit(
+                        f"[Ingest] Batch-embedding & indexing {len(pending_json_paths)} file(s) -> {indexer.backend.name} "
+                        f"(provider={'cuda' if indexer._use_cuda else 'cpu'}, skipped={skipped_delta})...",
+                        log_cb,
+                    )
+                    indexer.index_files(pending_json_paths)
+                    if pending_shas:
+                        for fname, src_sha in pending_shas:
+                            manifest[fname] = src_sha
+                            if isinstance(papers_meta, dict) and isinstance(papers_meta.get(fname), dict):
+                                papers_meta[fname]["source_sha256"] = src_sha
+                        _save_indexed_manifest(manifest)
+                        if getattr(indexer.backend, "name", "") == "local" and hasattr(indexer.backend, "_save"):
+                            try:
+                                indexer.backend._save()
+                            except Exception:
+                                pass
+                else:
+                    _emit(
+                        f"[Delta] All {len(json_paths)} file(s) unchanged; skipped re-embedding & re-indexing.",
+                        log_cb,
+                    )
+
                 total_meta["backend"] = indexer.backend.name
-                total_meta["indexed"] = len(json_paths)
+                total_meta["indexed"] = len(pending_json_paths)
+                total_meta["skipped_unchanged"] = skipped_delta
                 total_meta["active_cuda"] = indexer._use_cuda
             finally:
                 if owns_store:
@@ -131,6 +218,7 @@ def ingest_batch(
     mode: str | None = None,
     hybrid_mode: str = "auto",
     verbose: bool = True,
+    force: bool = False,
 ) -> list[Path]:
     return run_ingest_pipeline(
         pdf_paths,
@@ -138,6 +226,7 @@ def ingest_batch(
         mode=mode,
         hybrid_mode=hybrid_mode,
         verbose=verbose,
+        force=force,
     )
 
 
@@ -152,6 +241,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=["hybrid", "local"], default=None, help="Override parser mode")
     parser.add_argument("--hybrid-mode", choices=["auto", "full"], default="auto", help="Hybrid triage mode")
     parser.add_argument("--ocr", action="store_true", help="Force OCR in hybrid mode")
+    parser.add_argument("--force", action="store_true", help="Force re-parse and re-index even if SHA-256 unchanged")
     parser.add_argument("--quiet", action="store_true", help="Suppress verbose backend output")
     parser.add_argument("--run-id", default=None, help="Correlation run_id for telemetry")
     args = parser.parse_args()
@@ -164,8 +254,8 @@ def main() -> None:
     if not batch:
         parser.error("Provide at least one PDF via --pdf or --pdfs")
 
-    log_event("ingest.cli", "start", pdfs=batch, mode=args.mode, hybrid_mode=args.hybrid_mode, ocr=args.ocr)
-    ingest_batch(batch, do_ocr=args.ocr, mode=args.mode, hybrid_mode=args.hybrid_mode, verbose=not args.quiet)
+    log_event("ingest.cli", "start", pdfs=batch, mode=args.mode, hybrid_mode=args.hybrid_mode, ocr=args.ocr, force=args.force)
+    ingest_batch(batch, do_ocr=args.ocr, mode=args.mode, hybrid_mode=args.hybrid_mode, verbose=not args.quiet, force=args.force)
 
 
 if __name__ == "__main__":
