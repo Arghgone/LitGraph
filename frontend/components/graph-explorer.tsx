@@ -283,7 +283,7 @@ export function GraphExplorer({
           const py = inv * inv * a.y + 2 * inv * p * my + p * p * b.y;
           ctx.beginPath();
           ctx.arc(px, py, isFocus ? 2.6 : 1.9, 0, Math.PI * 2);
-          ctx.fillStyle = isCite ? "#fbcfe8" : "#67e8f9";
+          ctx.fillStyle = isCite ? "#f97316" : isFocus ? "#fef08a" : "#22d3ee";
           ctx.fill();
         }
       }

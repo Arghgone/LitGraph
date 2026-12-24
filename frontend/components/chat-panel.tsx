@@ -12,7 +12,6 @@ import {
   ClipboardCheck,
   FileText,
   MapPin,
-  Sparkles,
   Square,
   Table2,
   X,
@@ -22,6 +21,7 @@ import { ConversationMinimap, type MinimapItem } from "@/components/conversation
 import type { QueryTelemetryState } from "@/components/engineering-drawer";
 import { GuardrailBanner, StreamingInkProse } from "@/components/ink-stream-text";
 import { QueryMotionHud } from "@/components/query-motion-hud";
+import { ThermalOrb } from "@/components/thermal-orb";
 import { GlyphMoundVoiceInput } from "@/components/ui/glyph-mound-voice-input";
 import { MorphingText } from "@/components/ui/morphing-text";
 import { PlaceholdersAndVanishInput } from "@/components/ui/placeholders-and-vanish-input";
@@ -322,6 +322,8 @@ export function ChatPanel({
   corpusCount = 0,
   corpusItems = [],
   focusedPaperId = null,
+  composerDocked = true,
+  llmActive = false,
   onClearFocus,
   onInputChange,
   onSend,
@@ -334,6 +336,8 @@ export function ChatPanel({
   corpusCount?: number;
   corpusItems?: CorpusItem[];
   focusedPaperId?: string | null;
+  composerDocked?: boolean;
+  llmActive?: boolean;
   onClearFocus?: () => void;
 }) {
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -397,8 +401,8 @@ export function ChatPanel({
         <div className={`${centered ? "mx-auto max-w-3xl" : "w-full"} space-y-4 sm:pl-6`}>
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 pt-10 text-center">
-            <div className="mb-3 rounded-2xl border border-cyan-400/20 bg-cyan-500/10 p-3">
-              <Sparkles className="h-5 w-5 text-cyan-300" />
+            <div className="mb-3">
+              <ThermalOrb size={54} active={isStreaming} />
             </div>
             <MorphingText
               texts={["Trace Claims", "Map Citations", "Verify Formulas", "Zero Cloud"]}
@@ -634,7 +638,7 @@ export function ChatPanel({
           )}
         </div>
         <div className={`${centered ? "mx-auto max-w-3xl" : "w-full"} flex items-center gap-2`}>
-          <div className="min-w-0 flex-1">
+          <div className={`min-w-0 flex-1 ${composerDocked && llmActive ? "thermal-border-beam" : ""}`}>
             <PlaceholdersAndVanishInput
               placeholders={rotatingPlaceholders}
               value={input}

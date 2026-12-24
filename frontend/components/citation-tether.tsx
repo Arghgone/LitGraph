@@ -83,9 +83,10 @@ export function CitationTether({ hoveredCitation, onClear }: CitationTetherProps
         >
           <defs>
             <linearGradient id="lg-tether-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#818cf8" stopOpacity="0.9" />
-              <stop offset="55%" stopColor="#67e8f9" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#ffffff" stopOpacity="1" />
+              <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.95" />
+              <stop offset="38%" stopColor="#db2777" stopOpacity="0.95" />
+              <stop offset="72%" stopColor="#f97316" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="#fef08a" stopOpacity="1" />
             </linearGradient>
             <filter id="lg-tether-glow" x="-20%" y="-20%" width="140%" height="140%">
               <feGaussianBlur stdDeviation="3.5" result="blur" />

@@ -41,6 +41,7 @@ import {
   type StatusResponse,
   type WorkspaceInfo,
 } from "@/lib/api";
+import { BalloonArcheryIngest } from "@/components/balloon-archery-ingest";
 import { ChatPanel, type ChatMessage } from "@/components/chat-panel";
 import { CitationTether, type HoveredCitationState } from "@/components/citation-tether";
 import { CommandPalette } from "@/components/command-palette";
@@ -52,10 +53,10 @@ import {
 } from "@/components/engineering-drawer";
 import { GraphExplorer } from "@/components/graph-explorer";
 import { GravitationalDropField } from "@/components/gravitational-drop-field";
-import { IngestionCinema } from "@/components/ingestion-cinema";
 import { OnyxLitgraphPreloader } from "@/components/onyx-litgraph-preloader";
 import { PdfInspector } from "@/components/pdf-inspector";
 import { Sidebar, type SavedSessionSummary, type TuningState } from "@/components/sidebar";
+import { ThermalOrb } from "@/components/thermal-orb";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 
 const STORAGE_KEY = "litgraph_sessions_v3";
@@ -673,18 +674,16 @@ export default function LitGraphWorkspace() {
         }}
       />
 
-      {/* Telemetry-Driven Ingestion Motion Cinema */}
-      <IngestionCinema
+      {/* Balloon-Archery Ingest Choreography */}
+      <BalloonArcheryIngest
         active={ingestActive}
         telemetry={ingestTelemetry}
-        lines={ingestLines}
-        modeLabel={status?.parser_mode ?? "local"}
+        llmReady={Boolean(status?.llm_online)}
         deepScientific={deepScientific}
-        elapsedSec={ingestElapsedSec}
-        onDismiss={() => {
+        onStartLlm={handleToggleLlm}
+        onDocked={() => {
           setIngestActive(false);
           setIngestTelemetry({ papers: {} });
-          setIngestElapsedSec(null);
         }}
       />
       {/* Fast Onyx LitGraph 3D Glyph Preloader */}
@@ -733,9 +732,7 @@ export default function LitGraphWorkspace() {
         <div className="glass-surface flex h-11 items-center justify-between gap-2 rounded-2xl px-3">
           {/* Left: Wordmark + Workspace Switcher + Pane Toggle */}
           <div className="flex items-center gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-cyan-400/15 ring-1 ring-cyan-300/30">
-              <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
-            </div>
+            <ThermalOrb size={22} active={isStreaming || ingestActive} />
             <span className="text-sm font-semibold tracking-tight text-white">LitGraph</span>
 
             <span className="mx-0.5 h-3.5 w-px bg-white/10" />
@@ -1109,6 +1106,8 @@ export default function LitGraphWorkspace() {
                   corpusCount={corpus.length}
                   corpusItems={corpus}
                   focusedPaperId={focusedPaperId}
+                  composerDocked={!ingestActive}
+                  llmActive={Boolean(status?.llm_online)}
                   onClearFocus={() => setFocusedPaperId(null)}
                   onInputChange={setInput}
                   onSend={() => void handleSend()}

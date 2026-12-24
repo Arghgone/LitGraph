@@ -64,6 +64,8 @@ export function PdfInspector({
   const [wheelMode, setWheelMode] = useState<"zoom" | "pan">("zoom");
   const [spotlight, setSpotlight] = useState(true);
   const [isPanning, setIsPanning] = useState(false);
+  const [pageDragX, setPageDragX] = useState(0);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const [cssSize, setCssSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -379,9 +381,10 @@ export function PdfInspector({
       <div
         ref={scrollRef}
         onPointerDown={(e) => {
-          if (e.button !== 0 || (e.target as Element).tagName === "BUTTON") return;
+          if (e.button !== 0 || (e.target as Element).closest("button")) return;
           const el = scrollRef.current;
           if (!el) return;
+          swipeStartRef.current = { x: e.clientX, y: e.clientY, time: e.timeStamp };
           panDragRef.current = {
             startX: e.clientX,
             startY: e.clientY,
@@ -394,14 +397,36 @@ export function PdfInspector({
           const drag = panDragRef.current;
           const el = scrollRef.current;
           if (!drag || !el) return;
-          el.scrollLeft = drag.scrollLeft - (e.clientX - drag.startX);
-          el.scrollTop = drag.scrollTop - (e.clientY - drag.startY);
+          const dx = e.clientX - drag.startX;
+          const dy = e.clientY - drag.startY;
+          // Horizontal liquid-drag page turn when predominantly horizontal & un-scrolled
+          if (numPages > 1 && Math.abs(dx) > Math.abs(dy) * 1.4 && el.scrollWidth <= el.clientWidth + 8) {
+            setPageDragX(Math.max(-140, Math.min(140, dx * 0.45)));
+          } else {
+            el.scrollLeft = drag.scrollLeft - dx;
+            el.scrollTop = drag.scrollTop - dy;
+          }
         }}
-        onPointerUp={() => {
+        onPointerUp={(e) => {
+          const sw = swipeStartRef.current;
+          if (sw && numPages > 1) {
+            const dx = e.clientX - sw.x;
+            const dy = e.clientY - sw.y;
+            const dt = Math.max(16, e.timeStamp - sw.time);
+            const speed = Math.abs(dx) / dt;
+            if (Math.abs(dx) > Math.abs(dy) * 1.5 && (Math.abs(dx) > 90 || (speed > 0.55 && Math.abs(dx) > 36))) {
+              if (dx < 0 && pageNo < numPages) onPageChange(pageNo + 1);
+              else if (dx > 0 && pageNo > 1) onPageChange(pageNo - 1);
+            }
+          }
+          swipeStartRef.current = null;
+          setPageDragX(0);
           panDragRef.current = null;
           setIsPanning(false);
         }}
         onPointerLeave={() => {
+          swipeStartRef.current = null;
+          setPageDragX(0);
           panDragRef.current = null;
           setIsPanning(false);
         }}
@@ -418,8 +443,12 @@ export function PdfInspector({
 
         <div className="mx-auto flex w-fit justify-center">
           <div
-            className="relative shadow-2xl ring-1 ring-white/10"
-            style={{ width: cssSize.w || undefined, height: cssSize.h || undefined }}
+            className="relative shadow-2xl ring-1 ring-white/10 transition-transform duration-200 ease-out"
+            style={{
+              width: cssSize.w || undefined,
+              height: cssSize.h || undefined,
+              transform: pageDragX ? `translate3d(${pageDragX}px, 0, 0) skewY(${(-pageDragX * 0.018).toFixed(2)}deg)` : undefined,
+            }}
           >
             <canvas ref={canvasRef} className="block rounded-sm bg-white" />
 

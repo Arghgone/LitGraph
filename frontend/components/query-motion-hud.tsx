@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, ChevronRight, Radio } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { QueryTelemetryState } from "@/components/engineering-drawer";
+import { ThermalOrb } from "@/components/thermal-orb";
 
 interface QueryMotionHudProps {
   telemetry: QueryTelemetryState;
@@ -270,7 +271,7 @@ export function QueryMotionHud({ telemetry, streaming = false }: QueryMotionHudP
         className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-[10px] font-mono text-zinc-400 transition hover:bg-white/[0.03]"
       >
         <div className="flex flex-wrap items-center gap-2">
-          <Radio className="h-3 w-3 text-cyan-300" />
+          <ThermalOrb size={18} active={streaming} />
           <motion.span
             layout
             transition={{ type: "spring", stiffness: 420, damping: 28 }}
