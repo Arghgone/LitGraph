@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 import pymupdf
@@ -76,6 +77,7 @@ def _build_single_ast_worker(
         "tables": len(tables),
         "tables_with_bbox": t_bbox,
         "figures": len(figs),
+        "formulas": int(ast_data.get("formulas_count", 0)),
         "noise_dropped": ast_data.get("noise_blocks_dropped", 0),
         "sample_bbox": next((c["bbox"] for c in chunks if c.get("bbox")), None),
         "elapsed_ms": round((time.perf_counter() - t_ast) * 1000, 1),
@@ -616,6 +618,7 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
     current_section = ""
     pending_table_caption = ""
     noise_dropped = 0
+    formulas_count = 0
     buf: list[dict] = []
 
     def _add_figure(caption: str, page_no: int, bbox: list[float] | None) -> None:
@@ -659,6 +662,16 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
             cap = _extract_graphic_caption(elem)
             if cap:
                 _add_figure(cap, page_no, bbox)
+            continue
+
+        if ntype == "formula":
+            latex = (elem.get("content") or "").strip()
+            if not latex:
+                latex = _extract_text(elem, max_chars=2000)
+            if latex:
+                formulas_count += 1
+                wrapped = latex if latex.startswith("$$") else f"$$\n{latex}\n$$"
+                buf.append({"text": wrapped, "page_no": page_no, "bbox": bbox, "section": current_section})
             continue
 
         text = _extract_text(elem)
@@ -771,6 +784,7 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
         "key_findings": (" ".join(finding_parts)[:750]) if finding_parts else "",
     }
     ast_data["noise_blocks_dropped"] = noise_dropped
+    ast_data["formulas_count"] = formulas_count
     ast_data = _apply_coverage_guard_and_links(ast_data, pdf_file)
     return _cap_tall_chunk_bboxes(ast_data, pdf_file, max_h=260.0)
 
@@ -1345,49 +1359,80 @@ def _run_opendataloader(
     hybrid_mode: str,
     do_ocr: bool,
     verbose: bool,
+    deep_scientific: bool = False,
 ) -> str:
     with timed_span("parser.import_odl"):
         import opendataloader_pdf
 
     input_paths = [str(p) for p in pdf_files]
     quiet = not verbose
+    effective_hybrid_mode = "full" if deep_scientific else hybrid_mode
+    result_mode = "hybrid_scientific" if deep_scientific else "hybrid"
 
-    if mode == "hybrid" and hasattr(opendataloader_pdf, "HybridServer"):
+    def _convert_hybrid(hybrid_url: str) -> None:
+        kwargs: dict = {
+            "input_path": input_paths,
+            "output_dir": str(output_dir),
+            "format": "json",
+            "hybrid": "docling-fast",
+            "hybrid_mode": effective_hybrid_mode,
+            "hybrid_url": hybrid_url,
+            "hybrid_fallback": True,
+            "image_output": "off",
+            "reading_order": "xycut",
+            "quiet": quiet,
+        }
+        if deep_scientific:
+            kwargs["use_struct_tree"] = False
+        try:
+            opendataloader_pdf.convert(**kwargs)
+        except TypeError:
+            kwargs.pop("use_struct_tree", None)
+            opendataloader_pdf.convert(**kwargs)
+
+    if (mode == "hybrid" or deep_scientific) and hasattr(opendataloader_pdf, "HybridServer"):
         from src.hybrid_manager import get_warm_hybrid_url, touch_hybrid_server
+        from src.server_manager import ensure_hybrid_worker
 
-        warm_url = get_warm_hybrid_url(do_ocr=do_ocr)
-        if warm_url:
-            print(f"[Parser] Reusing warm HybridServer at {warm_url} (0s boot). Converting {len(pdf_files)} PDF(s)...", flush=True)
-            with timed_span(
-                "parser.odl_convert",
-                include_hw=True,
-                mode="hybrid",
-                hybrid_mode=hybrid_mode,
-                file_count=len(pdf_files),
-                warm_reuse=True,
-            ):
-                opendataloader_pdf.convert(
-                    input_path=input_paths,
-                    output_dir=str(output_dir),
-                    format="json",
-                    hybrid="docling-fast",
-                    hybrid_mode=hybrid_mode,
-                    hybrid_url=warm_url,
-                    hybrid_fallback=True,
-                    image_output="off",
-                    reading_order="xycut",
-                    quiet=quiet,
-                )
-            touch_hybrid_server()
-            return "hybrid"
+        if deep_scientific:
+            sci_url = ensure_hybrid_worker(do_ocr=do_ocr, enrich_formula=True)
+            if sci_url:
+                print(f"[Parser] Using deep scientific HybridServer (--enrich-formula) at {sci_url} on {len(pdf_files)} PDF(s)...", flush=True)
+                with timed_span(
+                    "parser.odl_convert",
+                    include_hw=True,
+                    mode=result_mode,
+                    hybrid_mode=effective_hybrid_mode,
+                    file_count=len(pdf_files),
+                    deep_scientific=True,
+                ):
+                    _convert_hybrid(sci_url)
+                return result_mode
+        else:
+            warm_url = get_warm_hybrid_url(do_ocr=do_ocr)
+            if warm_url:
+                print(f"[Parser] Reusing warm HybridServer at {warm_url} (0s boot). Converting {len(pdf_files)} PDF(s)...", flush=True)
+                with timed_span(
+                    "parser.odl_convert",
+                    include_hw=True,
+                    mode="hybrid",
+                    hybrid_mode=effective_hybrid_mode,
+                    file_count=len(pdf_files),
+                    warm_reuse=True,
+                ):
+                    _convert_hybrid(warm_url)
+                touch_hybrid_server()
+                return "hybrid"
 
         offline_cached = _enable_offline_hf_if_cached()
         server_args = ["--device", "auto", "--force-ocr" if do_ocr else "--no-ocr"]
+        if deep_scientific:
+            server_args.append("--enrich-formula")
         server_obj = None
         try:
             print(
                 f"[Parser] Starting OpenDataLoader HybridServer (args={' '.join(server_args)}, "
-                f"hybrid_mode={hybrid_mode}, offline_hf={offline_cached}, quiet={quiet})...",
+                f"hybrid_mode={effective_hybrid_mode}, offline_hf={offline_cached}, quiet={quiet})...",
                 flush=True,
             )
             server_obj = opendataloader_pdf.HybridServer(args=server_args)
@@ -1407,23 +1452,13 @@ def _run_opendataloader(
             with timed_span(
                 "parser.odl_convert",
                 include_hw=True,
-                mode="hybrid",
-                hybrid_mode=hybrid_mode,
+                mode=result_mode,
+                hybrid_mode=effective_hybrid_mode,
                 file_count=len(pdf_files),
+                deep_scientific=deep_scientific,
             ):
-                opendataloader_pdf.convert(
-                    input_path=input_paths,
-                    output_dir=str(output_dir),
-                    format="json",
-                    hybrid="docling-fast",
-                    hybrid_mode=hybrid_mode,
-                    hybrid_url=server.url,
-                    hybrid_fallback=True,
-                    image_output="off",
-                    reading_order="xycut",
-                    quiet=quiet,
-                )
-            return "hybrid"
+                _convert_hybrid(server.url)
+            return result_mode
         except Exception as exc:
             log_event(
                 "parser.hybrid_fallback",
@@ -1647,6 +1682,15 @@ def _emit_ast_result(res: dict, *, requested_mode: str, hybrid_mode: str) -> Non
     )
 
 
+def _emit_parser_event(event_cb: Callable[[dict], None] | None, payload: dict) -> None:
+    if event_cb is None:
+        return
+    try:
+        event_cb(payload)
+    except Exception:
+        pass
+
+
 def parse_pdfs(
     pdf_paths: list[str | Path],
     *,
@@ -1655,11 +1699,22 @@ def parse_pdfs(
     hybrid_mode: str = "auto",
     verbose: bool = True,
     force: bool = False,
+    deep_scientific: bool = False,
+    event_cb: Callable[[dict], None] | None = None,
 ) -> list[Path]:
     """Parse one or more PDFs in a single JVM batch (or pure-Python PyMuPDF fallback) and save canonical AST JSONs."""
     ensure_dirs()
-    resolved_mode = (mode or get_settings().parser_mode).lower().strip()
-    use_pymupdf = resolved_mode == "pymupdf"
+    resolved_mode = "hybrid" if deep_scientific else (mode or get_settings().parser_mode).lower().strip()
+    use_pymupdf = resolved_mode == "pymupdf" and not deep_scientific
+    _emit_parser_event(
+        event_cb,
+        {
+            "type": "phase",
+            "phase": "preflight",
+            "ts_ms": round(time.time() * 1000, 1),
+            "meta": {"file_count": len(pdf_paths), "mode": "hybrid_scientific" if deep_scientific else resolved_mode, "deep_scientific": deep_scientific},
+        },
+    )
     if not use_pymupdf:
         try:
             with timed_span("parser.check_java"):
@@ -1694,7 +1749,8 @@ def parse_pdfs(
 
     out_files: list[Path] = []
     pdfs_to_parse: list[Path] = []
-    expected_parse_mode = "pymupdf" if use_pymupdf else resolved_mode
+    expected_parse_mode = "pymupdf" if use_pymupdf else ("hybrid_scientific" if deep_scientific else resolved_mode)
+    delta_completed = 0
 
     for pdf_file in staged:
         cached_ast = DOCLING_CACHE / f"{pdf_file.stem}.json"
@@ -1712,6 +1768,23 @@ def parse_pdfs(
                         parse_mode=cached_mode,
                         source_sha256=cached_sha[:12],
                     )
+                    delta_completed += 1
+                    _emit_parser_event(
+                        event_cb,
+                        {
+                            "type": "paper_progress",
+                            "phase": "delta_skip",
+                            "paper_id": pdf_file.name,
+                            "completed": delta_completed,
+                            "total": len(staged),
+                            "stats": {
+                                "chunks": len(cached_data.get("text_chunks") or []),
+                                "tables": len(cached_data.get("tables") or []),
+                                "figures": len(cached_data.get("figures") or []),
+                                "formulas": int(cached_data.get("formulas_count", 0)),
+                            },
+                        },
+                    )
                     out_files.append(cached_ast)
                     continue
             except Exception:
@@ -1722,7 +1795,16 @@ def parse_pdfs(
         return out_files
 
     if use_pymupdf:
-        for pdf_file in pdfs_to_parse:
+        _emit_parser_event(
+            event_cb,
+            {
+                "type": "phase",
+                "phase": "ast_build",
+                "ts_ms": round(time.time() * 1000, 1),
+                "meta": {"mode": "pymupdf", "pending": len(pdfs_to_parse)},
+            },
+        )
+        for idx_done, pdf_file in enumerate(pdfs_to_parse, start=1):
             t_ast = time.perf_counter()
             ast_data = _apply_coverage_guard_and_links(_parse_with_pymupdf(pdf_file), pdf_file)
             ast_data["source_sha256"] = sha_map[pdf_file.name]
@@ -1745,11 +1827,36 @@ def parse_pdfs(
                 elapsed_ms=round((time.perf_counter() - t_ast) * 1000, 1),
             )
             print(f"Saved AST (pymupdf): {out_file.name} [{len(chunks)} chunks, {len(tables)} tables, {len(figs)} figures]", flush=True)
+            _emit_parser_event(
+                event_cb,
+                {
+                    "type": "paper_progress",
+                    "phase": "ast_build",
+                    "paper_id": pdf_file.name,
+                    "completed": idx_done,
+                    "total": len(pdfs_to_parse),
+                    "stats": {
+                        "chunks": len(chunks),
+                        "tables": len(tables),
+                        "figures": len(figs),
+                        "formulas": 0,
+                    },
+                },
+            )
             out_files.append(out_file)
         return out_files
 
     with tempfile.TemporaryDirectory(prefix="litgraph_odl_") as tmp:
         tmp_dir = Path(tmp)
+        _emit_parser_event(
+            event_cb,
+            {
+                "type": "phase",
+                "phase": "odl_parse",
+                "ts_ms": round(time.time() * 1000, 1),
+                "meta": {"mode": expected_parse_mode, "pending": len(pdfs_to_parse), "deep_scientific": deep_scientific},
+            },
+        )
         actual_mode = _run_opendataloader(
             pdfs_to_parse,
             tmp_dir,
@@ -1757,6 +1864,7 @@ def parse_pdfs(
             hybrid_mode=hybrid_mode,
             do_ocr=do_ocr,
             verbose=verbose,
+            deep_scientific=deep_scientific,
         )
 
         jobs: list[tuple[str, str, dict[int, float], str, str, str]] = []
@@ -1774,8 +1882,42 @@ def parse_pdfs(
                 sha_map[pdf_file.name],
             ))
 
+        _emit_parser_event(
+            event_cb,
+            {
+                "type": "phase",
+                "phase": "ast_build",
+                "ts_ms": round(time.time() * 1000, 1),
+                "meta": {"mode": actual_mode, "pending": len(jobs)},
+            },
+        )
         use_pool = len(pdfs_to_parse) >= 2 and os.getenv("LITGRAPH_AST_WORKERS", "").strip() != "1"
         results: list[dict] = []
+        ast_done = 0
+
+        def _record_ast(res: dict) -> None:
+            nonlocal ast_done
+            ast_done += 1
+            _emit_ast_result(res, requested_mode=resolved_mode, hybrid_mode=hybrid_mode)
+            _emit_parser_event(
+                event_cb,
+                {
+                    "type": "paper_progress",
+                    "phase": "ast_build",
+                    "paper_id": res["file_name"],
+                    "completed": ast_done,
+                    "total": len(jobs),
+                    "stats": {
+                        "chunks": int(res.get("chunks", 0)),
+                        "tables": int(res.get("tables", 0)),
+                        "figures": int(res.get("figures", 0)),
+                        "formulas": int(res.get("formulas", 0)),
+                    },
+                },
+            )
+            results.append(res)
+            out_files.append(Path(res["out_file"]))
+
         if use_pool:
             max_workers = min(4, max(1, (os.cpu_count() or 4) // 2), len(pdfs_to_parse))
             try:
@@ -1785,10 +1927,7 @@ def parse_pdfs(
                 ) as pool:
                     fut_map = {pool.submit(_build_single_ast_worker, *job): job[1] for job in jobs}
                     for fut in concurrent.futures.as_completed(fut_map):
-                        res = fut.result()
-                        _emit_ast_result(res, requested_mode=resolved_mode, hybrid_mode=hybrid_mode)
-                        results.append(res)
-                        out_files.append(Path(res["out_file"]))
+                        _record_ast(fut.result())
             except Exception as exc:
                 log_event(
                     "parser.ast_pool_fallback",
@@ -1799,14 +1938,10 @@ def parse_pdfs(
                 for job in jobs:
                     if Path(job[1]).name in done_names:
                         continue
-                    res = _build_single_ast_worker(*job)
-                    _emit_ast_result(res, requested_mode=resolved_mode, hybrid_mode=hybrid_mode)
-                    out_files.append(Path(res["out_file"]))
+                    _record_ast(_build_single_ast_worker(*job))
         else:
             for job in jobs:
-                res = _build_single_ast_worker(*job)
-                _emit_ast_result(res, requested_mode=resolved_mode, hybrid_mode=hybrid_mode)
-                out_files.append(Path(res["out_file"]))
+                _record_ast(_build_single_ast_worker(*job))
 
     return out_files
 

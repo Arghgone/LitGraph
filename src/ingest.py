@@ -71,6 +71,15 @@ def _emit(msg: str, log_cb: Callable[[str], None] | None) -> None:
         print(msg, flush=True)
 
 
+def _emit_event(event_cb: Callable[[dict], None] | None, payload: dict) -> None:
+    if event_cb is None:
+        return
+    try:
+        event_cb(payload)
+    except Exception:
+        pass
+
+
 def run_ingest_pipeline(
     pdf_paths: list[str | Path],
     *,
@@ -79,13 +88,17 @@ def run_ingest_pipeline(
     hybrid_mode: str = "auto",
     verbose: bool = True,
     log_cb: Callable[[str], None] | None = None,
+    event_cb: Callable[[dict], None] | None = None,
     embedder=None,
     store=None,
     provider_mode: str = "auto",
     gpu_mem_limit: int | None = None,
     force: bool = False,
+    deep_scientific: bool = False,
 ) -> list[Path]:
     """Core callable ingestion pipeline reusable in-process by FastAPI and via CLI."""
+    import time as _time
+
     owns_store = store is None
     redirect_ctx = (
         contextlib.redirect_stdout(_LineStreamRedirect(log_cb))
@@ -101,6 +114,7 @@ def run_ingest_pipeline(
             hybrid_mode=hybrid_mode,
             ocr=do_ocr,
             force=force,
+            deep_scientific=deep_scientific,
             in_process=log_cb is not None,
         ) as total_meta:
             json_paths = parse_pdfs(
@@ -110,11 +124,22 @@ def run_ingest_pipeline(
                 hybrid_mode=hybrid_mode,
                 verbose=verbose,
                 force=force,
+                deep_scientific=deep_scientific,
+                event_cb=event_cb,
             )
             if not json_paths:
                 total_meta["indexed"] = 0
                 return []
 
+            _emit_event(
+                event_cb,
+                {
+                    "type": "phase",
+                    "phase": "embed_index",
+                    "ts_ms": round(_time.time() * 1000, 1),
+                    "meta": {"file_count": len(json_paths), "provider_mode": provider_mode},
+                },
+            )
             _emit("[Ingest] Initializing graph store & FastEmbed...", log_cb)
             with timed_span(
                 "ingest.indexer_init",
@@ -146,6 +171,7 @@ def run_ingest_pipeline(
 
                 pending_json_paths: list[str] = []
                 pending_shas: list[tuple[str, str]] = []
+                pending_stats: list[tuple[str, dict]] = []
                 skipped_delta = 0
 
                 for jp in json_paths:
@@ -156,6 +182,12 @@ def run_ingest_pipeline(
                         continue
                     fname = str(ast_meta.get("file_name") or f"{Path(jp).stem}.pdf")
                     src_sha = str(ast_meta.get("source_sha256") or "")
+                    stats = {
+                        "chunks": len(ast_meta.get("text_chunks") or []),
+                        "tables": len(ast_meta.get("tables") or []),
+                        "figures": len(ast_meta.get("figures") or []),
+                        "formulas": int(ast_meta.get("formulas_count", 0)),
+                    }
                     stored_sha = ""
                     if isinstance(papers_meta, dict) and isinstance(papers_meta.get(fname), dict):
                         stored_sha = str(papers_meta[fname].get("source_sha256") or "")
@@ -171,9 +203,21 @@ def run_ingest_pipeline(
                             source_sha256=src_sha[:12],
                         )
                         skipped_delta += 1
+                        _emit_event(
+                            event_cb,
+                            {
+                                "type": "paper_progress",
+                                "phase": "delta_skip",
+                                "paper_id": fname,
+                                "completed": skipped_delta,
+                                "total": len(json_paths),
+                                "stats": stats,
+                            },
+                        )
                         continue
 
                     pending_json_paths.append(str(jp))
+                    pending_stats.append((fname, stats))
                     if src_sha:
                         pending_shas.append((fname, src_sha))
 
@@ -184,6 +228,18 @@ def run_ingest_pipeline(
                         log_cb,
                     )
                     indexer.index_files(pending_json_paths)
+                    for idx_p, (fname, stats) in enumerate(pending_stats, start=1):
+                        _emit_event(
+                            event_cb,
+                            {
+                                "type": "paper_progress",
+                                "phase": "embed_index",
+                                "paper_id": fname,
+                                "completed": idx_p,
+                                "total": len(pending_stats),
+                                "stats": stats,
+                            },
+                        )
                     if pending_shas:
                         for fname, src_sha in pending_shas:
                             manifest[fname] = src_sha

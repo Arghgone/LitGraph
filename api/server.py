@@ -39,6 +39,7 @@ from src.retriever import LitGraphRetriever
 from src.server_manager import (
     choose_ingest_vram_tier,
     disable_ecoqos_and_set_normal_priority,
+    ensure_hybrid_worker,
     evict_for_ingestion,
     get_gpu_vram_info,
     is_server_online,
@@ -89,6 +90,8 @@ class LocateBBoxRequest(BaseModel):
     page_no: int = Field(default=1, ge=1)
     snippet: str = Field(default="")
     fallback_bbox: list[float] | None = None
+    quote: str | None = None
+    chunk_bbox: str | None = None
 
 
 def _sse(event: str, data: Any) -> str:
@@ -305,6 +308,7 @@ def _infer_followup_scope(req: ChatRequest, all_papers: set[str]) -> list[str]:
 class HybridActionRequest(BaseModel):
     ocr: bool = False
     reload_llm: bool = True
+    deep_scientific: bool = False
 
 
 @app.get("/api/health")
@@ -410,27 +414,131 @@ def serve_pdf(paper_id: str) -> FileResponse:
     return FileResponse(path=str(target), media_type="application/pdf", filename=safe_name)
 
 
+def _locate_quote_sub_bboxes(
+    page,
+    quote: str | None,
+    chunk_bbox_str: str | None,
+) -> dict[str, Any]:
+    """Match the highest-overlap contiguous word window against quote using PyMuPDF words."""
+    empty: dict[str, Any] = {
+        "sub_bboxes": [],
+        "sub_bboxes_norm": [],
+        "matched_text": "",
+        "match_score": 0.0,
+    }
+    if not quote or not quote.strip():
+        return empty
+    q_toks = re.findall(r"[a-z0-9]+", quote.lower())
+    if not q_toks:
+        return empty
+    q_set = set(q_toks)
+    words = page.get_text("words") or []
+    if not words:
+        return empty
+
+    cb: list[float] | None = None
+    if chunk_bbox_str:
+        try:
+            parts = [float(p.strip()) for p in chunk_bbox_str.split(",")]
+            if len(parts) == 4:
+                cb = parts
+        except Exception:
+            cb = None
+
+    filtered_words = words
+    if cb is not None:
+        in_box = [
+            w for w in words
+            if float(w[2]) >= cb[0] - 8.0 and float(w[0]) <= cb[2] + 8.0
+            and float(w[3]) >= cb[1] - 8.0 and float(w[1]) <= cb[3] + 8.0
+        ]
+        if in_box:
+            filtered_words = in_box
+
+    tok_words: list[tuple[str, tuple]] = []
+    for w in filtered_words:
+        norm = re.sub(r"[^a-z0-9]+", "", str(w[4]).lower())
+        if norm:
+            tok_words.append((norm, w))
+    if not tok_words:
+        return empty
+
+    win_len = min(len(tok_words), max(1, len(q_toks)))
+    best_score = 0.0
+    best_slice: list[tuple[str, tuple]] = []
+    step_sizes = sorted({win_len, max(1, int(win_len * 0.8)), min(len(tok_words), int(win_len * 1.25))})
+    for ws in step_sizes:
+        if ws <= 0 or ws > len(tok_words):
+            continue
+        for i in range(0, len(tok_words) - ws + 1):
+            window = tok_words[i : i + ws]
+            w_set = {tw[0] for tw in window}
+            overlap = len(q_set & w_set)
+            ratio = overlap / max(1, len(q_set))
+            if ratio > best_score:
+                best_score = ratio
+                best_slice = window
+
+    if best_score < 0.35 or not best_slice:
+        return empty
+
+    pw = float(page.rect.width or 1.0)
+    ph = float(page.rect.height or 1.0)
+    lines_map: dict[tuple[int, int], list[tuple]] = {}
+    for _norm, w in best_slice:
+        key = (int(w[5]), int(w[6]))
+        lines_map.setdefault(key, []).append(w)
+
+    sub_bboxes: list[list[float]] = []
+    sub_bboxes_norm: list[list[float]] = []
+    for _key in sorted(lines_map.keys()):
+        grp = lines_map[_key]
+        x0 = max(0.0, min(float(w[0]) for w in grp) - 1.5)
+        y0 = max(0.0, min(float(w[1]) for w in grp) - 1.0)
+        x1 = max(float(w[2]) for w in grp) + 1.5
+        y1 = max(float(w[3]) for w in grp) + 1.0
+        sub_bboxes.append([round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)])
+        sub_bboxes_norm.append([
+            round(x0 / pw, 5),
+            round(y0 / ph, 5),
+            round(x1 / pw, 5),
+            round(y1 / ph, 5),
+        ])
+
+    matched_text = " ".join(str(w[4]) for _n, w in best_slice)
+    return {
+        "sub_bboxes": sub_bboxes,
+        "sub_bboxes_norm": sub_bboxes_norm,
+        "matched_text": matched_text,
+        "match_score": round(best_score, 4),
+    }
+
+
 @app.post("/api/pdf/{paper_id}/locate")
 def locate_pdf_snippet(paper_id: str, req: LocateBBoxRequest) -> dict[str, Any]:
-    """Locate the tightest line/row bbox for a cited snippet on a PDF page using PyMuPDF."""
+    """Locate the tightest line/row bbox (and optional sentence-level sub_bboxes) using PyMuPDF."""
     import pymupdf
 
     safe_name = Path(paper_id).name
     target = (RAW_PDFS / safe_name).resolve()
     fallback = req.fallback_bbox if (isinstance(req.fallback_bbox, list) and len(req.fallback_bbox) == 4) else None
+    empty_sub = {"sub_bboxes": [], "sub_bboxes_norm": [], "matched_text": "", "match_score": 0.0}
     if target.parent != RAW_PDFS.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
-        return {"bbox": fallback, "exact": False, "page_no": req.page_no}
+        return {"bbox": fallback, "exact": False, "page_no": req.page_no, **empty_sub}
 
     snippet = re.sub(r"\[[^\[\]]+?\.pdf,\s*Page\s+\d+\]", " ", req.snippet or "", flags=re.I)
     snippet = re.sub(r"[*_`#>\[\]()]+", " ", snippet)
     snippet = re.sub(r"\s+", " ", snippet).strip()
-    if not snippet:
-        return {"bbox": fallback, "exact": False, "page_no": req.page_no}
+    if not snippet and not (req.quote and req.quote.strip()):
+        return {"bbox": fallback, "exact": False, "page_no": req.page_no, **empty_sub}
 
     try:
         with pymupdf.open(str(target)) as doc:
             pno = max(1, min(int(req.page_no), len(doc)))
             page = doc[pno - 1]
+            sub_info = _locate_quote_sub_bboxes(page, req.quote, req.chunk_bbox)
+            if not snippet:
+                return {"bbox": fallback, "exact": bool(sub_info["sub_bboxes"]), "page_no": pno, **sub_info}
 
             # 1. Build high-signal exact phrases (URLs, emails, quoted terms, proper names, numbers, 2-4 word spans)
             phrases: list[str] = []
@@ -504,6 +612,7 @@ def locate_pdf_snippet(paper_id: str, req: LocateBBoxRequest) -> dict[str, Any]:
                     "bbox": [round(max(0.0, x0), 2), round(max(0.0, y0), 2), round(x1, 2), round(y1, 2)],
                     "exact": True,
                     "page_no": pno,
+                    **sub_info,
                 }
 
             # 2. Fallback: score PyMuPDF text lines by token overlap with snippet
@@ -541,11 +650,12 @@ def locate_pdf_snippet(paper_id: str, req: LocateBBoxRequest) -> dict[str, Any]:
                     "bbox": [round(max(0.0, x0), 2), round(max(0.0, y0), 2), round(x1, 2), round(y1, 2)],
                     "exact": False,
                     "page_no": pno,
+                    **sub_info,
                 }
     except Exception:
         pass
 
-    return {"bbox": fallback, "exact": False, "page_no": req.page_no}
+    return {"bbox": fallback, "exact": False, "page_no": req.page_no, **empty_sub}
 
 
 @app.get("/api/graph")
@@ -695,6 +805,11 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                         "records": _dedupe_provenance_records(payload.get("records") or [], max_items=6),
                     },
                 )
+                tel = payload.get("telemetry") or {}
+                for ev_key in ("query_route", "retrieval_candidates", "rerank_survivors", "abstain"):
+                    ev_obj = tel.get(ev_key)
+                    if isinstance(ev_obj, dict):
+                        yield _sse(ev_key, ev_obj)
 
                 # Stream tokens from worker thread without blocking asyncio loop
                 loop = asyncio.get_running_loop()
@@ -773,6 +888,7 @@ async def ingest_stream(
     vram_swap: bool | None = Form(default=None),
     keep_hybrid_warm: bool = Form(default=False),
     force: bool = Form(default=False),
+    deep_scientific: bool = Form(default=False),
     verbose: bool = Form(default=True),
 ) -> StreamingResponse:
     retriever, _ = _require_services()
@@ -800,7 +916,9 @@ async def ingest_stream(
         detail = "No valid PDF files provided." + (f" Rejected: {'; '.join(rejected)}" if rejected else "")
         raise HTTPException(status_code=400, detail=detail)
 
-    if mode == "auto":
+    if deep_scientific:
+        resolved_mode = "hybrid"
+    elif mode == "auto":
         # Smart born-digital vs scanned triage (~20ms): keep LLM alive for clean text PDFs
         from src.parser import _inspect_pdf
 
@@ -887,7 +1005,11 @@ async def ingest_stream(
                         yield _sse("log", {"line": _stamp("LLM unloaded from VRAM." if did_evict else "VRAM eviction skipped.")})
                     if resolved_mode == "hybrid" and keep_hybrid_warm:
                         yield _sse("log", {"line": _stamp("Ensuring warm HybridServer daemon is online...")})
-                        warm_url = await asyncio.to_thread(start_hybrid_server, do_ocr=ocr)
+                        warm_url = await asyncio.to_thread(
+                            ensure_hybrid_worker,
+                            do_ocr=ocr,
+                            enrich_formula=deep_scientific,
+                        )
                         state.gpu_state = GpuState.HYBRID_READY if warm_url else GpuState.IDLE
                         yield _sse("log", {"line": _stamp(f"Warm HybridServer ready at {warm_url}" if warm_url else "Warm daemon unavailable; falling back to per-batch server.")})
                     else:
@@ -899,6 +1021,10 @@ async def ingest_stream(
             def _log_cb(clean: str) -> None:
                 if clean:
                     loop.call_soon_threadsafe(line_queue.put_nowait, ("line", clean))
+
+            def _event_cb(ev: dict[str, Any]) -> None:
+                if isinstance(ev, dict):
+                    loop.call_soon_threadsafe(line_queue.put_nowait, ("event", ev))
 
             def _run_in_process() -> None:
                 set_run_id(run_id)
@@ -917,6 +1043,7 @@ async def ingest_stream(
                         include_hw=True,
                         vram_tier=tier,
                         provider_mode=provider_mode,
+                        deep_scientific=deep_scientific,
                     ) as sub_meta:
                         warm_emb = (
                             retriever.embedder
@@ -933,11 +1060,13 @@ async def ingest_stream(
                             hybrid_mode=hybrid_mode,
                             verbose=verbose,
                             log_cb=_log_cb,
+                            event_cb=_event_cb,
                             embedder=warm_emb,
                             store=retriever.backend,
                             provider_mode=provider_mode,
                             gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
                             force=force,
+                            deep_scientific=deep_scientific,
                         )
                         sub_meta["indexed"] = len(indexed)
                         sub_meta["returncode"] = 0
@@ -952,6 +1081,8 @@ async def ingest_stream(
                 kind, val = await line_queue.get()
                 if kind == "line":
                     yield _sse("log", {"line": _stamp(val)})
+                elif kind == "event":
+                    yield f"data: {json.dumps(val, ensure_ascii=False, default=str)}\n\n"
                 elif kind == "err":
                     rc = 1
                     yield _sse("error", {"message": val})
@@ -970,6 +1101,7 @@ async def ingest_stream(
                 async with state.llm_lock:
                     state.gpu_state = GpuState.LOADING_LLM
                     state.gpu_error = None
+                    yield f"data: {json.dumps({'type': 'phase', 'phase': 'llm_restore', 'ts_ms': round(time.time() * 1000, 1), 'meta': {}}, ensure_ascii=False)}\n\n"
                     reload_label = (
                         "Reloading LLM model via router mode..."
                         if router_mode_enabled() and await asyncio.to_thread(is_server_online)
@@ -987,6 +1119,7 @@ async def ingest_stream(
             if retriever.store_name != "local":
                 await asyncio.to_thread(retriever.reload_store)
             total_s = round(time.perf_counter() - t_batch, 2)
+            yield f"data: {json.dumps({'type': 'phase', 'phase': 'complete', 'ts_ms': round(time.time() * 1000, 1), 'meta': {'returncode': rc, 'elapsed_s': total_s}}, ensure_ascii=False)}\n\n"
             log_event(
                 "api.upload_complete",
                 "ok" if rc == 0 else "error",
@@ -1051,7 +1184,11 @@ async def api_start_hybrid(req: HybridActionRequest) -> dict[str, Any]:
         state.gpu_error = None
         if settings.vram_swap and await asyncio.to_thread(is_server_online):
             await asyncio.to_thread(evict_for_ingestion, force=True)
-        url = await asyncio.to_thread(start_hybrid_server, do_ocr=req.ocr)
+        url = await asyncio.to_thread(
+            ensure_hybrid_worker,
+            do_ocr=req.ocr,
+            enrich_formula=req.deep_scientific,
+        )
         state.gpu_state = GpuState.HYBRID_READY if url else GpuState.ERROR
         if not url:
             state.gpu_error = "HybridServer failed to start."

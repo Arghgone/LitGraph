@@ -808,3 +808,134 @@ def resume_after_ingestion(timeout: int = 45) -> bool:
         log_event("llm.resume", "already_online")
         return True
     return start_llm_server(timeout=timeout)
+
+
+_ACTIVE_HYBRID_ENRICH_FORMULA: bool | None = None
+_ACTIVE_HYBRID_OCR: bool | None = None
+_SCIENTIFIC_HYBRID_PROC: subprocess.Popen | None = None
+_SCIENTIFIC_HYBRID_URL: str | None = None
+
+
+def _wait_hybrid_http(url: str, *, timeout: float = 90.0) -> bool:
+    deadline = time.perf_counter() + timeout
+    while time.perf_counter() < deadline:
+        for path in ("/health", "/"):
+            try:
+                with urllib.request.urlopen(f"{url.rstrip('/')}{path}", timeout=2) as resp:
+                    if 200 <= resp.status < 500:
+                        return True
+            except Exception:
+                continue
+        time.sleep(0.5)
+    return False
+
+
+def stop_scientific_hybrid_worker() -> bool:
+    """Stop any managed --enrich-formula hybrid worker launched by server_manager."""
+    global _SCIENTIFIC_HYBRID_PROC, _SCIENTIFIC_HYBRID_URL, _ACTIVE_HYBRID_ENRICH_FORMULA, _ACTIVE_HYBRID_OCR
+    stopped = False
+    if _SCIENTIFIC_HYBRID_PROC is not None:
+        try:
+            _SCIENTIFIC_HYBRID_PROC.terminate()
+            _SCIENTIFIC_HYBRID_PROC.wait(timeout=5)
+        except Exception:
+            try:
+                _SCIENTIFIC_HYBRID_PROC.kill()
+            except Exception:
+                pass
+        _SCIENTIFIC_HYBRID_PROC = None
+        _SCIENTIFIC_HYBRID_URL = None
+        stopped = True
+    _ACTIVE_HYBRID_ENRICH_FORMULA = None
+    _ACTIVE_HYBRID_OCR = None
+    return stopped
+
+
+def get_active_hybrid_flags() -> dict[str, object]:
+    return {
+        "enrich_formula": _ACTIVE_HYBRID_ENRICH_FORMULA,
+        "ocr": _ACTIVE_HYBRID_OCR,
+        "scientific_url": _SCIENTIFIC_HYBRID_URL,
+    }
+
+
+def ensure_hybrid_worker(*, do_ocr: bool = False, enrich_formula: bool = False, port: int = 5002) -> str | None:
+    """Start or restart the hybrid worker when switching between standard and --enrich-formula modes."""
+    global _ACTIVE_HYBRID_ENRICH_FORMULA, _ACTIVE_HYBRID_OCR, _SCIENTIFIC_HYBRID_PROC, _SCIENTIFIC_HYBRID_URL
+    from src.hybrid_manager import is_hybrid_server_online, start_hybrid_server, stop_hybrid_server
+
+    need_restart = (
+        (_ACTIVE_HYBRID_ENRICH_FORMULA is not None and _ACTIVE_HYBRID_ENRICH_FORMULA != bool(enrich_formula))
+        or (_ACTIVE_HYBRID_OCR is not None and _ACTIVE_HYBRID_OCR != bool(do_ocr))
+    )
+    if need_restart:
+        log_event(
+            "hybrid.mode_switch_restart",
+            "ok",
+            prev_enrich_formula=_ACTIVE_HYBRID_ENRICH_FORMULA,
+            new_enrich_formula=bool(enrich_formula),
+            prev_ocr=_ACTIVE_HYBRID_OCR,
+            new_ocr=bool(do_ocr),
+        )
+        stop_scientific_hybrid_worker()
+        try:
+            stop_hybrid_server()
+        except Exception:
+            pass
+
+    if not enrich_formula:
+        url = start_hybrid_server(do_ocr=do_ocr)
+        if url:
+            _ACTIVE_HYBRID_ENRICH_FORMULA = False
+            _ACTIVE_HYBRID_OCR = bool(do_ocr)
+        return url
+
+    # Deep scientific mode: launch opendataloader-pdf-hybrid with --enrich-formula
+    if _SCIENTIFIC_HYBRID_PROC is not None and _SCIENTIFIC_HYBRID_PROC.poll() is None and _SCIENTIFIC_HYBRID_URL:
+        return _SCIENTIFIC_HYBRID_URL
+
+    if is_hybrid_server_online():
+        try:
+            stop_hybrid_server()
+        except Exception:
+            pass
+
+    import shutil
+
+    exe = shutil.which("opendataloader-pdf-hybrid")
+    if not exe:
+        log_event("hybrid.scientific_start", "missing_binary", status="warn")
+        return None
+
+    args = [exe, "--port", str(port), "--device", "auto", "--enrich-formula"]
+    args.append("--force-ocr" if do_ocr else "--no-ocr")
+    url = f"http://127.0.0.1:{port}"
+    try:
+        ensure_dirs()
+        log_path = LOGS_DIR / "hybrid_scientific.log"
+        with open(log_path, "ab") as log_f:
+            proc = subprocess.Popen(
+                args,
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                shell=False,
+                **hidden_subprocess_kwargs(),
+            )
+        disable_ecoqos_and_set_normal_priority(handle=int(getattr(proc, "_handle", 0)) or None)
+        if _wait_hybrid_http(url, timeout=90.0):
+            _SCIENTIFIC_HYBRID_PROC = proc
+            _SCIENTIFIC_HYBRID_URL = url
+            _ACTIVE_HYBRID_ENRICH_FORMULA = True
+            _ACTIVE_HYBRID_OCR = bool(do_ocr)
+            log_event("hybrid.scientific_start", "ok", url=url, args=args)
+            return url
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        log_event("hybrid.scientific_start", "timeout", url=url, status="error")
+        return None
+    except Exception as exc:
+        log_event("hybrid.scientific_start", "error", error=f"{type(exc).__name__}: {exc}", status="error")
+        return None

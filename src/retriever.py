@@ -449,14 +449,19 @@ class LitGraphRetriever:
                 mentioned_count=len(mentioned),
                 inferred_count=len(inferred_ids),
             )
+        route_ms = round((time.perf_counter() - t0) * 1000, 1)
 
         sub_queries_raw = [effective_query] if mode == "GLOBAL" else decompose_query(effective_query, enabled=use_decompose)
         if not sub_queries_raw:
             sub_queries_raw = [effective_query]
 
         clean_subs = [_strip_paper_names(sq, mentioned) if mentioned else sq for sq in sub_queries_raw]
+        t_recall_start = time.perf_counter()
         sub_embs = embed_texts(self.embedder, clean_subs)
         q_emb = sub_embs[0]
+        raw_candidates: list[dict] = []
+        recall_ms = 0.0
+        rerank_ms = 0.0
 
         if mode == "GRAPH":
             q_terms = tokenize(effective_query, drop_stopwords=True)
@@ -477,14 +482,19 @@ class LitGraphRetriever:
                 per_paper_pool = max(per_paper_k * 3, 6) if use_rerank else per_paper_k
                 buckets: list[list[dict]] = []
                 for pid in targets:
+                    t_r0 = time.perf_counter()
                     hits = self._retrieve_pool_for_subqueries(
                         clean_subs,
                         sub_embs,
                         cand_k=per_paper_pool,
                         paper_ids={pid},
                     )
+                    recall_ms += (time.perf_counter() - t_r0) * 1000
+                    raw_candidates.extend(hits)
                     if use_rerank:
+                        t_rr0 = time.perf_counter()
                         hits = self.reranker.rerank_multi(clean_subs, hits, top_k=per_paper_k)
+                        rerank_ms += (time.perf_counter() - t_rr0) * 1000
                     else:
                         hits = hits[:per_paper_k]
                     for rec in hits:
@@ -496,6 +506,7 @@ class LitGraphRetriever:
 
         elif mode == "GLOBAL":
             cards = self.backend.retrieve_global()
+            recall_ms = (time.perf_counter() - t_recall_start) * 1000
             records = []
             n_cards = max(1, len(cards))
             budget_chars = max(2000, int(get_settings().max_context_chars))
@@ -533,6 +544,7 @@ class LitGraphRetriever:
                         "mode": "GLOBAL",
                     }
                 )
+            raw_candidates = list(records)
 
         elif mode == "MULTI_PAPER":
             targets = mentioned if len(mentioned) >= 2 else inferred_ids
@@ -551,14 +563,19 @@ class LitGraphRetriever:
                     target_subs = clean_subs
                     target_embs = sub_embs
 
+                t_r0 = time.perf_counter()
                 hits = self._retrieve_pool_for_subqueries(
                     target_subs,
                     target_embs,
                     cand_k=per_paper_pool,
                     paper_ids={pid},
                 )
+                recall_ms += (time.perf_counter() - t_r0) * 1000
+                raw_candidates.extend(hits)
                 if use_rerank:
+                    t_rr0 = time.perf_counter()
                     hits = self.reranker.rerank_multi(target_subs, hits, top_k=per_paper_k)
+                    rerank_ms += (time.perf_counter() - t_rr0) * 1000
                 else:
                     hits = hits[:per_paper_k]
                 for rec in hits:
@@ -578,14 +595,19 @@ class LitGraphRetriever:
         else:
             scoped = {mentioned[0]} if len(mentioned) == 1 else None
             cand_k = max(k * 3, pool_cap) if use_rerank else k
+            t_r0 = time.perf_counter()
             records = self._retrieve_pool_for_subqueries(
                 clean_subs,
                 sub_embs,
                 cand_k=cand_k,
                 paper_ids=scoped,
             )
+            recall_ms = (time.perf_counter() - t_r0) * 1000
+            raw_candidates = list(records)
             if use_rerank:
+                t_rr0 = time.perf_counter()
                 records = self.reranker.rerank_multi(clean_subs, records, top_k=k)
+                rerank_ms = (time.perf_counter() - t_rr0) * 1000
             else:
                 records = records[:k]
             for rec in records:
@@ -622,6 +644,59 @@ class LitGraphRetriever:
             elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
         low_confidence = bool(records) and all(bool(r.get("low_confidence")) for r in records)
+        survivor_logits = [
+            float(r["rerank_score"])
+            for r in records
+            if r.get("rerank_score") is not None
+        ]
+        top1_logit = round(max(survivor_logits), 4) if survivor_logits else None
+        pruned_count = max(0, len(raw_candidates) - sum(1 for r in records if r.get("paper_id") != "knowledge-graph"))
+        telemetry_events = {
+            "query_route": {
+                "type": "query_route",
+                "mode": mode,
+                "rewrite_from": query if effective_query != query else None,
+                "rewrite_to": effective_query if effective_query != query else None,
+                "route_ms": route_ms,
+            },
+            "retrieval_candidates": {
+                "type": "retrieval_candidates",
+                "candidates": [
+                    {
+                        "paper_id": str(c.get("paper_id") or ""),
+                        "page": int(c["page_no"]) if c.get("page_no") is not None else None,
+                        "score": round(float(c.get("score") or 0.0), 4),
+                    }
+                    for c in raw_candidates[:24]
+                ],
+                "recall_ms": round(recall_ms, 1),
+            },
+            "rerank_survivors": {
+                "type": "rerank_survivors",
+                "survivors": [
+                    {
+                        "paper_id": str(r.get("paper_id") or ""),
+                        "page": int(r["page_no"]) if r.get("page_no") is not None else None,
+                        "logit": round(float(r.get("rerank_score") if r.get("rerank_score") is not None else (r.get("score") or 0.0)), 4),
+                    }
+                    for r in records
+                    if r.get("paper_id") != "knowledge-graph"
+                ],
+                "pruned_count": pruned_count,
+                "top1_logit": top1_logit,
+                "low_conf": low_confidence,
+                "rerank_ms": round(rerank_ms, 1),
+            },
+            "abstain": (
+                {
+                    "type": "abstain",
+                    "reason": "low_rerank_confidence",
+                    "top1_logit": top1_logit,
+                }
+                if low_confidence
+                else None
+            ),
+        }
         return {
             "query": query,
             "standalone_query": effective_query,
@@ -631,6 +706,7 @@ class LitGraphRetriever:
             "sub_queries": clean_subs,
             "low_confidence": low_confidence,
             "records": records,
+            "telemetry": telemetry_events,
         }
 
 
