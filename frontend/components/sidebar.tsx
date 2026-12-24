@@ -26,6 +26,8 @@ import {
   type IngestTypedEvent,
   type StatusResponse,
 } from "@/lib/api";
+import { FileUpload } from "@/components/ui/file-upload";
+import { Sidebar as AceternitySidebar, SidebarBody } from "@/components/ui/sidebar";
 
 export interface SavedSessionSummary {
   id: string;
@@ -226,53 +228,41 @@ export function Sidebar({
   };
 
   return (
-    <aside className="flex h-full w-72 shrink-0 flex-col overflow-hidden border-r border-white/10 bg-[#11151f]/90 backdrop-blur-md">
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          <Upload className="h-3.5 w-3.5 text-cyan-400" />
-          Ingest &amp; Corpus
-        </div>
-        <button
-          onClick={onClose}
-          className="rounded-md p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
-          title="Collapse sidebar"
-        >
-          <PanelLeftClose className="h-4 w-4" />
-        </button>
-      </div>
+    <AceternitySidebar open={open} setOpen={(val) => {
+      const next = typeof val === "function" ? val(open) : val;
+      if (!next) onClose();
+    }} animate={true}>
+      <SidebarBody className="glass-rail h-full w-72 shrink-0 flex-col overflow-hidden rounded-2xl border p-0">
+        <aside className="flex h-full w-full flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <Upload className="h-3.5 w-3.5 text-cyan-400" />
+              Ingest &amp; Corpus
+            </div>
+            <button
+              onClick={onClose}
+              className="rounded-md p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+              title="Collapse sidebar"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          </div>
 
-      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-4">
-        {/* Dropzone */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            addFiles(e.dataTransfer.files);
-          }}
-          onClick={() => inputRef.current?.click()}
-          className={`cursor-pointer rounded-xl border border-dashed p-3.5 text-center transition ${
-            dragging
-              ? "border-cyan-400 bg-cyan-500/10"
-              : "border-white/15 bg-black/20 hover:border-white/30 hover:bg-white/[0.03]"
-          }`}
-        >
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            multiple
-            className="hidden"
-            onChange={(e) => addFiles(e.target.files)}
-          />
-          <Upload className="mx-auto mb-1.5 h-4 w-4 text-zinc-400" />
-          <p className="text-xs font-medium text-zinc-200">Drop PDFs or click to browse</p>
-          <p className="mt-0.5 text-[11px] text-zinc-500">Single JVM batch parse</p>
-        </div>
+          <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-4">
+            {/* Aceternity FileUpload Dropzone */}
+            <FileUpload
+              compact
+              multiple
+              accept={{ "application/pdf": [".pdf"] }}
+              onChange={(files) => {
+                const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+                if (!pdfs.length) return;
+                setSelectedFiles((prev) => {
+                  const seen = new Set(prev.map((f) => f.name));
+                  return [...prev, ...pdfs.filter((f) => !seen.has(f.name))];
+                });
+              }}
+            />
 
         {selectedFiles.length > 0 && (
           <div className="space-y-1.5">
@@ -683,5 +673,7 @@ export function Sidebar({
         )}
       </div>
     </aside>
+      </SidebarBody>
+    </AceternitySidebar>
   );
 }

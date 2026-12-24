@@ -41,7 +41,6 @@ import {
   type StatusResponse,
   type WorkspaceInfo,
 } from "@/lib/api";
-import { ApertureBoot } from "@/components/aperture-boot";
 import { ChatPanel, type ChatMessage } from "@/components/chat-panel";
 import { CitationTether, type HoveredCitationState } from "@/components/citation-tether";
 import { CommandPalette } from "@/components/command-palette";
@@ -54,8 +53,10 @@ import {
 import { GraphExplorer } from "@/components/graph-explorer";
 import { GravitationalDropField } from "@/components/gravitational-drop-field";
 import { IngestionCinema } from "@/components/ingestion-cinema";
+import { OnyxLitgraphPreloader } from "@/components/onyx-litgraph-preloader";
 import { PdfInspector } from "@/components/pdf-inspector";
 import { Sidebar, type SavedSessionSummary, type TuningState } from "@/components/sidebar";
+import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 
 const STORAGE_KEY = "litgraph_sessions_v3";
 
@@ -686,10 +687,9 @@ export default function LitGraphWorkspace() {
           setIngestElapsedSec(null);
         }}
       />
-      {/* Optical Aperture Cold-Boot Overlay */}
-      <ApertureBoot
-        apiOnline={apiOnline}
-        status={status}
+      {/* Fast Onyx LitGraph 3D Glyph Preloader */}
+      <OnyxLitgraphPreloader
+        progress={(apiOnline ? 0.5 : 0.15) + (status ? 0.5 : 0)}
         forceOpen={apertureForceOpen}
         onDismiss={() => setApertureForceOpen(false)}
       />
@@ -894,6 +894,13 @@ export default function LitGraphWorkspace() {
             >
               <Activity className="h-3.5 w-3.5" />
             </button>
+
+            <AnimatedThemeToggler
+              duration={420}
+              variant="circle"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.03] text-zinc-300 ring-1 ring-white/[0.07] transition hover:bg-white/[0.09] hover:text-cyan-200 [&_svg]:h-3.5 [&_svg]:w-3.5"
+              title="Toggle Dark / Light theme"
+            />
 
             <button
               onClick={() => setTuningOpen((v) => !v)}

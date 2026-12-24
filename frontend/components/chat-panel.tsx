@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -11,16 +12,19 @@ import {
   ClipboardCheck,
   FileText,
   MapPin,
-  Send,
   Sparkles,
   Square,
   Table2,
   X,
 } from "lucide-react";
 import { exportAudit, type ChatDoneEvent, type ChatMetaEvent, type CorpusItem, type EvidenceRecord } from "@/lib/api";
+import { ConversationMinimap, type MinimapItem } from "@/components/conversation-minimap";
 import type { QueryTelemetryState } from "@/components/engineering-drawer";
-import { GuardrailBanner, InkStreamTail, splitInkTail } from "@/components/ink-stream-text";
+import { GuardrailBanner, StreamingInkProse } from "@/components/ink-stream-text";
 import { QueryMotionHud } from "@/components/query-motion-hud";
+import { GlyphMoundVoiceInput } from "@/components/ui/glyph-mound-voice-input";
+import { MorphingText } from "@/components/ui/morphing-text";
+import { PlaceholdersAndVanishInput } from "@/components/ui/placeholders-and-vanish-input";
 
 export interface ChatMessage {
   id: string;
@@ -333,17 +337,36 @@ export function ChatPanel({
   onClearFocus?: () => void;
 }) {
   const endRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      if (!isStreaming && input.trim()) onSend();
-    }
-  };
+  const minimapItems = useMemo<MinimapItem[]>(
+    () =>
+      messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        excerpt: m.content.replace(/\s+/g, " ").trim().slice(0, 72),
+      })),
+    [messages]
+  );
+
+  const rotatingPlaceholders =
+    messages.length > 0
+      ? [
+          "Ask a follow-up question...",
+          "Verify a specific number or table row...",
+          "Compare this claim across another paper...",
+          "Check which citation supports this...",
+        ]
+      : [
+          "Ask across your offline research library...",
+          "Compare methods and results between two PDFs...",
+          "Trace direct citations across your corpus...",
+          "Extract key metrics with exact page proof...",
+        ];
 
   const quickPrompts =
     corpusItems.length >= 2
@@ -365,16 +388,23 @@ export function ChatPanel({
         ];
 
   return (
-    <section className="flex h-full min-w-0 flex-1 flex-col bg-[#090b10]">
-      <div className="flex-1 overflow-y-auto px-5 py-5">
-        <div className={`${centered ? "mx-auto max-w-3xl" : "w-full"} space-y-4`}>
+    <section className="relative flex h-full min-w-0 flex-1 flex-col bg-transparent">
+      <ConversationMinimap items={minimapItems} scrollContainerRef={scrollRef} />
+      <div
+        ref={scrollRef}
+        className="flex-1 overflow-y-auto px-5 py-5 [mask-image:linear-gradient(to_bottom,transparent_0%,black_20px,black_calc(100%-20px),transparent_100%)]"
+      >
+        <div className={`${centered ? "mx-auto max-w-3xl" : "w-full"} space-y-4 sm:pl-6`}>
         {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center text-center px-6">
-            <div className="mb-3 rounded-2xl border border-indigo-400/20 bg-indigo-500/10 p-3">
-              <Sparkles className="h-6 w-6 text-indigo-300" />
+          <div className="flex h-full flex-col items-center justify-center px-6 pt-10 text-center">
+            <div className="mb-3 rounded-2xl border border-cyan-400/20 bg-cyan-500/10 p-3">
+              <Sparkles className="h-5 w-5 text-cyan-300" />
             </div>
-            <h2 className="text-base font-semibold text-white">Ask across your offline research library</h2>
-            <p className="mt-1 max-w-md text-xs text-zinc-400">
+            <MorphingText
+              texts={["Trace Claims", "Map Citations", "Verify Formulas", "Zero Cloud"]}
+              className="h-12 max-w-xl text-3xl font-semibold tracking-tight text-zinc-900 dark:text-white md:h-14 lg:text-4xl"
+            />
+            <p className="mt-2 max-w-md text-xs text-zinc-400">
               Topic-aware multi-paper routing, CPU ONNX cross-encoder reranking, linearized tables, and click-to-verify PDF.js bounding boxes.
             </p>
             <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
@@ -393,10 +423,15 @@ export function ChatPanel({
           messages.map((msg, idx) => {
             if (msg.role === "user") {
               return (
-                <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[82%] rounded-2xl rounded-tr-sm border border-indigo-400/25 bg-indigo-500/20 px-4 py-2.5 text-sm leading-relaxed text-zinc-100">
+                <div key={msg.id} data-turn-id={msg.id} className="flex justify-end">
+                  <motion.div
+                    initial={{ opacity: 0, y: 36, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ type: "spring", stiffness: 360, damping: 28, mass: 0.85 }}
+                    className="max-w-[82%] rounded-2xl rounded-tr-sm border border-indigo-400/25 bg-indigo-500/20 px-4 py-2.5 text-sm leading-relaxed text-zinc-100"
+                  >
                     {msg.content}
-                  </div>
+                  </motion.div>
                 </div>
               );
             }
@@ -404,7 +439,6 @@ export function ChatPanel({
             const recs = msg.meta?.records ?? [];
             const modeClass = MODE_STYLES[msg.meta?.mode ?? "LOCAL"] ?? MODE_STYLES.LOCAL;
             const tel = msg.telemetry;
-            const { stable, tail } = splitInkTail(msg.content, Boolean(msg.streaming));
             const prevUser = idx > 0 && messages[idx - 1]?.role === "user" ? messages[idx - 1].content : "";
             const isAbstain = Boolean(tel?.abstain);
 
@@ -432,7 +466,7 @@ export function ChatPanel({
             };
 
             return (
-              <div key={msg.id} className="flex justify-start">
+              <div key={msg.id} data-turn-id={msg.id} className="flex justify-start">
                 <div
                   className={`w-full max-w-[94%] rounded-2xl rounded-tl-sm border border-white/10 bg-[#11151f]/75 px-4 py-3 text-sm leading-relaxed text-zinc-200 backdrop-blur-md ${
                     isAbstain ? "guardrail-abstain-rim" : ""
@@ -450,59 +484,68 @@ export function ChatPanel({
                   )}
 
                   <div className="litgraph-md">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm, remarkMath]}
-                      rehypePlugins={[rehypeKatex]}
-                      components={{
-                        a: ({ href, children }) => (
-                          <a
-                            href={href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-cyan-300 underline decoration-cyan-400/50 underline-offset-2 transition hover:text-cyan-200"
-                          >
-                            {children}
-                          </a>
-                        ),
-                        p: ({ children }) => {
-                          const pText = flattenChildrenText(children);
-                          return (
-                            <p>
-                              {Array.isArray(children)
-                                ? children.map((ch) =>
-                                    typeof ch === "string"
-                                      ? renderWithCitations(ch, recs, onOpenCitation, pText, onCitationHover, onCitationLeave)
-                                      : ch
-                                  )
-                                : typeof children === "string"
-                                ? renderWithCitations(children, recs, onOpenCitation, pText, onCitationHover, onCitationLeave)
-                                : children}
-                            </p>
-                          );
-                        },
-                        li: ({ children }) => {
-                          const liText = flattenChildrenText(children);
-                          return (
-                            <li>
-                              {Array.isArray(children)
-                                ? children.map((ch) =>
-                                    typeof ch === "string"
-                                      ? renderWithCitations(ch, recs, onOpenCitation, liText, onCitationHover, onCitationLeave)
-                                      : ch
-                                  )
-                                : typeof children === "string"
-                                ? renderWithCitations(children, recs, onOpenCitation, liText, onCitationHover, onCitationLeave)
-                                : children}
-                            </li>
-                          );
-                        },
-                      }}
-                    >
-                      {normalizeMathDelimiters(stable)}
-                    </ReactMarkdown>
-                    {msg.streaming && <InkStreamTail text={tail} streaming={Boolean(msg.streaming)} />}
-                    {msg.streaming && (
-                      <span className="ml-1 inline-block h-4 w-1.5 animate-pulse bg-cyan-400 align-middle" />
+                    {msg.streaming ? (
+                      <>
+                        <StreamingInkProse
+                          text={msg.content}
+                          records={recs}
+                          onOpenCitation={onOpenCitation}
+                          onCitationHover={onCitationHover}
+                          onCitationLeave={onCitationLeave}
+                        />
+                        <span className="ml-1 inline-block h-4 w-1.5 animate-pulse bg-cyan-400 align-middle" />
+                      </>
+                    ) : (
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm, remarkMath]}
+                        rehypePlugins={[rehypeKatex]}
+                        components={{
+                          a: ({ href, children }) => (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-cyan-300 underline decoration-cyan-400/50 underline-offset-2 transition hover:text-cyan-200"
+                            >
+                              {children}
+                            </a>
+                          ),
+                          p: ({ children }) => {
+                            const pText = flattenChildrenText(children);
+                            return (
+                              <p>
+                                {Array.isArray(children)
+                                  ? children.map((ch) =>
+                                      typeof ch === "string"
+                                        ? renderWithCitations(ch, recs, onOpenCitation, pText, onCitationHover, onCitationLeave)
+                                        : ch
+                                    )
+                                  : typeof children === "string"
+                                  ? renderWithCitations(children, recs, onOpenCitation, pText, onCitationHover, onCitationLeave)
+                                  : children}
+                              </p>
+                            );
+                          },
+                          li: ({ children }) => {
+                            const liText = flattenChildrenText(children);
+                            return (
+                              <li>
+                                {Array.isArray(children)
+                                  ? children.map((ch) =>
+                                      typeof ch === "string"
+                                        ? renderWithCitations(ch, recs, onOpenCitation, liText, onCitationHover, onCitationLeave)
+                                        : ch
+                                    )
+                                  : typeof children === "string"
+                                  ? renderWithCitations(children, recs, onOpenCitation, liText, onCitationHover, onCitationLeave)
+                                  : children}
+                              </li>
+                            );
+                          },
+                        }}
+                      >
+                        {normalizeMathDelimiters(msg.content)}
+                      </ReactMarkdown>
                     )}
                   </div>
 
@@ -590,33 +633,30 @@ export function ChatPanel({
             </span>
           )}
         </div>
-        <div className={`${centered ? "mx-auto max-w-3xl" : "w-full"} flex items-end gap-2 rounded-xl border border-white/10 bg-[#090b10] p-2 focus-within:border-indigo-400/60`}>
-          <textarea
-            value={input}
-            onChange={(e) => onInputChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Ask a question across your indexed papers... (Enter to send, Shift+Enter for newline)"
-            rows={2}
-            className="max-h-36 flex-1 resize-none bg-transparent px-2 py-1 text-sm text-zinc-100 placeholder-zinc-500 outline-none"
+        <div className={`${centered ? "mx-auto max-w-3xl" : "w-full"} flex items-center gap-2`}>
+          <div className="min-w-0 flex-1">
+            <PlaceholdersAndVanishInput
+              placeholders={rotatingPlaceholders}
+              value={input}
+              disabled={isStreaming}
+              onChange={(e) => onInputChange(e.target.value)}
+              onSubmit={() => {
+                if (!isStreaming && input.trim()) onSend();
+              }}
+            />
+          </div>
+          <GlyphMoundVoiceInput
+            disabled={isStreaming}
+            onTranscript={(text) => onInputChange(text)}
           />
-          {isStreaming ? (
+          {isStreaming && (
             <button
               type="button"
               onClick={onStop}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-rose-500/20 px-3 text-xs font-medium text-rose-200 ring-1 ring-rose-400/35 transition hover:bg-rose-500/30"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-rose-500/20 px-3.5 text-xs font-medium text-rose-200 ring-1 ring-rose-400/35 transition hover:bg-rose-500/30"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
               Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onSend}
-              disabled={!input.trim()}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Send className="h-3.5 w-3.5" />
-              Send
             </button>
           )}
         </div>
