@@ -1,55 +1,49 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@property --beam-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
 :root {
   color-scheme: light;
-  --bg-canvas: #f6f6f9;
-  --bg-surface: rgba(255, 255, 255, 0.84);
+  --bg-canvas: #f5f5fc;
+  --bg-surface: rgba(255, 255, 255, 0.86);
   --bg-elevated: #ffffff;
-  --bg-subtle: rgba(15, 23, 42, 0.04);
-  --border-subtle: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.16);
-  --text-primary: #0b0d14;
-  --text-secondary: #475066;
-  --text-muted: #7b849b;
+  --bg-subtle: rgba(73, 73, 254, 0.045);
+  --border-subtle: rgba(73, 73, 254, 0.12);
+  --border-strong: rgba(73, 73, 254, 0.22);
+  --text-primary: #0b0a1c;
+  --text-secondary: #434168;
+  --text-muted: #78769c;
 
-  /* Thermal-Camera Spectrum */
-  --thermal-void: #050508;
-  --thermal-indigo: #1e1b6e;
-  --thermal-cobalt: #2563eb;
-  --thermal-cyan: #0891b2;
-  --thermal-magenta: #db2777;
-  --thermal-ember: #ea580c;
-  --thermal-gold: #eab308;
-  --thermal-white: #fffdf5;
+  /* Authentic Louis Studios Thermal Spectrum */
+  --thermal-cobalt: #4949fe;
+  --thermal-lavender: #949cfe;
+  --thermal-ice: #cedffc;
+  --thermal-ink: #170816;
+  --thermal-crimson: #e11802;
+  --thermal-orange: #fe5f14;
+  --thermal-yellow: #fffe71;
+  --thermal-white: #ffffff;
 }
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #050507;
-  --bg-surface: rgba(11, 12, 17, 0.78);
-  --bg-elevated: #0e1017;
-  --bg-subtle: rgba(255, 255, 255, 0.035);
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --text-primary: #f4f4f6;
-  --text-secondary: #a1a6b5;
-  --text-muted: #62687a;
+  --bg-canvas: #050410;
+  --bg-surface: rgba(11, 10, 26, 0.76);
+  --bg-elevated: #0b0a1b;
+  --bg-subtle: rgba(140, 130, 255, 0.055);
+  --border-subtle: rgba(170, 160, 255, 0.11);
+  --border-strong: rgba(190, 185, 255, 0.19);
+  --text-primary: #f1f0ff;
+  --text-secondary: rgba(222, 220, 255, 0.66);
+  --text-muted: rgba(186, 182, 240, 0.44);
 
-  --thermal-void: #050508;
-  --thermal-indigo: #1b1763;
-  --thermal-cobalt: #2563eb;
-  --thermal-cyan: #22d3ee;
-  --thermal-magenta: #e11d74;
-  --thermal-ember: #f97316;
-  --thermal-gold: #fde047;
-  --thermal-white: #fffdf5;
+  --thermal-cobalt: #4949fe;
+  --thermal-lavender: #949cfe;
+  --thermal-ice: #cedffc;
+  --thermal-ink: #170816;
+  --thermal-crimson: #e11802;
+  --thermal-orange: #fe5f14;
+  --thermal-yellow: #fffe71;
+  --thermal-white: #ffffff;
 }
 
 @layer base {
@@ -66,86 +60,42 @@
   }
 }
 
-/* Subtle obsidian thermal atmosphere — restrained, never distracting */
+/* Authentic Louis Studios radial indigo + warm ember corner atmosphere */
 .thermal-canvas {
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(60% 45% at 50% -10%, rgba(34, 211, 238, 0.055), transparent 70%),
-    radial-gradient(45% 40% at 88% 105%, rgba(249, 115, 22, 0.045), transparent 70%);
+    radial-gradient(50% 60% at 22% 48%, rgba(60, 54, 190, 0.22), rgba(60, 54, 190, 0) 70%),
+    radial-gradient(42% 52% at 98% 98%, rgba(150, 40, 20, 0.15), rgba(150, 40, 20, 0) 70%);
 }
 
-.glass-panel {
-  background: var(--bg-surface);
-  backdrop-filter: blur(18px) saturate(135%);
-  -webkit-backdrop-filter: blur(18px) saturate(135%);
-  border: 1px solid var(--border-subtle);
+:root:not(.dark) .thermal-canvas {
+  background-image:
+    radial-gradient(50% 60% at 22% 48%, rgba(73, 73, 254, 0.06), transparent 70%),
+    radial-gradient(42% 52% at 98% 98%, rgba(254, 95, 20, 0.05), transparent 70%);
 }
 
-.hairline-border {
-  border-color: var(--border-subtle);
-}
-
-/* Rotating Thermal Border Beam — illuminates active docked composer */
-.thermal-border-beam {
-  position: relative;
-  isolation: isolate;
-}
-
-.thermal-border-beam::before {
-  content: "";
-  position: absolute;
-  inset: -1.5px;
-  border-radius: inherit;
-  padding: 1.5px;
-  background: conic-gradient(
-    from var(--beam-angle),
-    transparent 0deg,
-    transparent 210deg,
-    rgba(37, 99, 235, 0.6) 245deg,
-    rgba(34, 211, 238, 0.95) 275deg,
-    rgba(225, 29, 116, 0.95) 305deg,
-    rgba(249, 115, 22, 1) 332deg,
-    rgba(253, 224, 71, 0.95) 348deg,
-    rgba(255, 253, 245, 0.95) 356deg,
-    transparent 360deg
-  );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: -1;
-  animation: thermal-beam-spin 3.6s linear infinite;
-}
-
-.thermal-border-beam::after {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border-radius: inherit;
-  background: conic-gradient(
-    from var(--beam-angle),
-    transparent 0deg,
-    transparent 240deg,
-    rgba(34, 211, 238, 0.16) 285deg,
-    rgba(249, 115, 22, 0.22) 335deg,
-    rgba(253, 224, 71, 0.18) 352deg,
-    transparent 360deg
-  );
-  filter: blur(12px);
-  pointer-events: none;
-  z-index: -2;
-  animation: thermal-beam-spin 3.6s linear infinite;
-}
-
-@keyframes thermal-beam-spin {
+/* Seamless constant-velocity SVG perimeter Border Beam */
+@keyframes svg-perimeter-beam {
+  from {
+    stroke-dashoffset: 0;
+  }
   to {
-    --beam-angle: 360deg;
+    stroke-dashoffset: -100;
   }
 }
 
-/* Streaming Focus-Blur Ink Reveal — prose words ONLY, never citation pills */
+.svg-beam-path {
+  stroke-dasharray: 22 78;
+  animation: svg-perimeter-beam 3.2s linear infinite;
+}
+
+.svg-beam-glow {
+  stroke-dasharray: 22 78;
+  animation: svg-perimeter-beam 3.2s linear infinite;
+  filter: blur(4.5px);
+}
+
+/* Streaming Focus-Blur Ink Reveal — prose words ONLY */
 .ink-crystallize {
   display: inline;
   animation: ink-crystallize-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -164,40 +114,42 @@
   }
 }
 
-/* Frosted Guardrail Rim for Hard Abstain */
 .guardrail-abstain-rim {
   position: relative;
-  border: 1px solid rgba(249, 115, 22, 0.34);
+  border: 1px solid rgba(254, 95, 20, 0.38);
   background: linear-gradient(
     180deg,
-    rgba(249, 115, 22, 0.06) 0%,
-    rgba(225, 29, 116, 0.03) 45%,
+    rgba(225, 24, 2, 0.09) 0%,
+    rgba(254, 95, 20, 0.04) 45%,
     transparent 100%
   );
 }
 
-/* Soft vertical scroll edge fade mask for chat stream */
 .chat-scroll-mask {
   mask-image: linear-gradient(
     to bottom,
     transparent 0px,
-    #000 24px,
-    #000 calc(100% - 28px),
+    #000 22px,
+    #000 calc(100% - 26px),
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0px,
-    #000 24px,
-    #000 calc(100% - 28px),
+    #000 22px,
+    #000 calc(100% - 26px),
     transparent 100%
   );
 }
 
-/* Ultra-thin restrained scrollbars */
+.pdf-turn-stage {
+  perspective: 1800px;
+  perspective-origin: 50% 50%;
+}
+
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+  scrollbar-color: rgba(148, 156, 254, 0.24) transparent;
 }
 *::-webkit-scrollbar {
   width: 5px;
@@ -207,14 +159,13 @@
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(148, 156, 254, 0.24);
   border-radius: 9999px;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(249, 115, 22, 0.45);
+  background: rgba(254, 95, 20, 0.55);
 }
 
-/* MagicUI View Transitions for AnimatedThemeToggler */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
@@ -222,76 +173,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .thermal-border-beam::before,
-  .thermal-border-beam::after,
+  .svg-beam-path,
+  .svg-beam-glow,
   .ink-crystallize {
     animation: none !important;
     filter: none !important;
     transform: none !important;
   }
-}
-/* Bulletproof symmetrical 360° Thermal Border Beam wrapper */
-.thermal-beam-shell {
-  position: relative;
-  border-radius: 9999px;
-  padding: 1.5px;
-  overflow: hidden;
-  background: var(--border-strong);
-  transition: box-shadow 320ms ease;
-}
-
-.thermal-beam-shell.beam-on {
-  box-shadow:
-    0 0 24px -6px rgba(249, 115, 22, 0.28),
-    0 0 36px -10px rgba(34, 211, 238, 0.24);
-}
-
-.thermal-beam-shell.beam-on::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 240%;
-  aspect-ratio: 1 / 1;
-  transform: translate(-50%, -50%) rotate(var(--beam-angle));
-  background: conic-gradient(
-    from 0deg,
-    rgba(34, 211, 238, 0.22) 0deg,
-    rgba(34, 211, 238, 0.22) 225deg,
-    #22d3ee 268deg,
-    #e11d74 304deg,
-    #f97316 334deg,
-    #fde047 349deg,
-    #fffdf5 356deg,
-    rgba(34, 211, 238, 0.22) 360deg
-  );
-  animation: thermal-beam-spin 3.8s linear infinite;
-  pointer-events: none;
-  z-index: 0;
-}
-
-/* Seamless constant-velocity SVG perimeter Border Beam */
-@keyframes svg-perimeter-beam {
-  from {
-    stroke-dashoffset: 0;
-  }
-  to {
-    stroke-dashoffset: -100;
-  }
-}
-
-.svg-beam-path {
-  stroke-dasharray: 20 80;
-  animation: svg-perimeter-beam 3.4s linear infinite;
-}
-
-.svg-beam-glow {
-  stroke-dasharray: 20 80;
-  animation: svg-perimeter-beam 3.4s linear infinite;
-  filter: blur(4px);
-}
-
-.pdf-turn-stage {
-  perspective: 1800px;
-  perspective-origin: 50% 50%;
 }

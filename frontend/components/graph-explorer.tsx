@@ -187,7 +187,7 @@ export function GraphExplorer({
             ? "rgba(249, 115, 22, 0.42)"
             : "rgba(249, 115, 22, 0.08)"
           : focused
-            ? "rgba(34, 211, 238, 0.24)"
+            ? "rgba(148, 156, 254, 0.30)"
             : "rgba(148, 163, 184, 0.06)";
         ctx.lineWidth = focused ? (isCite ? 1.4 : 1) : 0.7;
 
@@ -205,7 +205,7 @@ export function GraphExplorer({
           const inv = 1 - u;
           const px = inv * inv * e.a.x + 2 * inv * u * mx + u * u * e.b.x;
           const py = inv * inv * e.a.y + 2 * inv * u * my + u * u * e.b.y;
-          ctx.fillStyle = u > 0.65 ? "#fde047" : u > 0.32 ? "#f97316" : "#22d3ee";
+          ctx.fillStyle = u > 0.65 ? "#fffe71" : u > 0.32 ? "#fe5f14" : "#949cfe";
           ctx.beginPath();
           ctx.arc(px, py, 2.3, 0, Math.PI * 2);
           ctx.fill();
@@ -226,7 +226,7 @@ export function GraphExplorer({
         // Live retrieval survivor pulsing orbital halo
         if (isSurvivor) {
           const pulseR = r + 6 + Math.sin(t * 4) * 2.5;
-          ctx.strokeStyle = "rgba(34, 211, 238, 0.72)";
+          ctx.strokeStyle = "rgba(148, 156, 254, 0.85)";
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.arc(n.x, n.y, pulseR, 0, Math.PI * 2);
@@ -236,12 +236,12 @@ export function GraphExplorer({
         const grad = ctx.createRadialGradient(n.x - r * 0.3, n.y - r * 0.3, r * 0.1, n.x, n.y, r);
         if (isPaper) {
           grad.addColorStop(0, "#fffdf5");
-          grad.addColorStop(0.35, "#f97316");
-          grad.addColorStop(0.75, "#e11d74");
+          grad.addColorStop(0.35, "#fe5f14");
+          grad.addColorStop(0.75, "#e11802");
           grad.addColorStop(1, "#1b1763");
         } else if (n.raw.type === "concept") {
           grad.addColorStop(0, "#e0f2fe");
-          grad.addColorStop(0.55, "#22d3ee");
+          grad.addColorStop(0.55, "#949cfe");
           grad.addColorStop(1, "#1e3a8a");
         } else {
           grad.addColorStop(0, "#fef08a");
@@ -418,7 +418,7 @@ export function GraphExplorer({
             <button
               type="button"
               onClick={() => onOpenInReader(selectedNode.paper_id ?? selectedNode.label)}
-              className="mt-3.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-500 via-pink-500 to-orange-500 px-3 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 cursor-pointer"
+              className="mt-3.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#4949fe] via-[#e11802] to-[#fe5f14] px-3 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 cursor-pointer"
             >
               <BookOpen className="h-3.5 w-3.5" /> Open in Reader
             </button>

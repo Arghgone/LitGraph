@@ -47,7 +47,7 @@ export function CitationPill({
       className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-orange-500/60 hover:bg-orange-500/12 hover:text-amber-200 cursor-pointer"
       title={`Inspect ${cleanId}, Page ${page}`}
     >
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-cyan-400 via-pink-500 to-orange-400" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-[#4949fe] via-[#fe5f14] to-[#fffe71]" />
       <span className="max-w-[140px] truncate">{shortName}</span>
       <span className="text-[var(--text-muted)]">p.{page}</span>
     </button>
@@ -126,7 +126,7 @@ export function StreamingInkProse({
           </span>
         );
       })}
-      <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-gradient-to-t from-cyan-400 via-pink-500 to-orange-400 animate-pulse align-baseline" />
+      <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-gradient-to-t from-[#4949fe] via-[#fe5f14] to-[#fffe71] animate-pulse align-baseline" />
     </div>
   );
 }
@@ -164,7 +164,7 @@ export function GuardrailBanner({
   if (lowConfidence) {
     return (
       <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-        <Info className="h-3 w-3 text-cyan-400" />
+        <Info className="h-3 w-3 text-[#949cfe]" />
         <span>Marginal rerank signal</span>
         {lowConfidence.top1_logit !== null && lowConfidence.top1_logit !== undefined && (
           <span className="text-[var(--text-muted)]">({lowConfidence.top1_logit.toFixed(2)})</span>

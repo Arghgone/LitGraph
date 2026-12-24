@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -48,6 +48,33 @@ interface PdfDocLike {
   destroy?: () => Promise<void>;
 }
 
+/**
+ * Merges overlapping or vertically-adjacent line rects in the same paragraph
+ * into clean contiguous highlight regions so borders NEVER collide.
+ */
+function mergeContiguousRects(rects: NormRect[]): NormRect[] {
+  if (rects.length <= 1) return rects;
+  const sorted = [...rects].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const merged: NormRect[] = [{ ...sorted[0] }];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i];
+    const prev = merged[merged.length - 1];
+    const vGap = cur.y0 - prev.y1;
+    const hOverlap = Math.min(prev.x1, cur.x1) - Math.max(prev.x0, cur.x0);
+    // Merge if vertically overlapping/tightly stacked (< 1.4% page height) in same column
+    if (vGap <= 0.014 && hOverlap > -0.04) {
+      prev.x0 = Math.min(prev.x0, cur.x0);
+      prev.y0 = Math.min(prev.y0, cur.y0);
+      prev.x1 = Math.max(prev.x1, cur.x1);
+      prev.y1 = Math.max(prev.y1, cur.y1);
+    } else {
+      merged.push({ ...cur });
+    }
+  }
+  return merged;
+}
+
 export function PdfInspector({
   target,
   hoveredCitation,
@@ -69,20 +96,34 @@ export function PdfInspector({
   const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [pagePtSize, setPagePtSize] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
 
-  // 3D Page-Curl + Liquid Drag State
+  // Single-Flip 3D Page-Curl + Vertical Pan Drag State
   const dragRef = useRef<{
     active: boolean;
+    axis: "undecided" | "turn" | "pan";
     startX: number;
+    startY: number;
+    scrollTopStart: number;
+    scrollLeftStart: number;
     startTime: number;
     previewedPage: number | null;
-  }>({ active: false, startX: 0, startTime: 0, previewedPage: null });
-  const [curlProgress, setCurlProgress] = useState(0); // -1..1 (negative = peeling forward to next page)
+  }>({
+    active: false,
+    axis: "undecided",
+    startX: 0,
+    startY: 0,
+    scrollTopStart: 0,
+    scrollLeftStart: 0,
+    startTime: 0,
+    previewedPage: null,
+  });
+
+  const [curlProgress, setCurlProgress] = useState(0);
   const [animatingTurn, setAnimatingTurn] = useState(false);
+  const [snapInstant, setSnapInstant] = useState(false);
 
   const paperId = target?.paperId ?? null;
   const page = target?.page ?? 1;
 
-  // Render any page onto a given canvas
   const renderPageToCanvas = useCallback(
     async (
       doc: PdfDocLike,
@@ -113,7 +154,21 @@ export function PdfInspector({
     []
   );
 
-  // Load PDF Document
+  // Plain Mouse Scroll Zoom on PDF (non-passive so page doesn't fight zoom)
+  useEffect(() => {
+    const el = scrollWrapRef.current;
+    if (!el || !paperId) return;
+    const onWheel = (e: WheelEvent) => {
+      // Shift+Scroll lets users scroll normally if desired; plain Wheel zooms directly
+      if (e.shiftKey) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 0.12 : -0.12;
+      setZoom((z) => Math.max(0.55, Math.min(3.0, +(z + factor).toFixed(2))));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [paperId]);
+
   useEffect(() => {
     if (!paperId) {
       pdfDocRef.current = null;
@@ -151,7 +206,6 @@ export function PdfInspector({
     };
   }, [paperId]);
 
-  // Render Active Page + Pre-render Next Page into underCanvas
   useEffect(() => {
     const doc = pdfDocRef.current;
     const canvas = canvasRef.current;
@@ -165,7 +219,6 @@ export function PdfInspector({
         setPageDims({ w: dims.w, h: dims.h });
         setPagePtSize({ w: dims.ptW, h: dims.ptH });
 
-        // Pre-render next page underneath so 3D page-peel reveals real content immediately
         const under = underCanvasRef.current;
         if (under && page < numPages) {
           renderPageToCanvas(doc, page + 1, under, zoom).catch(() => {});
@@ -183,7 +236,31 @@ export function PdfInspector({
     };
   }, [paperId, page, zoom, numPages, renderPageToCanvas]);
 
-  // Animated 3D Page Turn helper (used by arrows & drag release)
+  // Commit single page turn with ZERO reverse double-flip:
+  // copies underCanvas -> canvas synchronously while CSS transition is turned off for 1 frame
+  const finalizeTurn = useCallback(
+    (nextPage: number) => {
+      const top = canvasRef.current;
+      const under = underCanvasRef.current;
+      if (top && under && under.width > 0 && under.height > 0) {
+        top.width = under.width;
+        top.height = under.height;
+        const tctx = top.getContext("2d");
+        tctx?.drawImage(under, 0, 0);
+      }
+      setSnapInstant(true);
+      setCurlProgress(0);
+      onPageChange(nextPage);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setSnapInstant(false);
+          setAnimatingTurn(false);
+        });
+      });
+    },
+    [onPageChange]
+  );
+
   const triggerPageTurn = useCallback(
     (delta: -1 | 1) => {
       const doc = pdfDocRef.current;
@@ -191,44 +268,39 @@ export function PdfInspector({
       const next = Math.max(1, Math.min(numPages, page + delta));
       if (next === page) return;
 
-      const under = underCanvasRef.current;
-      if (under) {
-        renderPageToCanvas(doc, next, under, zoom).catch(() => {});
-      }
       setAnimatingTurn(true);
-      setCurlProgress(delta > 0 ? -1 : 1);
-      setTimeout(() => {
-        onPageChange(next);
-        setCurlProgress(0);
-        setAnimatingTurn(false);
-      }, 290);
+      const under = underCanvasRef.current;
+      const startFlip = () => {
+        setCurlProgress(delta > 0 ? -1 : 1);
+        setTimeout(() => finalizeTurn(next), 270);
+      };
+      if (under) {
+        renderPageToCanvas(doc, next, under, zoom).then(startFlip).catch(startFlip);
+      } else {
+        startFlip();
+      }
     },
-    [numPages, page, zoom, animatingTurn, onPageChange, renderPageToCanvas]
+    [numPages, page, zoom, animatingTurn, renderPageToCanvas, finalizeTurn]
   );
 
-  // Fit-to-pane width zoom
   const fitWidth = useCallback(() => {
     const wrap = scrollWrapRef.current;
     if (!wrap || !pagePtSize.w) return;
     const avail = Math.max(260, wrap.clientWidth - 48);
-    const nextZoom = Math.max(0.65, Math.min(2.4, +(avail / pagePtSize.w).toFixed(2)));
-    setZoom(nextZoom);
+    setZoom(Math.max(0.55, Math.min(2.6, +(avail / pagePtSize.w).toFixed(2))));
   }, [pagePtSize.w]);
 
-  // Same-window Ctrl+Wheel smooth zoom
-  const onWheelZoom = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    const step = e.deltaY < 0 ? 0.14 : -0.14;
-    setZoom((z) => Math.max(0.6, Math.min(2.6, +(z + step).toFixed(2))));
-  };
-
-  // Interactive 3D Page-Curl Drag
+  // Smart Pointer Gesture: horizontal drag = 3D page peel; vertical drag = pan zoomed page
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || numPages <= 1 || animatingTurn) return;
+    if (e.button !== 0 || animatingTurn) return;
+    const wrap = scrollWrapRef.current;
     dragRef.current = {
       active: true,
+      axis: "undecided",
       startX: e.clientX,
+      startY: e.clientY,
+      scrollTopStart: wrap?.scrollTop ?? 0,
+      scrollLeftStart: wrap?.scrollLeft ?? 0,
       startTime: performance.now(),
       previewedPage: null,
     };
@@ -236,98 +308,111 @@ export function PdfInspector({
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current.active) return;
-    const rawDx = e.clientX - dragRef.current.startX;
-    const wantPage = rawDx < 0 ? page + 1 : page - 1;
-    const valid = wantPage >= 1 && wantPage <= numPages;
+    const d = dragRef.current;
+    if (!d.active) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
 
-    if (valid && dragRef.current.previewedPage !== wantPage && pdfDocRef.current && underCanvasRef.current) {
-      dragRef.current.previewedPage = wantPage;
-      renderPageToCanvas(pdfDocRef.current, wantPage, underCanvasRef.current, zoom).catch(() => {});
+    if (d.axis === "undecided" && Math.hypot(dx, dy) > 8) {
+      d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1 ? "turn" : "pan";
     }
 
-    const span = Math.max(220, pageDims.w * 0.65);
-    const norm = valid ? Math.max(-1, Math.min(1, rawDx / span)) : Math.max(-0.18, Math.min(0.18, rawDx / (span * 2.5)));
-    setCurlProgress(norm);
+    if (d.axis === "pan") {
+      const wrap = scrollWrapRef.current;
+      if (wrap) {
+        wrap.scrollTop = d.scrollTopStart - dy;
+        wrap.scrollLeft = d.scrollLeftStart - dx;
+      }
+      return;
+    }
+
+    if (d.axis === "turn") {
+      const wantPage = dx < 0 ? page + 1 : page - 1;
+      const valid = wantPage >= 1 && wantPage <= numPages;
+      if (valid && d.previewedPage !== wantPage && pdfDocRef.current && underCanvasRef.current) {
+        d.previewedPage = wantPage;
+        renderPageToCanvas(pdfDocRef.current, wantPage, underCanvasRef.current, zoom).catch(() => {});
+      }
+      const span = Math.max(220, pageDims.w * 0.65);
+      const norm = valid
+        ? Math.max(-1, Math.min(1, dx / span))
+        : Math.max(-0.14, Math.min(0.14, dx / (span * 2.6)));
+      setCurlProgress(norm);
+    }
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current.active) return;
-    dragRef.current.active = false;
+    const d = dragRef.current;
+    if (!d.active) return;
+    d.active = false;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       /* ignore */
     }
-    const dx = e.clientX - dragRef.current.startX;
-    const dt = Math.max(16, performance.now() - dragRef.current.startTime);
+    if (d.axis !== "turn") return;
+
+    const dx = e.clientX - d.startX;
+    const dt = Math.max(16, performance.now() - d.startTime);
     const vel = Math.abs(dx) / dt;
 
     if ((dx < -55 || (dx < -25 && vel > 0.45)) && page < numPages) {
       setAnimatingTurn(true);
       setCurlProgress(-1);
-      setTimeout(() => {
-        onPageChange(page + 1);
-        setCurlProgress(0);
-        setAnimatingTurn(false);
-      }, 240);
+      setTimeout(() => finalizeTurn(page + 1), 230);
     } else if ((dx > 55 || (dx > 25 && vel > 0.45)) && page > 1) {
       setAnimatingTurn(true);
       setCurlProgress(1);
-      setTimeout(() => {
-        onPageChange(page - 1);
-        setCurlProgress(0);
-        setAnimatingTurn(false);
-      }, 240);
+      setTimeout(() => finalizeTurn(page - 1), 230);
     } else {
       setCurlProgress(0);
     }
   };
 
-  // Normalize BOTH sentence-level sub_bboxes_norm (0..1) AND chunk bbox (0..1 OR PDF points)
-  const normalizeBox = (b: number[]): NormRect | null => {
-    if (!b || b.length !== 4) return null;
-    let [x0, y0, x1, y1] = b;
-    const maxVal = Math.max(Math.abs(x0), Math.abs(y0), Math.abs(x1), Math.abs(y1));
-    if (maxVal > 1.05) {
-      // Convert PDF point coordinates using live pagePtSize
-      x0 = x0 / pagePtSize.w;
-      x1 = x1 / pagePtSize.w;
-      y0 = y0 / pagePtSize.h;
-      y1 = y1 / pagePtSize.h;
-    }
-    if (x0 > x1) [x0, x1] = [x1, x0];
-    if (y0 > y1) [y0, y1] = [y1, y0];
-    x0 = Math.max(0, Math.min(1, x0));
-    x1 = Math.max(0, Math.min(1, x1));
-    y0 = Math.max(0, Math.min(1, y0));
-    y1 = Math.max(0, Math.min(1, y1));
-    if (x1 - x0 < 0.005 || y1 - y0 < 0.005) return null;
-    return { x0, y0, x1, y1 };
-  };
+  // Normalize & MERGE BBoxes into clean non-colliding regions
+  const spotlightRects = useMemo(() => {
+    const normalizeBox = (b: number[]): NormRect | null => {
+      if (!b || b.length !== 4) return null;
+      let [x0, y0, x1, y1] = b;
+      const maxVal = Math.max(Math.abs(x0), Math.abs(y0), Math.abs(x1), Math.abs(y1));
+      if (maxVal > 1.05) {
+        x0 /= pagePtSize.w;
+        x1 /= pagePtSize.w;
+        y0 /= pagePtSize.h;
+        y1 /= pagePtSize.h;
+      }
+      if (x0 > x1) [x0, x1] = [x1, x0];
+      if (y0 > y1) [y0, y1] = [y1, y0];
+      x0 = Math.max(0, Math.min(1, x0));
+      x1 = Math.max(0, Math.min(1, x1));
+      y0 = Math.max(0, Math.min(1, y0));
+      y1 = Math.max(0, Math.min(1, y1));
+      if (x1 - x0 < 0.005 || y1 - y0 < 0.005) return null;
+      return { x0, y0, x1, y1 };
+    };
 
-  const spotlightRects: NormRect[] = [];
-  if (target?.subBboxesNorm && target.subBboxesNorm.length > 0) {
-    for (const b of target.subBboxesNorm) {
-      const r = normalizeBox(b);
-      if (r) spotlightRects.push(r);
+    const raw: NormRect[] = [];
+    if (target?.subBboxesNorm && target.subBboxesNorm.length > 0) {
+      for (const b of target.subBboxesNorm) {
+        const r = normalizeBox(b);
+        if (r) raw.push(r);
+      }
     }
-  }
-  if (spotlightRects.length === 0 && target?.bbox) {
-    const r = normalizeBox(target.bbox);
-    if (r) spotlightRects.push(r);
-  }
+    if (raw.length === 0 && target?.bbox) {
+      const r = normalizeBox(target.bbox);
+      if (r) raw.push(r);
+    }
+    return mergeContiguousRects(raw);
+  }, [target?.subBboxesNorm, target?.bbox, pagePtSize.w, pagePtSize.h]);
 
-  // Auto-scroll PDF container smoothly to the highlighted BBox when target updates
   useEffect(() => {
     const wrap = scrollWrapRef.current;
     if (!wrap || !spotlightRects.length || !pageDims.h) return;
     const first = spotlightRects[0];
     const targetY = first.y0 * pageDims.h - wrap.clientHeight * 0.32;
     wrap.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
-  }, [paperId, page, target?.bbox, target?.subBboxesNorm, pageDims.h]);
+  }, [paperId, page, spotlightRects, pageDims.h]);
 
-  // Esc collapses same-window expanded reader
   useEffect(() => {
     if (!expanded) return;
     const onKey = (e: KeyboardEvent) => {
@@ -344,11 +429,10 @@ export function PdfInspector({
     hoveredCitation.paperId.toLowerCase() === paperId.toLowerCase() &&
     hoveredCitation.page === page;
 
-  // 3D Page-Curl math
   const absCurl = Math.abs(curlProgress);
   const peelingForward = curlProgress < 0;
-  const rotateYDeg = curlProgress * 128; // negative = flips left like turning a real book page
-  const skewYDeg = curlProgress * 4.5;
+  const rotateYDeg = curlProgress * 124;
+  const skewYDeg = curlProgress * 3.8;
 
   return (
     <aside
@@ -358,12 +442,12 @@ export function PdfInspector({
       {/* Toolbar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <FileText className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+          <FileText className="h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
           <span className="truncate font-mono text-xs text-[var(--text-primary)]">
             {paperId ? paperId.replace(/\.pdf$/i, "") : "PDF Reader"}
           </span>
           {target?.matchScore !== undefined && target.matchScore > 0 && (
-            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-orange-500/35 bg-orange-500/12 px-2 py-0.5 font-mono text-[10px] text-orange-300 xl:inline-flex">
+            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-[#fe5f14]/40 bg-[#fe5f14]/14 px-2 py-0.5 font-mono text-[10px] text-[#fffe71] xl:inline-flex">
               <Sparkles className="h-2.5 w-2.5" />
               Exact · {Math.round(target.matchScore * 100)}%
             </span>
@@ -377,7 +461,7 @@ export function PdfInspector({
                 type="button"
                 onClick={() => triggerPageTurn(-1)}
                 disabled={page <= 1 || animatingTurn}
-                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
                 title="Previous page (drag right)"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -389,7 +473,7 @@ export function PdfInspector({
                 type="button"
                 onClick={() => triggerPageTurn(1)}
                 disabled={page >= numPages || animatingTurn}
-                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
                 title="Next page (drag left)"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -399,32 +483,32 @@ export function PdfInspector({
 
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
-                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
-                title="Zoom out (Ctrl + Scroll)"
+                onClick={() => setZoom((z) => Math.max(0.55, +(z - 0.15).toFixed(2)))}
+                className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                title="Zoom out (Mouse Wheel)"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={fitWidth}
-                className="rounded-md px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 title="Fit page width"
               >
                 {Math.round(zoom * 100)}%
               </button>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(2.6, +(z + 0.15).toFixed(2)))}
-                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
-                title="Zoom in (Ctrl + Scroll)"
+                onClick={() => setZoom((z) => Math.min(3.0, +(z + 0.15).toFixed(2)))}
+                className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                title="Zoom in (Mouse Wheel)"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={fitWidth}
-                className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 title="Fit width"
               >
                 <Scan className="h-3.5 w-3.5" />
@@ -434,9 +518,9 @@ export function PdfInspector({
                 <button
                   type="button"
                   onClick={() => setSpotlightOn((s) => !s)}
-                  className={`ml-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer ${
+                  className={`ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors ${
                     spotlightOn
-                      ? "border-orange-500/45 bg-orange-500/15 text-orange-300"
+                      ? "border-[#fe5f14]/45 bg-[#fe5f14]/15 text-[#fffe71]"
                       : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                   title="Toggle dark spotlight cutout"
@@ -451,7 +535,7 @@ export function PdfInspector({
           <button
             type="button"
             onClick={onToggleExpand}
-            className="ml-1 rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="ml-1 cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             title={expanded ? "Restore split pane (Esc)" : "Expand PDF in same window"}
           >
             {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -460,7 +544,7 @@ export function PdfInspector({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             title="Close PDF pane"
           >
             <X className="h-3.5 w-3.5" />
@@ -468,15 +552,14 @@ export function PdfInspector({
         </div>
       </div>
 
-      {/* PDF Stage with 3D Page-Curl Peel + Ctrl-Wheel Same-Window Zoom */}
+      {/* PDF Stage */}
       <div
         ref={scrollWrapRef}
-        onWheel={onWheelZoom}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        className="pdf-turn-stage relative flex flex-1 select-none items-start justify-center overflow-auto bg-black/30 p-5 cursor-grab active:cursor-grabbing"
+        className="pdf-turn-stage relative flex flex-1 cursor-grab select-none items-start justify-center overflow-auto bg-[#03030a]/60 p-5 active:cursor-grabbing"
       >
         {!paperId ? (
           <div className="my-auto max-w-xs text-center">
@@ -485,11 +568,11 @@ export function PdfInspector({
               Click any citation pill, source chip, or paper in the rail
             </p>
             <p className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
-              Drag across pages to 3D page-turn · Ctrl+Scroll to zoom
+              Scroll wheel to zoom · Drag sideways to turn page
             </p>
           </div>
         ) : error ? (
-          <div className="my-auto rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
+          <div className="my-auto rounded-xl border border-[#e11802]/40 bg-[#e11802]/12 px-4 py-3 text-xs text-[#fffe71]">
             {error}
           </div>
         ) : (
@@ -500,7 +583,6 @@ export function PdfInspector({
             }}
             className="relative shrink-0"
           >
-            {/* Underlying Destination Page (revealed seamlessly as top page curls away) */}
             <canvas
               ref={underCanvasRef}
               style={{
@@ -511,19 +593,19 @@ export function PdfInspector({
               className="pointer-events-none absolute inset-0 block rounded-lg bg-white shadow-xl"
             />
 
-            {/* Active Top Page with 3D Book-Curl & Specular Fold Shading */}
             <div
               style={{
                 width: pageDims.w || undefined,
                 height: pageDims.h || undefined,
                 transformOrigin: peelingForward ? "left center" : "right center",
                 transform: `rotateY(${rotateYDeg}deg) skewY(${skewYDeg}deg)`,
-                transition: dragRef.current.active
-                  ? "none"
-                  : "transform 290ms cubic-bezier(0.22, 1, 0.36, 1)",
+                transition:
+                  dragRef.current.active || snapInstant
+                    ? "none"
+                    : "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
                 backfaceVisibility: "hidden",
               }}
-              className="relative overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.6)] ring-1 ring-white/10"
+              className="relative overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/10"
             >
               <canvas
                 ref={canvasRef}
@@ -531,25 +613,24 @@ export function PdfInspector({
                   width: pageDims.w || "auto",
                   height: pageDims.h || "auto",
                 }}
-                className={`block bg-white transition-opacity duration-200 ${
-                  loadingDoc ? "opacity-50" : "opacity-100"
+                className={`block bg-white transition-opacity duration-150 ${
+                  loadingDoc ? "opacity-55" : "opacity-100"
                 }`}
               />
 
-              {/* Dynamic Paper-Curl Spine Shadow & Liquid Sheen */}
               {absCurl > 0.015 && (
                 <div
                   style={{
                     opacity: Math.min(0.85, absCurl * 1.15),
                     background: peelingForward
-                      ? "linear-gradient(270deg, rgba(0,0,0,0.45) 0%, rgba(255,253,245,0.28) 12%, rgba(249,115,22,0.16) 24%, transparent 60%)"
-                      : "linear-gradient(90deg, rgba(0,0,0,0.45) 0%, rgba(255,253,245,0.28) 12%, rgba(34,211,238,0.16) 24%, transparent 60%)",
+                      ? "linear-gradient(270deg, rgba(5,4,16,0.48) 0%, rgba(255,255,255,0.26) 11%, rgba(254,95,20,0.18) 24%, transparent 60%)"
+                      : "linear-gradient(90deg, rgba(5,4,16,0.48) 0%, rgba(255,255,255,0.26) 11%, rgba(73,73,254,0.20) 24%, transparent 60%)",
                   }}
                   className="pointer-events-none absolute inset-0"
                 />
               )}
 
-              {/* Precision BBox Highlight + Optional Dark Spotlight Cutout Vignette */}
+              {/* Merged Non-Colliding Spotlight & Single Outer Thermal Border */}
               {hasSpotlight && (
                 <svg
                   className="pointer-events-none absolute inset-0 h-full w-full"
@@ -561,13 +642,13 @@ export function PdfInspector({
                         <mask id="pdf-spotlight-mask">
                           <rect x="0" y="0" width={pageDims.w} height={pageDims.h} fill="white" />
                           {spotlightRects.map((r, i) => {
-                            const pad = 4;
+                            const pad = 3;
                             const rx = Math.max(0, r.x0 * pageDims.w - pad);
                             const ry = Math.max(0, r.y0 * pageDims.h - pad);
                             const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + pad * 2);
                             const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + pad * 2);
                             return (
-                              <rect key={i} x={rx} y={ry} width={rw} height={rh} rx="4" fill="black" />
+                              <rect key={i} x={rx} y={ry} width={rw} height={rh} rx="5" fill="black" />
                             );
                           })}
                         </mask>
@@ -577,14 +658,14 @@ export function PdfInspector({
                         y="0"
                         width={pageDims.w}
                         height={pageDims.h}
-                        fill="rgba(5, 5, 10, 0.56)"
+                        fill="rgba(5, 4, 16, 0.58)"
                         mask="url(#pdf-spotlight-mask)"
                       />
                     </>
                   )}
 
                   {spotlightRects.map((r, i) => {
-                    const pad = 4;
+                    const pad = 3;
                     const rx = Math.max(0, r.x0 * pageDims.w - pad);
                     const ry = Math.max(0, r.y0 * pageDims.h - pad);
                     const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + pad * 2);
@@ -596,11 +677,11 @@ export function PdfInspector({
                         y={ry}
                         width={rw}
                         height={rh}
-                        rx="4"
-                        fill={spotlightOn ? "rgba(249, 115, 22, 0.08)" : "rgba(249, 115, 22, 0.22)"}
-                        stroke="#f97316"
-                        strokeWidth="1.8"
-                        opacity="0.95"
+                        rx="5"
+                        fill={spotlightOn ? "rgba(254, 95, 20, 0.06)" : "rgba(254, 95, 20, 0.18)"}
+                        stroke="#fe5f14"
+                        strokeWidth="1.6"
+                        opacity="0.92"
                       />
                     );
                   })}
@@ -626,7 +707,7 @@ export function PdfInspector({
 
       {paperId && numPages > 0 && (
         <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
-          <span>Drag to peel page · Ctrl+Scroll to zoom</span>
+          <span>Wheel to zoom · Drag up/down to pan · Drag sideways to turn page</span>
           {target?.matchedText && (
             <span className="max-w-[240px] truncate text-[var(--text-secondary)]">
               “{target.matchedText}”

@@ -110,6 +110,7 @@ export default function LitgraphWorkbench() {
   const [composerDocked, setComposerDocked] = useState(true);
 
   const chatAbortRef = useRef<AbortController | null>(null);
+  const composerShellRef = useRef<HTMLDivElement | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
   const defaultsHydratedRef = useRef(false);
@@ -597,7 +598,7 @@ export default function LitgraphWorkbench() {
       <header className="z-30 flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-xl">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <ThermalOrb size={24} active={isStreaming || ingestTelemetry.active} />
+            <ThermalOrb size={30} active={isStreaming || ingestTelemetry.active} />
             <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
               LitGraph
             </span>
@@ -679,7 +680,7 @@ export default function LitgraphWorkbench() {
       </header>
 
       {/* Main 3-Surface Spatial Workbench */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className={`relative flex min-h-0 flex-1 ${balloonStageActive ? "overflow-visible" : "overflow-hidden"}`}>
         <LitgraphSidebar
           open={sidebarOpen}
           setOpen={setSidebarOpen}
@@ -725,7 +726,7 @@ export default function LitgraphWorkbench() {
           onToggleLlm={handleToggleLlm}
         />
 
-        <main className="relative flex min-w-0 flex-1 overflow-hidden">
+        <main className={`relative flex min-w-0 flex-1 ${balloonStageActive ? "overflow-visible" : "overflow-hidden"}`}>
           {viewMode === "workbench" ? (
             <>
               <ChatPanel
@@ -733,6 +734,8 @@ export default function LitgraphWorkbench() {
                 isStreaming={isStreaming}
                 corpusCount={corpus.length}
                 composerDocked={composerDocked}
+                composerAirborne={balloonStageActive}
+                composerShellRef={composerShellRef}
                 llmActive={Boolean(status?.llm_online)}
                 hideEmptyState={balloonStageActive || ingestTelemetry.active}
                 onSend={handleSend}
@@ -822,6 +825,7 @@ export default function LitgraphWorkbench() {
         ingest={ingestTelemetry}
         llmOnline={Boolean(status?.llm_online)}
         statusLoaded={statusLoaded}
+        composerShellRef={composerShellRef}
         onComposerDockedChange={setComposerDocked}
         onStageActiveChange={setBalloonStageActive}
         onStartLlm={async () => {

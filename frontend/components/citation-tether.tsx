@@ -72,10 +72,10 @@ export function CitationTether({ hovered, onClear }: CitationTetherProps) {
     >
       <defs>
         <linearGradient id="thermal-tether-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#22d3ee" />
-          <stop offset="48%" stopColor="#e11d74" />
-          <stop offset="82%" stopColor="#f97316" />
-          <stop offset="100%" stopColor="#fde047" />
+          <stop offset="0%" stopColor="#4949fe" />
+          <stop offset="48%" stopColor="#e11802" />
+          <stop offset="82%" stopColor="#fe5f14" />
+          <stop offset="100%" stopColor="#fffe71" />
         </linearGradient>
         <filter id="thermal-tether-glow" x="-20%" y="-20%" width="140%" height="140%">
           <feGaussianBlur stdDeviation="3.5" result="blur" />
@@ -109,7 +109,7 @@ export function CitationTether({ hovered, onClear }: CitationTetherProps) {
 
       {/* Traveling thermal photons */}
       {[0, 0.36, 0.72].map((begin, idx) => (
-        <circle key={idx} r={idx === 0 ? 3.2 : 2.2} fill={idx === 0 ? "#fffdf5" : "#fde047"}>
+        <circle key={idx} r={idx === 0 ? 3.2 : 2.2} fill={idx === 0 ? "#fffdf5" : "#fffe71"}>
           <animateMotion
             dur="1.05s"
             begin={`${begin}s`}
@@ -120,13 +120,13 @@ export function CitationTether({ hovered, onClear }: CitationTetherProps) {
       ))}
 
       {/* Start and target reticles */}
-      <circle cx={coords.x1} cy={coords.y1} r="3" fill="#22d3ee" />
+      <circle cx={coords.x1} cy={coords.y1} r="3" fill="#4949fe" />
       <circle
         cx={coords.x2}
         cy={coords.y2}
         r={coords.exactTarget ? 6 : 4.5}
         fill="none"
-        stroke="#fde047"
+        stroke="#fffe71"
         strokeWidth="1.5"
         opacity="0.9"
       />

@@ -30,6 +30,8 @@ export interface ChatPanelProps {
   isStreaming: boolean;
   corpusCount: number;
   composerDocked: boolean;
+  composerAirborne?: boolean;
+  composerShellRef?: React.RefObject<HTMLDivElement | null>;
   llmActive: boolean;
   hideEmptyState?: boolean;
   onSend: (query: string) => void;
@@ -57,6 +59,8 @@ export function ChatPanel({
   isStreaming,
   corpusCount,
   composerDocked,
+  composerAirborne = false,
+  composerShellRef,
   llmActive,
   hideEmptyState = false,
   onSend,
@@ -168,7 +172,7 @@ export function ChatPanel({
   const beamActive = composerDocked && llmActive && !isStreaming;
 
   return (
-    <section className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+    <section className={`relative flex h-full min-w-0 flex-1 flex-col ${composerAirborne ? "overflow-visible" : "overflow-hidden"}`}>
       <ConversationMinimap
         messages={messages}
         scrollContainerRef={scrollRef}
@@ -184,7 +188,7 @@ export function ChatPanel({
         {messages.length === 0 ? (
           hideEmptyState ? null : (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-4 text-center">
-              <ThermalOrb size={76} active={isStreaming} />
+              <ThermalOrb size={128} active={isStreaming} />
               <div className="w-full space-y-2.5">
                 <MorphingText
                   texts={["Trace Claims", "Map Citations", "Verify Formulas", "Zero Cloud"]}
@@ -305,7 +309,7 @@ export function ChatPanel({
                   {!m.isStreaming && uniqueSources.length > 0 && (
                     <div className="mt-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
                       <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                        <BookOpen className="h-3 w-3 text-cyan-400" />
+                        <BookOpen className="h-3 w-3 text-[#949cfe]" />
                         <span>Verified Sources ({uniqueSources.length}) · Click to inspect BBox</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -327,9 +331,9 @@ export function ChatPanel({
                               className="inline-flex max-w-[260px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-2.5 py-1 text-left font-mono text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-orange-500/55 hover:text-[var(--text-primary)] cursor-pointer"
                               title={rec.section ? `${pid} · p.${rec.page_no} · ${rec.section}` : `${pid} · p.${rec.page_no}`}
                             >
-                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-cyan-400 via-pink-500 to-orange-400" />
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-[#4949fe] via-[#fe5f14] to-[#fffe71]" />
                               <span className="truncate">{pid.replace(/\.pdf$/i, "")}</span>
-                              <span className="shrink-0 text-cyan-400">p.{rec.page_no}</span>
+                              <span className="shrink-0 text-[#949cfe]">p.{rec.page_no}</span>
                               {rec.section && (
                                 <span className="hidden truncate text-[var(--text-muted)] sm:inline">
                                   · {rec.section}
@@ -379,17 +383,16 @@ export function ChatPanel({
         )}
       </div>
 
-      {/* Bottom Docked Composer with Seamless 360deg SVG Perimeter Border Beam */}
+      {/* Bottom Docked / Continuously Airborne Composer */}
       <div className="shrink-0 px-4 pb-4 pt-2 sm:px-8">
-        <motion.div
-          animate={{
-            opacity: composerDocked ? 1 : 0,
-            y: composerDocked ? 0 : 18,
-            scale: composerDocked ? 1 : 0.96,
-          }}
-          transition={{ type: "spring", stiffness: 320, damping: 28 }}
-          className={`relative mx-auto max-w-3xl rounded-full ${
-            composerDocked ? "pointer-events-auto" : "pointer-events-none"
+        <div
+          ref={composerShellRef}
+          className={`relative mx-auto max-w-3xl rounded-full will-change-transform ${
+            composerAirborne
+              ? "z-[90] pointer-events-none opacity-100"
+              : composerDocked
+                ? "z-20 pointer-events-auto opacity-100 transition-opacity duration-200"
+                : "z-20 pointer-events-none opacity-0 transition-opacity duration-200"
           }`}
         >
           {/* Seamless constant-velocity SVG perimeter Border Beam */}
@@ -400,10 +403,12 @@ export function ChatPanel({
             >
               <defs>
                 <linearGradient id="litgraph-beam-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#22d3ee" />
-                  <stop offset="38%" stopColor="#e11d74" />
-                  <stop offset="72%" stopColor="#f97316" />
-                  <stop offset="100%" stopColor="#fde047" />
+                  <stop offset="0%" stopColor="#4949fe" />
+                  <stop offset="28%" stopColor="#949cfe" />
+                  <stop offset="56%" stopColor="#e11802" />
+                  <stop offset="80%" stopColor="#fe5f14" />
+                  <stop offset="94%" stopColor="#fffe71" />
+                  <stop offset="100%" stopColor="#ffffff" />
                 </linearGradient>
               </defs>
               <rect
@@ -440,9 +445,7 @@ export function ChatPanel({
           <div className="relative z-10 flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 px-2 py-1 shadow-xl backdrop-blur-xl">
             <div className="min-w-0 flex-1 [&>form]:!h-10 [&>form]:!max-w-none [&>form]:!bg-transparent [&>form]:!shadow-none [&>form_input]:!pl-4 [&>form_input]:!text-[13.5px]">
               <PlaceholdersAndVanishInput
-                placeholders={
-                  messages.length > 0 ? ["Ask a follow-up question…", ...PLACEHOLDERS] : PLACEHOLDERS
-                }
+                placeholders={composerAirborne ? ["Indexing your papers… click any archer to tickle"] : messages.length > 0 ? ["Ask a follow-up question…", ...PLACEHOLDERS] : PLACEHOLDERS}
                 value={input}
                 disabled={isStreaming || !composerDocked}
                 onChange={(e) => setInput(e.target.value)}
@@ -466,7 +469,7 @@ export function ChatPanel({
               </button>
             )}
           </div>
-        </motion.div>
+        </div>
       </div>
     </section>
   );
