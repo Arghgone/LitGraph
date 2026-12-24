@@ -8,6 +8,7 @@ export interface BalloonArcheryIngestProps {
   llmOnline: boolean;
   statusLoaded: boolean;
   onComposerDockedChange: (docked: boolean) => void;
+  onStageActiveChange?: (active: boolean) => void;
   onStartLlm: () => void;
 }
 
@@ -24,11 +25,19 @@ const BALLOON_COLORS = [
   "#f472b6",
 ];
 
+interface Bubble {
+  x: number;
+  y: number;
+  r: number;
+  vy: number;
+}
+
 interface ArcherUnit {
   id: string;
   side: "left" | "right";
   slot: number;
   count: number;
+  label: string;
   paperIds: string[];
   totalSize: number;
   color: string;
@@ -47,6 +56,8 @@ interface ArcherUnit {
   drawCharge: number;
   warmupFired: boolean;
   recoil: number;
+  aimAngle: number;
+  bubbles: Bubble[];
 }
 
 interface BalloonUnit {
@@ -54,8 +65,6 @@ interface BalloonUnit {
   color: string;
   x: number;
   y: number;
-  vx: number;
-  vy: number;
   r: number;
   wobble: number;
   popped: boolean;
@@ -84,11 +93,21 @@ interface PopParticle {
   alpha: number;
 }
 
+interface ShockRing {
+  x: number;
+  y: number;
+  r: number;
+  maxR: number;
+  color: string;
+  alpha: number;
+}
+
 export function BalloonArcheryIngest({
   ingest,
   llmOnline,
   statusLoaded,
   onComposerDockedChange,
+  onStageActiveChange,
   onStartLlm,
 }: BalloonArcheryIngestProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -101,8 +120,13 @@ export function BalloonArcheryIngest({
   llmRef.current = llmOnline;
   const onDockedRef = useRef(onComposerDockedChange);
   onDockedRef.current = onComposerDockedChange;
+  const onStageRef = useRef(onStageActiveChange);
+  onStageRef.current = onStageActiveChange;
 
-  // Trigger full theater whenever ingest becomes active
+  useEffect(() => {
+    onStageRef.current?.(stageVisible);
+  }, [stageVisible]);
+
   useEffect(() => {
     if (ingest.active) {
       setStageVisible(true);
@@ -110,7 +134,6 @@ export function BalloonArcheryIngest({
     }
   }, [ingest.active]);
 
-  // Dock/undock when idle based on LLM readiness
   useEffect(() => {
     if (stageVisible) return;
     if (!statusLoaded) return;
@@ -130,7 +153,7 @@ export function BalloonArcheryIngest({
         ? ingestRef.current.files
         : [{ name: "document.pdf", size: 1200000 }];
 
-    // Squad Captain Scaling: 1..10 = 1:1; 11+ grouped evenly into 10 squads
+    // Squad Captain Scaling: 1..10 = 1:1; 11+ evenly into 10 Squad Captains
     const unitCount = Math.min(10, Math.max(1, files.length));
     const buckets: { paperIds: string[]; totalSize: number }[] = Array.from(
       { length: unitCount },
@@ -146,22 +169,25 @@ export function BalloonArcheryIngest({
       const side: "left" | "right" = i % 2 === 0 ? "left" : "right";
       const slot = Math.floor(i / 2);
       const color = BALLOON_COLORS[i % BALLOON_COLORS.length];
+      const rawName = b.paperIds[0].replace(/\.pdf$/i, "");
+      const label = b.paperIds.length > 1 ? `Squad ×${b.paperIds.length}` : rawName.slice(0, 14);
       return {
         id: `archer-${i}`,
         side,
         slot,
         count: b.paperIds.length,
+        label,
         paperIds: b.paperIds,
         totalSize: b.totalSize,
         color,
         x: side === "left" ? 86 : window.innerWidth - 86,
-        y: 160 + slot * 92,
+        y: 160 + slot * 100,
         fill: 0.08,
-        targetFill: 0.16,
+        targetFill: 0.18,
         cached: false,
-        blinkTimer: 1.5 + Math.random() * 2.5,
+        blinkTimer: 1.4 + Math.random() * 2.5,
         tickleTimer: 0,
-        sloshAmp: 0.25,
+        sloshAmp: 0.3,
         sloshPhase: Math.random() * Math.PI * 2,
         armed: false,
         queued: false,
@@ -169,6 +195,13 @@ export function BalloonArcheryIngest({
         drawCharge: 0,
         warmupFired: false,
         recoil: 0,
+        aimAngle: side === "left" ? -0.45 : Math.PI + 0.45,
+        bubbles: Array.from({ length: 4 }, () => ({
+          x: (Math.random() - 0.5) * 18,
+          y: Math.random() * 22,
+          r: 1.2 + Math.random() * 1.4,
+          vy: 14 + Math.random() * 16,
+        })),
       };
     });
 
@@ -176,10 +209,8 @@ export function BalloonArcheryIngest({
       archerId: a.id,
       color: a.color,
       x: window.innerWidth * 0.5,
-      y: 120,
-      vx: 0,
-      vy: 0,
-      r: 23,
+      y: 140,
+      r: 25,
       wobble: 0,
       popped: false,
       isKeystone: false,
@@ -187,17 +218,18 @@ export function BalloonArcheryIngest({
 
     const arrows: ArrowProj[] = [];
     const particles: PopParticle[] = [];
+    const rings: ShockRing[] = [];
     const armedQueue: string[] = [];
 
     let W = window.innerWidth;
     let H = window.innerHeight;
-    let boxY = H * 0.44;
+    let boxY = H * 0.46;
     let boxVy = 0;
     let boxTilt = 0;
     let dropped = false;
     let landedTimer = 0;
-    let nextShotTimer = 0.35;
-    let keystoneMissTimer = 0.85;
+    let nextShotTimer = 0.42;
+    let keystoneMissTimer = 0.9;
     let mouseX = W * 0.5;
     let mouseY = H * 0.5;
 
@@ -209,11 +241,13 @@ export function BalloonArcheryIngest({
       canvas.height = Math.round(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const perSide = Math.ceil(archers.length / 2);
-      const availH = Math.max(260, H - 230);
+      const topPad = 108;
+      const botPad = 110;
+      const availH = Math.max(240, H - topPad - botPad);
       const stepY = availH / Math.max(1, perSide);
       archers.forEach((a) => {
-        a.x = a.side === "left" ? 74 : W - 74;
-        a.y = 128 + a.slot * stepY + stepY * 0.42;
+        a.x = a.side === "left" ? 84 : W - 84;
+        a.y = topPad + a.slot * stepY + stepY * 0.5;
       });
     };
     resize();
@@ -225,14 +259,16 @@ export function BalloonArcheryIngest({
     };
 
     const spawnArrow = (a: ArcherUnit, b: BalloonUnit, willHit: boolean, silly = false) => {
-      const startX = a.x + (a.side === "left" ? 20 : -20);
-      const startY = a.y - 6;
-      const aimX = b.x + (willHit ? 0 : (Math.random() > 0.5 ? 42 : -42));
-      const aimY = silly ? 30 : b.y + (willHit ? 0 : -34);
-      const flight = silly ? 0.85 : 0.44;
-      const grav = 540;
+      const dir = a.side === "left" ? 1 : -1;
+      const startX = a.x + dir * 24;
+      const startY = a.y - 4;
+      const aimX = b.x + (willHit ? 0 : (Math.random() > 0.5 ? 46 : -46));
+      const aimY = silly ? 24 : b.y + (willHit ? 0 : -38);
+      const flight = silly ? 0.85 : 0.46;
+      const grav = 560;
       const vx = (aimX - startX) / flight;
       const vy = (aimY - startY - 0.5 * grav * flight * flight) / flight;
+      a.aimAngle = Math.atan2(vy, vx);
       arrows.push({
         x: startX,
         y: startY,
@@ -245,29 +281,29 @@ export function BalloonArcheryIngest({
         life: 0,
       });
       a.recoil = 1;
+      a.drawCharge = 0;
     };
 
     const onClick = (e: MouseEvent) => {
       const mx = e.clientX;
       const my = e.clientY;
       for (const a of archers) {
-        if (Math.hypot(mx - a.x, my - a.y) < 34) {
-          a.tickleTimer = 0.72;
-          a.sloshAmp = 1.65;
-          if (a.drawCharge > 0.25) {
+        if (Math.hypot(mx - a.x, my - a.y) < 40) {
+          a.tickleTimer = 0.78;
+          a.sloshAmp = 1.85;
+          if (a.drawCharge > 0.2) {
             const b = balloons.find((bl) => bl.archerId === a.id && !bl.popped);
             if (b) spawnArrow(a, b, false, true);
-            a.drawCharge = 0;
           }
-          for (let k = 0; k < 7; k++) {
+          for (let k = 0; k < 8; k++) {
             particles.push({
-              x: a.x + (Math.random() - 0.5) * 24,
-              y: a.y - 10,
-              vx: (Math.random() - 0.5) * 70,
-              vy: -40 - Math.random() * 60,
-              color: "#fde047",
-              r: 2.2,
-              alpha: 0.9,
+              x: a.x + (Math.random() - 0.5) * 28,
+              y: a.y - 12,
+              vx: (Math.random() - 0.5) * 85,
+              vy: -55 - Math.random() * 65,
+              color: k % 2 === 0 ? "#fde047" : "#f472b6",
+              r: 2.3,
+              alpha: 0.95,
             });
           }
           break;
@@ -277,6 +313,320 @@ export function BalloonArcheryIngest({
 
     window.addEventListener("pointermove", onMove);
     canvas.addEventListener("click", onClick);
+
+    const drawTeardropBalloon = (b: BalloonUnit, now: number) => {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      const wScale = 1 + Math.sin(now * 0.032) * b.wobble * 0.14;
+      ctx.scale(wScale, 1 / wScale);
+
+      if (b.isKeystone) {
+        ctx.strokeStyle = "rgba(253, 224, 71, 0.78)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r + 8 + Math.sin(now * 0.008) * 3.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const r = b.r;
+      // Teardrop silhouette
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.18);
+      ctx.bezierCurveTo(-r * 1.18, r * 0.65, -r * 1.12, -r * 0.95, 0, -r * 1.05);
+      ctx.bezierCurveTo(r * 1.12, -r * 0.95, r * 1.18, r * 0.65, 0, r * 1.18);
+      ctx.closePath();
+
+      const grad = ctx.createRadialGradient(-r * 0.34, -r * 0.38, r * 0.1, 0, 0, r * 1.35);
+      grad.addColorStop(0, "#fffdf5");
+      grad.addColorStop(0.24, b.color);
+      grad.addColorStop(0.82, b.color);
+      grad.addColorStop(1, "rgba(8, 8, 16, 0.92)");
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Glossy specular crescent
+      ctx.fillStyle = "rgba(255, 255, 255, 0.48)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.34, -r * 0.32, r * 0.18, r * 0.34, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Little balloon knot
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.moveTo(-3.5, r * 1.16);
+      ctx.lineTo(3.5, r * 1.16);
+      ctx.lineTo(0, r * 1.32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const drawPaperArcher = (a: ArcherUnit, now: number) => {
+      const dir = a.side === "left" ? 1 : -1;
+      const bw = 34;
+      const bh = 44;
+
+      // Glowing dark-glass platform ledge
+      const platGrad = ctx.createLinearGradient(a.x - 34, a.y + 32, a.x + 34, a.y + 32);
+      platGrad.addColorStop(0, "rgba(255,255,255,0.03)");
+      platGrad.addColorStop(0.5, "rgba(255,255,255,0.16)");
+      platGrad.addColorStop(1, "rgba(255,255,255,0.03)");
+      ctx.fillStyle = platGrad;
+      ctx.beginPath();
+      ctx.roundRect(a.x - 34, a.y + 32, 68, 5, 2.5);
+      ctx.fill();
+
+      // Subtle underglow matching archer color
+      ctx.fillStyle = a.color;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.ellipse(a.x, a.y + 37, 24, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Filename / Squad caption neatly below platform
+      ctx.fillStyle = "rgba(161, 166, 181, 0.72)";
+      ctx.font = "500 9.5px JetBrains Mono, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(a.label, a.x, a.y + 50);
+
+      const tickle = a.tickleTimer > 0;
+      const wiggle = tickle ? Math.sin(now * 0.065) * 5.5 : 0;
+      const bounce = tickle ? Math.abs(Math.sin(now * 0.032)) * -5 : Math.sin(now * 0.004 + a.slot) * 1.6;
+      const prox = Math.max(0, 1 - Math.hypot(mouseX - a.x, mouseY - a.y) / 190);
+      const lean = prox * (mouseX > a.x ? 4.2 : -4.2) + (tickle ? Math.sin(now * 0.05) * 9 : 0);
+
+      ctx.save();
+      ctx.translate(a.x + wiggle - dir * a.recoil * 6, a.y + bounce);
+      ctx.rotate((lean * Math.PI) / 180);
+
+      // Cute animated little legs standing on platform
+      const legKick = tickle ? Math.sin(now * 0.07) * 5 : 0;
+      ctx.strokeStyle = "rgba(244, 244, 246, 0.85)";
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      // Left leg
+      ctx.moveTo(-7, bh / 2 - 1);
+      ctx.lineTo(-9, bh / 2 + 10 - legKick);
+      ctx.lineTo(-5, bh / 2 + 10 - legKick);
+      // Right leg
+      ctx.moveTo(7, bh / 2 - 1);
+      ctx.lineTo(9, bh / 2 + 10 + legKick);
+      ctx.lineTo(13, bh / 2 + 10 + legKick);
+      ctx.stroke();
+
+      // Folded Paper-Sheet Torso with dog-eared corner & sloshing liquid tummy
+      const fold = 9;
+      const traceBody = () => {
+        ctx.beginPath();
+        ctx.moveTo(-bw / 2 + 6, -bh / 2);
+        ctx.lineTo(bw / 2 - fold, -bh / 2);
+        ctx.lineTo(bw / 2, -bh / 2 + fold);
+        ctx.lineTo(bw / 2, bh / 2 - 6);
+        ctx.quadraticCurveTo(bw / 2, bh / 2, bw / 2 - 6, bh / 2);
+        ctx.lineTo(-bw / 2 + 6, bh / 2);
+        ctx.quadraticCurveTo(-bw / 2, bh / 2, -bw / 2, bh / 2 - 6);
+        ctx.lineTo(-bw / 2, -bh / 2 + 6);
+        ctx.quadraticCurveTo(-bw / 2, -bh / 2, -bw / 2 + 6, -bh / 2);
+        ctx.closePath();
+      };
+
+      ctx.save();
+      traceBody();
+      ctx.clip();
+
+      // Frosted translucent paper base
+      ctx.fillStyle = "rgba(22, 25, 38, 0.94)";
+      ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+
+      // Multi-harmonic sloshing liquid tummy
+      const liqTop = bh / 2 - a.fill * bh;
+      const liqGrad = ctx.createLinearGradient(0, liqTop, 0, bh / 2);
+      liqGrad.addColorStop(0, a.cached ? "#6ee7b7" : a.color);
+      liqGrad.addColorStop(1, a.cached ? "#059669" : "rgba(15, 23, 42, 0.9)");
+      ctx.fillStyle = liqGrad;
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.moveTo(-bw / 2, bh / 2);
+      for (let lx = -bw / 2; lx <= bw / 2; lx += 3) {
+        const wy =
+          liqTop +
+          Math.sin(lx * 0.24 + a.sloshPhase) * 2.6 * a.sloshAmp +
+          Math.cos(lx * 0.42 - a.sloshPhase * 1.4) * 1.1 * a.sloshAmp;
+        ctx.lineTo(lx, wy);
+      }
+      ctx.lineTo(bw / 2, bh / 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Meniscus highlight
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let lx = -bw / 2; lx <= bw / 2; lx += 4) {
+        const wy = liqTop + Math.sin(lx * 0.24 + a.sloshPhase) * 2.6 * a.sloshAmp;
+        if (lx === -bw / 2) ctx.moveTo(lx, wy);
+        else ctx.lineTo(lx, wy);
+      }
+      ctx.stroke();
+
+      // Rising micro-bubbles inside filled liquid
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      for (const bub of a.bubbles) {
+        const by = bh / 2 - bub.y;
+        if (by > liqTop + 3) {
+          ctx.beginPath();
+          ctx.arc(bub.x, by, bub.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+
+      // Crisp paper outline + dog-ear fold crease
+      traceBody();
+      ctx.strokeStyle = a.armed ? "#fffdf5" : "rgba(255,255,255,0.34)";
+      ctx.lineWidth = a.armed ? 1.6 : 1.1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(bw / 2 - fold, -bh / 2);
+      ctx.lineTo(bw / 2 - fold, -bh / 2 + fold);
+      ctx.lineTo(bw / 2, -bh / 2 + fold);
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.28)";
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // Expressive Eyes & Mouth
+      const eyeY = -7;
+      if (tickle) {
+        ctx.strokeStyle = "#fffdf5";
+        ctx.lineWidth = 1.8;
+        [-6, 6].forEach((ex) => {
+          ctx.beginPath();
+          ctx.arc(ex, eyeY + 2, 3.4, Math.PI, 0);
+          ctx.stroke();
+        });
+        ctx.fillStyle = "rgba(244, 114, 182, 0.85)";
+        ctx.beginPath();
+        ctx.arc(-10.5, eyeY + 4, 2.6, 0, Math.PI * 2);
+        ctx.arc(10.5, eyeY + 4, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        // Happy open giggle mouth
+        ctx.fillStyle = "#fffdf5";
+        ctx.beginPath();
+        ctx.arc(0, eyeY + 7, 3.2, 0, Math.PI);
+        ctx.fill();
+      } else if (a.blinkTimer < 0) {
+        ctx.strokeStyle = "#fffdf5";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-9, eyeY);
+        ctx.lineTo(-3, eyeY);
+        ctx.moveTo(3, eyeY);
+        ctx.lineTo(9, eyeY);
+        ctx.stroke();
+      } else {
+        const ang = Math.atan2(mouseY - a.y, mouseX - a.x);
+        const px = Math.cos(ang) * 1.6;
+        const py = Math.sin(ang) * 1.6;
+        [-6, 6].forEach((ex) => {
+          ctx.fillStyle = "#fffdf5";
+          ctx.beginPath();
+          ctx.arc(ex, eyeY, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#050508";
+          ctx.beginPath();
+          ctx.arc(ex + px, eyeY + py, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#fff";
+          ctx.beginPath();
+          ctx.arc(ex + px - 0.6, eyeY + py - 0.6, 0.65, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+
+      // Animated Arms & Drawn Bow
+      ctx.strokeStyle = "rgba(244, 244, 246, 0.9)";
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
+      if (tickle) {
+        const flap = Math.sin(now * 0.08) * 10;
+        ctx.beginPath();
+        ctx.moveTo(-bw / 2, 0);
+        ctx.lineTo(-bw / 2 - 11, -8 + flap);
+        ctx.moveTo(bw / 2, 0);
+        ctx.lineTo(bw / 2 + 11, -8 - flap);
+        ctx.stroke();
+      } else if (a.armed && !a.popped) {
+        const pull = 4 + a.drawCharge * 7;
+        // Front bow-holding arm
+        ctx.beginPath();
+        ctx.moveTo(dir * (bw / 2 - 2), 2);
+        ctx.lineTo(dir * (bw / 2 + 11), -2);
+        // Back string-pulling arm
+        ctx.moveTo(dir * 4, 3);
+        ctx.lineTo(dir * (bw / 2 + 4 - pull), -2);
+        ctx.stroke();
+
+        // Curved luminous bow + taut string
+        const bowX = dir * (bw / 2 + 11);
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(bowX - dir * 5, -2, 13, dir > 0 ? -1.1 : Math.PI - 1.1, dir > 0 ? 1.1 : Math.PI + 1.1);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(bowX + dir * 1, -13);
+        ctx.lineTo(bowX - dir * pull, -2);
+        ctx.lineTo(bowX + dir * 1, 9);
+        ctx.stroke();
+
+        // Nocked arrow waiting to fire
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(bowX - dir * pull, -2);
+        ctx.lineTo(bowX + dir * 10, -2);
+        ctx.stroke();
+      } else {
+        // Little resting arms
+        ctx.beginPath();
+        ctx.moveTo(-bw / 2, 2);
+        ctx.lineTo(-bw / 2 - 6, 9);
+        ctx.moveTo(bw / 2, 2);
+        ctx.lineTo(bw / 2 + 6, 9);
+        ctx.stroke();
+      }
+
+      // Floating CACHED spark or Squad ×N pill above head
+      if (a.count > 1) {
+        ctx.fillStyle = "rgba(14, 16, 23, 0.92)";
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(-15, -bh / 2 - 18, 30, 14, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fffdf5";
+        ctx.font = "600 9px JetBrains Mono, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(`×${a.count}`, 0, -bh / 2 - 8);
+      } else if (a.cached) {
+        ctx.fillStyle = "#34d399";
+        ctx.font = "600 8.5px JetBrains Mono, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("✦ CACHED", 0, -bh / 2 - 8);
+      }
+
+      ctx.restore();
+    };
 
     let raf = 0;
     let last = performance.now();
@@ -288,7 +638,7 @@ export function BalloonArcheryIngest({
       const ingestFinished = !st.active || st.phase === "complete";
       const readyToDrop = ingestFinished && llmRef.current;
 
-      // 1. Sync real Batch 3 SSE -> Liquid Tummy Fill
+      // 1. Update Liquid Fill + Bubbles + Arming
       for (const a of archers) {
         const matched = a.paperIds.map((pid) => st.papers[pid]).filter(Boolean);
         const allCached =
@@ -308,37 +658,46 @@ export function BalloonArcheryIngest({
           const weightRate = 0.085 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
           a.targetFill = Math.min(0.55, a.targetFill + dt * weightRate);
         } else {
-          a.targetFill = Math.max(a.targetFill, 0.16);
+          a.targetFill = Math.max(a.targetFill, 0.18);
         }
 
         const prevFill = a.fill;
-        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * (a.cached ? 12 : 4.2));
-        if (a.fill - prevFill > 0.008) a.sloshAmp = Math.min(1.4, a.sloshAmp + 0.25);
-        a.sloshPhase += dt * 6.4;
-        a.sloshAmp = Math.max(0.18, a.sloshAmp * Math.pow(0.25, dt));
+        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * (a.cached ? 11 : 4.0));
+        if (a.fill - prevFill > 0.008) a.sloshAmp = Math.min(1.5, a.sloshAmp + 0.28);
+        a.sloshPhase += dt * 6.5;
+        a.sloshAmp = Math.max(0.22, a.sloshAmp * Math.pow(0.25, dt));
         a.tickleTimer = Math.max(0, a.tickleTimer - dt);
         a.recoil = Math.max(0, a.recoil - dt * 4.5);
         a.blinkTimer -= dt;
-        if (a.blinkTimer < -0.14) a.blinkTimer = 2.0 + Math.random() * 2.8;
+        if (a.blinkTimer < -0.14) a.blinkTimer = 2.0 + Math.random() * 2.6;
 
-        // Warm-up miss between 60% and 95%
+        for (const bub of a.bubbles) {
+          bub.y += bub.vy * dt;
+          if (bub.y > a.fill * 42) {
+            bub.y = 2;
+            bub.x = (Math.random() - 0.5) * 20;
+          }
+        }
+
         if (a.fill > 0.62 && a.fill < 0.96 && !a.warmupFired && !a.popped) {
           a.warmupFired = true;
           const b = balloons.find((bl) => bl.archerId === a.id && !bl.popped);
-          if (b && Math.random() < 0.55) spawnArrow(a, b, false, false);
+          if (b && Math.random() < 0.6) spawnArrow(a, b, false, false);
         }
 
-        // Arm & enqueue staggered shot at >= 98%
-        if (a.fill >= 0.98 && !a.armed) {
+        if (a.fill >= 0.97 && !a.armed) {
           a.armed = true;
+          a.drawCharge = 0.65;
           if (!a.queued) {
             a.queued = true;
             armedQueue.push(a.id);
           }
+        } else if (a.armed && !a.popped) {
+          a.drawCharge = Math.min(1, a.drawCharge + dt * 1.4);
         }
       }
 
-      // 2. Choreography Director + Keystone Balloon Gate
+      // 2. Choreography Director + Keystone Gate
       const aliveBalloons = balloons.filter((b) => !b.popped);
       balloons.forEach((b) => {
         b.isKeystone = !b.popped && aliveBalloons.length === 1;
@@ -352,48 +711,47 @@ export function BalloonArcheryIngest({
           const b = balloons.find((bl) => bl.archerId === nextId && !bl.popped);
           if (a && b) {
             spawnArrow(a, b, true, false);
-            nextShotTimer = 0.24 + Math.random() * 0.22;
+            nextShotTimer = 0.28 + Math.random() * 0.22;
           }
         }
       } else if (aliveBalloons.length === 1) {
         const keyBalloon = aliveBalloons[0];
         const keyArcher = archers.find((u) => u.id === keyBalloon.archerId);
-        if (keyArcher) {
-          if (readyToDrop && keyArcher.armed) {
+        if (keyArcher && keyArcher.armed) {
+          if (readyToDrop) {
             if (!arrows.some((ar) => ar.willHit && ar.targetArcherId === keyArcher.id)) {
               spawnArrow(keyArcher, keyBalloon, true, false);
             }
-          } else if (keyArcher.armed) {
-            // Keep final archer visibly alive while waiting for LLM restore
-            keyArcher.drawCharge = 0.5 + 0.5 * Math.sin(now * 0.006);
+          } else {
+            keyArcher.drawCharge = 0.5 + 0.5 * Math.sin(now * 0.007);
             keystoneMissTimer -= dt;
             if (keystoneMissTimer <= 0) {
               spawnArrow(keyArcher, keyBalloon, false, false);
-              keystoneMissTimer = 1.45 + Math.random() * 0.8;
+              keystoneMissTimer = 1.45 + Math.random() * 0.7;
             }
           }
         }
       }
 
-      // 3. Suspended Input Capsule Physics
-      const dockY = H - 54;
+      // 3. Suspended Input Box Gravity Physics
+      const dockY = H - 52;
       const aliveRatio = aliveBalloons.length / balloons.length;
       if (aliveBalloons.length > 0) {
-        const targetY = H * 0.38 + (1 - aliveRatio) * (dockY - H * 0.38 - 76);
+        const targetY = H * 0.42 + (1 - aliveRatio) * (dockY - H * 0.42 - 82);
         boxY += (targetY - boxY) * Math.min(1, dt * 4.5);
         boxTilt *= Math.pow(0.08, dt);
       } else {
         dropped = true;
-        boxVy += 1950 * dt;
+        boxVy += 1980 * dt;
         boxY += boxVy * dt;
         if (boxY >= dockY) {
           boxY = dockY;
-          if (Math.abs(boxVy) > 140) {
+          if (Math.abs(boxVy) > 130) {
             boxVy = -boxVy * 0.34;
           } else {
             boxVy = 0;
             landedTimer += dt;
-            if (landedTimer > 0.32) {
+            if (landedTimer > 0.34) {
               onDockedRef.current(true);
               setStageVisible(false);
               return;
@@ -402,43 +760,51 @@ export function BalloonArcheryIngest({
         }
       }
 
-      // 4. Position Balloons Above Suspended Capsule
-      const spreadW = Math.min(440, Math.max(180, aliveBalloons.length * 44));
+      // 4. Balloon Arch Positions
+      const spreadW = Math.min(460, Math.max(180, aliveBalloons.length * 46));
       aliveBalloons.forEach((b, idx) => {
         const frac = aliveBalloons.length > 1 ? idx / (aliveBalloons.length - 1) - 0.5 : 0;
         const tx = W * 0.5 + frac * spreadW + Math.sin(now * 0.002 + idx) * 6;
-        const arch = Math.cos(frac * Math.PI) * 32;
-        const ty = boxY - 118 - arch + Math.cos(now * 0.0026 + idx * 1.4) * 5;
+        const arch = Math.cos(frac * Math.PI) * 34;
+        const ty = boxY - 126 - arch + Math.cos(now * 0.0025 + idx * 1.3) * 5;
         b.x += (tx - b.x) * Math.min(1, dt * 6);
         b.y += (ty - b.y) * Math.min(1, dt * 6);
         b.wobble *= Math.pow(0.06, dt);
       });
 
-      // 5. Update Arrows & Pop Collisions
+      // 5. Arrows & Pop Physics
       for (let i = arrows.length - 1; i >= 0; i--) {
         const ar = arrows[i];
         ar.life += dt;
-        ar.vy += 540 * dt;
+        ar.vy += 560 * dt;
         ar.x += ar.vx * dt;
         ar.y += ar.vy * dt;
 
         const targetB = balloons.find((bl) => bl.archerId === ar.targetArcherId && !bl.popped);
-        if (targetB && Math.hypot(ar.x - targetB.x, ar.y - targetB.y) < targetB.r + 10) {
+        if (targetB && Math.hypot(ar.x - targetB.x, ar.y - targetB.y) < targetB.r + 12) {
           if (ar.willHit) {
             targetB.popped = true;
             const owner = archers.find((u) => u.id === targetB.archerId);
             if (owner) owner.popped = true;
-            boxTilt += (targetB.x < W * 0.5 ? -1 : 1) * 0.09;
-            for (let k = 0; k < 18; k++) {
-              const ang = (Math.PI * 2 * k) / 18 + Math.random() * 0.3;
-              const spd = 80 + Math.random() * 190;
+            boxTilt += (targetB.x < W * 0.5 ? -1 : 1) * 0.085;
+            rings.push({
+              x: targetB.x,
+              y: targetB.y,
+              r: targetB.r * 0.6,
+              maxR: targetB.r * 2.9,
+              color: targetB.color,
+              alpha: 0.9,
+            });
+            for (let k = 0; k < 20; k++) {
+              const ang = (Math.PI * 2 * k) / 20 + Math.random() * 0.25;
+              const spd = 90 + Math.random() * 210;
               particles.push({
                 x: targetB.x,
                 y: targetB.y,
                 vx: Math.cos(ang) * spd,
                 vy: Math.sin(ang) * spd,
                 color: k % 3 === 0 ? "#fffdf5" : targetB.color,
-                r: 2.2 + Math.random() * 2.5,
+                r: 2.2 + Math.random() * 2.6,
                 alpha: 1,
               });
             }
@@ -453,214 +819,104 @@ export function BalloonArcheryIngest({
         }
       }
 
-      // 6. Update Particles
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.vy += 260 * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        p.alpha -= dt * 1.45;
+        p.alpha -= dt * 1.4;
         if (p.alpha <= 0) particles.splice(i, 1);
       }
 
-      // ================== RENDER ==================
-      ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = "rgba(5, 5, 9, 0.72)";
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const rg = rings[i];
+        rg.r += (rg.maxR - rg.r) * Math.min(1, dt * 10);
+        rg.alpha -= dt * 2.2;
+        if (rg.alpha <= 0) rings.splice(i, 1);
+      }
+
+      // ================== RENDER CLEAN OPAQUE STAGE ==================
+      ctx.fillStyle = "#050508";
       ctx.fillRect(0, 0, W, H);
 
-      // Draw Balloon Strings & Glossy Thermal Balloons
+      // Subtle thermal studio backdrop gradient
+      const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.35, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+      bgGrad.addColorStop(0, "rgba(34, 211, 238, 0.06)");
+      bgGrad.addColorStop(0.5, "rgba(225, 29, 116, 0.03)");
+      bgGrad.addColorStop(1, "rgba(5, 5, 8, 1)");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Draw Strings + Balloons
       for (const b of aliveBalloons) {
-        ctx.strokeStyle = "rgba(244, 244, 246, 0.25)";
+        const knotX = b.x;
+        const knotY = b.y + b.r * 1.3;
+        const anchorX = W * 0.5 + (b.x - W * 0.5) * 0.36;
+        const anchorY = boxY - 24;
+        ctx.strokeStyle = "rgba(244, 244, 246, 0.28)";
         ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.moveTo(b.x, b.y + b.r);
+        ctx.moveTo(knotX, knotY);
         ctx.quadraticCurveTo(
-          (b.x + W * 0.5) * 0.5,
-          (b.y + boxY) * 0.5 + 14,
-          W * 0.5 + (b.x - W * 0.5) * 0.32,
-          boxY - 22
+          (knotX + anchorX) * 0.5 + Math.sin(now * 0.003 + b.x) * 4,
+          (knotY + anchorY) * 0.5 + 16,
+          anchorX,
+          anchorY
         );
         ctx.stroke();
 
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        const wScale = 1 + Math.sin(now * 0.03) * b.wobble * 0.14;
-        ctx.scale(wScale, 1 / wScale);
-
-        if (b.isKeystone) {
-          ctx.strokeStyle = "rgba(253, 224, 71, 0.7)";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, b.r + 7 + Math.sin(now * 0.008) * 3, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-
-        const g = ctx.createRadialGradient(-7, -8, 3, 0, 0, b.r * 1.1);
-        g.addColorStop(0, "#fffdf5");
-        g.addColorStop(0.28, b.color);
-        g.addColorStop(1, "rgba(10, 10, 18, 0.92)");
-        ctx.fillStyle = g;
+        // Anchor ring on top of box
+        ctx.fillStyle = "rgba(244,244,246,0.45)";
         ctx.beginPath();
-        ctx.ellipse(0, 0, b.r * 0.92, b.r * 1.08, 0, 0, Math.PI * 2);
+        ctx.arc(anchorX, anchorY, 2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
+
+        drawTeardropBalloon(b, now);
       }
 
-      // Draw Suspended Input Box Capsule
+      // Draw Suspended Input Capsule
       ctx.save();
       ctx.translate(W * 0.5, boxY);
       ctx.rotate(boxTilt);
-      const bw = Math.min(540, W - 260);
-      const bh = 46;
-      ctx.fillStyle = "rgba(14, 16, 23, 0.95)";
-      ctx.strokeStyle = dropped
-        ? "rgba(249, 115, 22, 0.9)"
-        : "rgba(255, 255, 255, 0.16)";
+      const bw = Math.min(580, W - 290);
+      const bh = 48;
+      ctx.fillStyle = "#0e1017";
+      ctx.strokeStyle = dropped ? "#f97316" : "rgba(255, 255, 255, 0.16)";
       ctx.lineWidth = dropped ? 2 : 1.2;
       ctx.beginPath();
-      ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 23);
+      ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 24);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = "rgba(244, 244, 246, 0.65)";
-      ctx.font = "12.5px Inter, system-ui, sans-serif";
+      ctx.font = "13px Inter, system-ui, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(
         dropped
           ? "Ready."
           : aliveBalloons.length === 1 && !llmRef.current
             ? "Holding final balloon…"
-            : `Indexing ${files.length} PDF${files.length === 1 ? "" : "s"}… click any archer to tickle`,
+            : `Preparing ${files.length} document${files.length === 1 ? "" : "s"}… click any archer to tickle`,
         0,
-        4
+        4.5
       );
       ctx.restore();
 
-      // Draw Platforms & Paper-Sheet Archers with Sloshing Liquid Tummies
+      // Draw Archers
       for (const a of archers) {
-        const dir = a.side === "left" ? 1 : -1;
-        // Dark-glass platform ledge
-        ctx.fillStyle = "rgba(255,255,255,0.06)";
-        ctx.strokeStyle = "rgba(255,255,255,0.14)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(a.x - 28, a.y + 24, 56, 6, 3);
-        ctx.fill();
-        ctx.stroke();
-
-        const tickleShake = a.tickleTimer > 0 ? Math.sin(now * 0.06) * 4.5 : 0;
-        const prox = Math.max(0, 1 - Math.hypot(mouseX - a.x, mouseY - a.y) / 180);
-        const lean = prox * (mouseX > a.x ? 2.5 : -2.5);
-
-        ctx.save();
-        ctx.translate(a.x + tickleShake - dir * a.recoil * 5, a.y);
-        ctx.rotate((lean * Math.PI) / 180);
-
-        // Paper-sheet translucent body with sloshing liquid tummy
-        const bwA = 28;
-        const bhA = 36;
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(-bwA / 2, -bhA / 2, bwA, bhA, 8);
-        ctx.clip();
-
-        ctx.fillStyle = "rgba(22, 25, 36, 0.88)";
-        ctx.fillRect(-bwA / 2, -bhA / 2, bwA, bhA);
-
-        const liqTop = bhA / 2 - a.fill * bhA;
-        ctx.fillStyle = a.cached ? "#34d399" : a.color;
-        ctx.globalAlpha = 0.82;
-        ctx.beginPath();
-        ctx.moveTo(-bwA / 2, bhA / 2);
-        for (let lx = -bwA / 2; lx <= bwA / 2; lx += 4) {
-          const wy = liqTop + Math.sin(lx * 0.25 + a.sloshPhase) * 2.5 * a.sloshAmp;
-          ctx.lineTo(lx, wy);
-        }
-        ctx.lineTo(bwA / 2, bhA / 2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.restore();
-
-        // Body outline
-        ctx.strokeStyle = a.armed ? "#fffdf5" : "rgba(255,255,255,0.28)";
-        ctx.lineWidth = a.armed ? 1.5 : 1;
-        ctx.beginPath();
-        ctx.roundRect(-bwA / 2, -bhA / 2, bwA, bhA, 8);
-        ctx.stroke();
-
-        // Eyes (tracking cursor, blinking, or happy ^ ^ when tickled)
-        const eyeY = -6;
-        if (a.tickleTimer > 0) {
-          ctx.strokeStyle = "#fffdf5";
-          ctx.lineWidth = 1.6;
-          [-5, 5].forEach((ex) => {
-            ctx.beginPath();
-            ctx.arc(ex, eyeY + 2, 3, Math.PI, 0);
-            ctx.stroke();
-          });
-          // Blush cheeks
-          ctx.fillStyle = "rgba(244, 114, 182, 0.7)";
-          ctx.beginPath();
-          ctx.arc(-9, eyeY + 4, 2.2, 0, Math.PI * 2);
-          ctx.arc(9, eyeY + 4, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (a.blinkTimer < 0) {
-          ctx.strokeStyle = "#fffdf5";
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.moveTo(-8, eyeY);
-          ctx.lineTo(-2, eyeY);
-          ctx.moveTo(2, eyeY);
-          ctx.lineTo(8, eyeY);
-          ctx.stroke();
-        } else {
-          const ang = Math.atan2(mouseY - a.y, mouseX - a.x);
-          const px = Math.cos(ang) * 1.4;
-          const py = Math.sin(ang) * 1.4;
-          [-5, 5].forEach((ex) => {
-            ctx.fillStyle = "#fffdf5";
-            ctx.beginPath();
-            ctx.arc(ex, eyeY, 3.1, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#050508";
-            ctx.beginPath();
-            ctx.arc(ex + px, eyeY + py, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-          });
-        }
-
-        // Mini bow when armed
-        if (a.armed && !a.popped) {
-          ctx.strokeStyle = "#fde047";
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.arc(dir * 16, -2, 10, dir > 0 ? -1.1 : Math.PI - 1.1, dir > 0 ? 1.1 : Math.PI + 1.1);
-          ctx.stroke();
-        }
-
-        // Squad Captain count pill (11+ PDFs) or CACHED spark
-        if (a.count > 1) {
-          ctx.fillStyle = "rgba(14, 16, 23, 0.9)";
-          ctx.strokeStyle = "rgba(255,255,255,0.22)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(-14, -32, 28, 13, 6);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = "#fffdf5";
-          ctx.font = "600 9px JetBrains Mono, monospace";
-          ctx.textAlign = "center";
-          ctx.fillText(`×${a.count}`, 0, -23);
-        } else if (a.cached) {
-          ctx.fillStyle = "#34d399";
-          ctx.font = "600 8.5px JetBrains Mono, monospace";
-          ctx.textAlign = "center";
-          ctx.fillText("✦ CACHED", 0, -23);
-        }
-
-        ctx.restore();
+        drawPaperArcher(a, now);
       }
+
+      // Draw Shockwave Rings
+      for (const rg of rings) {
+        ctx.globalAlpha = Math.max(0, rg.alpha);
+        ctx.strokeStyle = rg.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
 
       // Draw Glowing Arrows
       for (const ar of arrows) {
@@ -669,22 +925,22 @@ export function BalloonArcheryIngest({
         ctx.translate(ar.x, ar.y);
         ctx.rotate(ang);
         ctx.strokeStyle = ar.color;
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.moveTo(-14, 0);
-        ctx.lineTo(8, 0);
+        ctx.moveTo(-16, 0);
+        ctx.lineTo(9, 0);
         ctx.stroke();
         ctx.fillStyle = "#fffdf5";
         ctx.beginPath();
-        ctx.moveTo(10, 0);
-        ctx.lineTo(4, -3.2);
-        ctx.lineTo(4, 3.2);
+        ctx.moveTo(11, 0);
+        ctx.lineTo(4, -3.5);
+        ctx.lineTo(4, 3.5);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
       }
 
-      // Draw Pop Confetti Particles
+      // Draw Confetti Particles
       for (const p of particles) {
         ctx.globalAlpha = Math.max(0, p.alpha);
         ctx.fillStyle = p.color;
@@ -706,10 +962,9 @@ export function BalloonArcheryIngest({
     };
   }, [stageVisible]);
 
-  // 1. Full Balloon-Archery Ingest Theater
   if (stageVisible) {
     return (
-      <div className="fixed inset-0 z-[90]">
+      <div className="fixed inset-0 z-[90] bg-[#050508]">
         <canvas ref={canvasRef} className="block h-full w-full" />
         {!ingest.active && (
           <button
@@ -718,7 +973,7 @@ export function BalloonArcheryIngest({
               setStageVisible(false);
               onComposerDockedChange(llmOnline);
             }}
-            className="fixed right-5 top-5 z-[95] rounded-full border border-white/15 bg-black/60 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-zinc-300 backdrop-blur-md hover:border-orange-400/50 hover:text-white cursor-pointer"
+            className="fixed right-5 top-5 z-[95] rounded-full border border-white/15 bg-black/70 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-zinc-300 backdrop-blur-md hover:border-orange-400/50 hover:text-white cursor-pointer"
           >
             Skip Drop
           </button>
@@ -727,11 +982,10 @@ export function BalloonArcheryIngest({
     );
   }
 
-  // 2. Standby Float (LLM inactive while idle — click either frosted balloon to pop & wake)
   if (statusLoaded && !llmOnline) {
     return (
       <div className="pointer-events-none fixed inset-x-0 bottom-14 z-40 flex flex-col items-center">
-        <div className="pointer-events-auto flex items-end gap-12 mb-1">
+        <div className="pointer-events-auto mb-1 flex items-end gap-12">
           {[0, 1].map((idx) => (
             <button
               key={idx}
@@ -741,14 +995,14 @@ export function BalloonArcheryIngest({
                 setStandbyWakePending(true);
                 onStartLlm();
               }}
-              className="group relative flex flex-col items-center cursor-pointer transition-transform hover:scale-110"
+              className="group relative flex flex-col items-center transition-transform hover:scale-110 cursor-pointer"
               title="Click balloon to wake local engine"
             >
               <span
                 className={`block h-11 w-9 rounded-full border border-white/25 bg-gradient-to-b shadow-lg backdrop-blur-md ${
                   idx === 0
-                    ? "from-cyan-300/70 via-cyan-500/40 to-indigo-900/60"
-                    : "from-amber-200/70 via-orange-500/45 to-pink-900/60"
+                    ? "from-cyan-300/75 via-cyan-500/45 to-indigo-900/70"
+                    : "from-amber-200/75 via-orange-500/50 to-pink-900/70"
                 }`}
               />
               <span className="block h-7 w-px bg-white/25" />

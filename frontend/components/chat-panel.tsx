@@ -30,6 +30,7 @@ export interface ChatPanelProps {
   corpusCount: number;
   composerDocked: boolean;
   llmActive: boolean;
+  hideEmptyState?: boolean;
   onSend: (query: string) => void;
   onStop: () => void;
   onCitationClick: (paperId: string, page: number, quote?: string) => void;
@@ -56,6 +57,7 @@ export function ChatPanel({
   corpusCount,
   composerDocked,
   llmActive,
+  hideEmptyState = false,
   onSend,
   onStop,
   onCitationClick,
@@ -176,19 +178,20 @@ export function ChatPanel({
         }`}
       >
         {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center text-center">
-            <ThermalOrb size={64} active={isStreaming} className="mb-4" />
-            <div className="h-12 w-full">
+          hideEmptyState ? null : (
+          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-4 text-center">
+            <ThermalOrb size={76} active={isStreaming} />
+            <div className="w-full space-y-2.5">
               <MorphingText
                 texts={["Trace Claims", "Map Citations", "Verify Formulas", "Zero Cloud"]}
-                className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl"
+                className="h-9 text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-[28px]"
               />
+              <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+                {corpusCount > 0
+                  ? `${corpusCount} paper${corpusCount === 1 ? "" : "s"} indexed locally. Every claim is pinned to an exact page coordinate.`
+                  : "Drop PDFs anywhere on the stage or select files in the rail to build your local citation graph."}
+              </p>
             </div>
-            <p className="mt-2 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
-              {corpusCount > 0
-                ? `${corpusCount} paper${corpusCount === 1 ? "" : "s"} indexed locally. Every claim is pinned to an exact page coordinate.`
-                : "Drop PDFs anywhere on the stage or select files in the rail to build your local citation graph."}
-            </p>
 
             {corpusCount > 0 && composerDocked && (
               <div className="mt-6 flex flex-wrap justify-center gap-2">
@@ -205,6 +208,7 @@ export function ChatPanel({
               </div>
             )}
           </div>
+          )
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-6 py-2">
             {messages.map((m, idx) => {
@@ -330,9 +334,9 @@ export function ChatPanel({
           transition={{ type: "spring", stiffness: 320, damping: 28 }}
           className={`mx-auto max-w-3xl rounded-full transition-shadow duration-300 ${
             composerDocked ? "pointer-events-auto" : "pointer-events-none"
-          } ${beamActive ? "thermal-border-beam" : ""}`}
+          } `}
         >
-          <div className="flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2 py-1 shadow-xl backdrop-blur-xl">
+          <div className={`thermal-beam-shell ${beamActive ? "beam-on" : ""}`}><div className="relative z-10 flex items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-2 py-1">
             <div className="min-w-0 flex-1 [&>form]:!max-w-none [&>form]:!bg-transparent [&>form]:!shadow-none [&>form]:!h-10 [&>form_input]:!text-[13.5px] [&>form_input]:!pl-4">
               <PlaceholdersAndVanishInput
                 placeholders={
@@ -359,6 +363,7 @@ export function ChatPanel({
                 <Square className="h-3 w-3 fill-current" /> Stop
               </button>
             )}
+          </div>
           </div>
         </motion.div>
       </div>

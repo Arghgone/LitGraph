@@ -439,7 +439,7 @@ const OGP_CSS = `
   height: var(--ogp-t);
   transform-style: preserve-3d;
   transform: translate3d(calc(var(--x) * var(--ogp-r)), calc(var(--y) * var(--ogp-r)), 0);
-  transition: transform 540ms cubic-bezier(0.65, 0, 0.25, 1);
+  transition: transform 880ms cubic-bezier(0.65, 0, 0.25, 1);
   transition-delay: calc(var(--i) * 32ms);
 }
 .ogp-fixed[data-phase="forge"] .ogp-slot,
@@ -518,7 +518,8 @@ const OGP_CSS = `
   animation: ogp-sweep 580ms cubic-bezier(0.3, 0, 0.2, 1) forwards;
 }
 
-.ogp-slot .ogp-leaf { transition: opacity 320ms ease; }
+.ogp-slot .ogp-leaf { animation: ogp-rack 0.85s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; animation-delay: calc(80ms + var(--i) * 110ms); transition: opacity 420ms ease; }
+@keyframes ogp-rack { from { opacity: 0; filter: blur(12px) brightness(0.25); } }
 .ogp-fixed[data-phase="forge"] .ogp-slot .ogp-leaf,
 .ogp-fixed[data-phase="reveal"] .ogp-slot .ogp-leaf,
 .ogp-fixed[data-phase="lift"] .ogp-slot .ogp-leaf {
@@ -532,13 +533,13 @@ const OGP_CSS = `
   width: var(--ogp-h);
   height: var(--ogp-h);
   transform: translateZ(calc(var(--ogp-u) * -0.45)) scale(0.42);
-  transition: transform 680ms cubic-bezier(0.16, 1, 0.3, 1) 180ms;
+  transition: transform 980ms cubic-bezier(0.16, 1, 0.3, 1) 240ms;
   pointer-events: none;
 }
 .ogp-hero .ogp-leaf { opacity: 0; transition: opacity 280ms ease 200ms; }
 .ogp-hero-turn {
   transform: rotateY(-180deg) rotateZ(-26deg);
-  transition: transform 760ms cubic-bezier(0.22, 1, 0.36, 1) 200ms;
+  transition: transform 1050ms cubic-bezier(0.22, 1, 0.36, 1) 260ms;
 }
 .ogp-fixed[data-phase="forge"] .ogp-hero,
 .ogp-fixed[data-phase="reveal"] .ogp-hero {
@@ -694,9 +695,9 @@ const OGP_CSS = `
 
 type Phase = "load" | "forge" | "reveal" | "lift" | "done";
 
-const FORGE_MS = 500;
-const HOLD_MS = 560;
-const LIFT_MS = 380;
+const FORGE_MS = 920;
+const HOLD_MS = 1050;
+const LIFT_MS = 600;
 const LAYERS = 7;
 const HERO_LAYERS = 11;
 
@@ -732,7 +733,7 @@ export function OnyxLitgraphPreloader({
   progress,
   forceOpen = false,
   onComplete,
-  minOrbitMs = 1050,
+  minOrbitMs = 2150,
   className = "",
 }: OnyxLitgraphPreloaderProps) {
   const [phase, setPhase] = React.useState<Phase>("load");

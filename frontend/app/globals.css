@@ -230,3 +230,42 @@
     transform: none !important;
   }
 }
+/* Bulletproof symmetrical 360° Thermal Border Beam wrapper */
+.thermal-beam-shell {
+  position: relative;
+  border-radius: 9999px;
+  padding: 1.5px;
+  overflow: hidden;
+  background: var(--border-strong);
+  transition: box-shadow 320ms ease;
+}
+
+.thermal-beam-shell.beam-on {
+  box-shadow:
+    0 0 24px -6px rgba(249, 115, 22, 0.28),
+    0 0 36px -10px rgba(34, 211, 238, 0.24);
+}
+
+.thermal-beam-shell.beam-on::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%) rotate(var(--beam-angle));
+  background: conic-gradient(
+    from 0deg,
+    rgba(34, 211, 238, 0.22) 0deg,
+    rgba(34, 211, 238, 0.22) 225deg,
+    #22d3ee 268deg,
+    #e11d74 304deg,
+    #f97316 334deg,
+    #fde047 349deg,
+    #fffdf5 356deg,
+    rgba(34, 211, 238, 0.22) 360deg
+  );
+  animation: thermal-beam-spin 3.8s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}

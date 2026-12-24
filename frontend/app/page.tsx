@@ -79,7 +79,8 @@ export default function LitgraphWorkbench() {
   const [graph, setGraph] = useState<GraphResponse | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarPinned, setSidebarPinned] = useState(true);
+  const [sidebarPinned, setSidebarPinned] = useState(false);
+  const [balloonStageActive, setBalloonStageActive] = useState(false);
   const [viewMode, setViewMode] = useState<"workbench" | "graph">("workbench");
   const [pdfOpen, setPdfOpen] = useState(false);
   const [pdfTarget, setPdfTarget] = useState<ActivePdfTarget | null>(null);
@@ -665,6 +666,7 @@ export default function LitgraphWorkbench() {
                 isStreaming={isStreaming}
                 corpusCount={corpus.length}
                 composerDocked={composerDocked}
+                hideEmptyState={balloonStageActive || ingestTelemetry.active}
                 llmActive={Boolean(status?.llm_online)}
                 onSend={handleSend}
                 onStop={() => chatAbortRef.current?.abort()}
@@ -743,6 +745,7 @@ export default function LitgraphWorkbench() {
         llmOnline={Boolean(status?.llm_online)}
         statusLoaded={statusLoaded}
         onComposerDockedChange={setComposerDocked}
+        onStageActiveChange={setBalloonStageActive}
         onStartLlm={async () => {
           await startLlm().catch(() => {});
           await refreshAll();

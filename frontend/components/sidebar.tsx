@@ -67,8 +67,9 @@ export function LitgraphSidebar({
   const [creatingWs, setCreatingWs] = useState(false);
   const [wsName, setWsName] = useState("");
   const [uploadKey, setUploadKey] = useState(0);
+  const [interactLock, setInteractLock] = useState(false);
 
-  const effectiveOpen = pinned ? true : open;
+  const effectiveOpen = pinned || interactLock ? true : open;
 
   const handleStage = (files: File[]) => {
     const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
@@ -98,8 +99,8 @@ export function LitgraphSidebar({
   };
 
   return (
-    <AceternitySidebar open={effectiveOpen} setOpen={pinned ? () => {} : setOpen} animate>
-      <SidebarBody className="!h-full !justify-between border-r border-[var(--border-subtle)] !bg-[var(--bg-surface)] !px-2.5 !py-3 backdrop-blur-xl">
+    <AceternitySidebar open={effectiveOpen} setOpen={pinned || interactLock ? () => {} : setOpen} animate>
+      <SidebarBody className="!h-full !justify-between overflow-x-hidden border-r border-[var(--border-subtle)] !bg-[var(--bg-surface)] !px-2.5 !py-3 backdrop-blur-xl">
         {/* Top Controls & Workspace */}
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           <div className="flex items-center justify-between px-1">
@@ -159,6 +160,8 @@ export function LitgraphSidebar({
                   </form>
                 ) : (
                   <select
+                    onFocus={() => setInteractLock(true)}
+                    onBlur={() => setInteractLock(false)}
                     value={activeWorkspace}
                     onChange={(e) => onSwitchWorkspace(e.target.value)}
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-orange-400/60"
