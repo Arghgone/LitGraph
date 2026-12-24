@@ -8,6 +8,8 @@ interface GraphExplorerProps {
   refreshToken: number;
   onOpenPdf: (paperId: string) => void;
   onPrefillQuery: (query: string) => void;
+  activeSurvivors?: { paper_id: string; logit: number }[];
+  onOpenInReader?: (paperId: string) => void;
 }
 
 interface SimNode extends GraphNode {
@@ -15,15 +17,17 @@ interface SimNode extends GraphNode {
   y: number;
   vx: number;
   vy: number;
+  z: number;
+  pinned?: boolean;
 }
 
 const NODE_COLORS: Record<string, string> = {
-  paper: "#6366f1",
-  dataset: "#10b981",
-  method: "#8b5cf6",
-  metric: "#f59e0b",
+  paper: "#67e8f9",
+  dataset: "#34d399",
+  method: "#818cf8",
+  metric: "#fbbf24",
   acronym: "#94a3b8",
-  citation: "#f43f5e",
+  citation: "#f472b6",
 };
 
 function nodeColor(n: GraphNode): string {
@@ -32,9 +36,9 @@ function nodeColor(n: GraphNode): string {
   return NODE_COLORS[n.kind ?? "acronym"] ?? NODE_COLORS.acronym;
 }
 
-function nodeRadius(n: GraphNode): number {
+function baseRadius(n: GraphNode): number {
   if (n.type === "paper") return 13;
-  return 7 + Math.min(7, (n.paper_count ?? 1) * 1.4);
+  return 6 + Math.min(7, (n.paper_count ?? 1) * 1.3);
 }
 
 function categoryKey(n: GraphNode): string {
@@ -47,7 +51,13 @@ function categoryKey(n: GraphNode): string {
   return "acronyms";
 }
 
-export function GraphExplorer({ refreshToken, onOpenPdf, onPrefillQuery }: GraphExplorerProps) {
+export function GraphExplorer({
+  refreshToken,
+  onOpenPdf,
+  onPrefillQuery,
+  activeSurvivors = [],
+  onOpenInReader,
+}: GraphExplorerProps) {
   const [minShared, setMinShared] = useState<1 | 2>(2);
   const [graph, setGraph] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -63,19 +73,30 @@ export function GraphExplorer({ refreshToken, onOpenPdf, onPrefillQuery }: Graph
     citations: true,
   });
 
-  const [nodes, setNodes] = useState<SimNode[]>([]);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [zoom, setZoom] = useState(1);
-
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const nodesRef = useRef<SimNode[]>([]);
+  const viewRef = useRef({ x: 0, y: 0, zoom: 1 });
+  const selectedRef = useRef<string | null>(null);
   const dragRef = useRef<{
     kind: "node" | "pan";
-    nodeId?: string;
+    node?: SimNode;
     startX: number;
     startY: number;
     origX: number;
     origY: number;
   } | null>(null);
+
+  useEffect(() => {
+    selectedRef.current = selectedId;
+  }, [selectedId]);
+
+  const survivorSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const item of activeSurvivors) {
+      if (item.paper_id) s.add(item.paper_id.toLowerCase());
+    }
+    return s;
+  }, [activeSurvivors]);
 
   const loadGraph = async () => {
     setLoading(true);
@@ -103,131 +124,269 @@ export function GraphExplorer({ refreshToken, onOpenPdf, onPrefillQuery }: Graph
     return { nodes: vNodes, edges: vEdges };
   }, [graph, filters]);
 
-  // Run lightweight deterministic force layout (~150 ticks)
+  // Seed simulation nodes whenever visible data changes
   useEffect(() => {
-    if (!visibleData.nodes.length) {
-      setNodes([]);
-      return;
-    }
-
-    const cx = 360;
-    const cy = 270;
-    const simNodes: SimNode[] = visibleData.nodes.map((n, i) => {
-      const angle = (i / visibleData.nodes.length) * Math.PI * 2;
-      const dist = n.type === "paper" ? 130 : 210;
+    const prev = new Map(nodesRef.current.map((n) => [n.id, n]));
+    nodesRef.current = visibleData.nodes.map((n, i) => {
+      const old = prev.get(n.id);
+      if (old) return { ...n, x: old.x, y: old.y, vx: old.vx, vy: old.vy, z: old.z, pinned: old.pinned };
+      const angle = (i / Math.max(1, visibleData.nodes.length)) * Math.PI * 2;
+      const dist = n.type === "paper" ? 130 : 220;
       return {
         ...n,
-        x: cx + Math.cos(angle) * dist,
-        y: cy + Math.sin(angle) * dist,
+        x: Math.cos(angle) * dist,
+        y: Math.sin(angle) * dist,
         vx: 0,
         vy: 0,
+        z: 0.85,
       };
     });
+  }, [visibleData]);
 
-    const idxMap = new Map(simNodes.map((n, i) => [n.id, i]));
-    const edges = visibleData.edges
-      .map((e) => ({ a: idxMap.get(e.source), b: idxMap.get(e.target) }))
-      .filter((e): e is { a: number; b: number } => e.a !== undefined && e.b !== undefined);
+  // 144fps Force-Directed Depth Field Canvas2D
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
 
-    for (let tick = 0; tick < 150; tick++) {
-      // Repulsion
-      for (let i = 0; i < simNodes.length; i++) {
-        for (let j = i + 1; j < simNodes.length; j++) {
-          const dx = simNodes[j].x - simNodes[i].x;
-          const dy = simNodes[j].y - simNodes[i].y;
-          const d2 = dx * dx + dy * dy + 16;
-          const force = 2600 / d2;
-          const dist = Math.sqrt(d2);
-          const fx = (dx / dist) * force;
-          const fy = (dy / dist) * force;
-          simNodes[i].vx -= fx;
-          simNodes[i].vy -= fy;
-          simNodes[j].vx += fx;
-          simNodes[j].vy += fy;
+    let raf = 0;
+    let t = 0;
+
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, rect.width) * dpr;
+      canvas.height = Math.max(1, rect.height) * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener("resize", resize);
+
+    const draw = () => {
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+      const nodes = nodesRef.current;
+      const edges = visibleData.edges;
+      const selId = selectedRef.current;
+      t += 0.016;
+
+      // Build 1-hop neighborhood for z-depth focus
+      const neighbors = new Set<string>();
+      if (selId) {
+        neighbors.add(selId);
+        for (const e of edges) {
+          if (e.source === selId) neighbors.add(e.target);
+          else if (e.target === selId) neighbors.add(e.source);
         }
       }
 
-      // Spring attraction
+      const byId = new Map(nodes.map((n) => [n.id, n]));
+
+      // Velocity-Verlet / spring-repulsion simulation
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        if (!a.pinned) {
+          a.vx += -a.x * 0.0022;
+          a.vy += -a.y * 0.0022;
+        }
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const d2 = dx * dx + dy * dy + 24;
+          const dist = Math.sqrt(d2);
+          const f = 1900 / d2;
+          const fx = (dx / dist) * f;
+          const fy = (dy / dist) * f;
+          if (!a.pinned) {
+            a.vx -= fx;
+            a.vy -= fy;
+          }
+          if (!b.pinned) {
+            b.vx += fx;
+            b.vy += fy;
+          }
+        }
+      }
+
       for (const e of edges) {
-        const a = simNodes[e.a];
-        const b = simNodes[e.b];
+        const a = byId.get(e.source);
+        const b = byId.get(e.target);
+        if (!a || !b) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const rest = 105;
-        const pull = (dist - rest) * 0.045;
+        const rest = e.type === "CITES_PAPER" ? 135 : 108;
+        const pull = (dist - rest) * 0.009;
         const fx = (dx / dist) * pull;
         const fy = (dy / dist) * pull;
-        a.vx += fx;
-        a.vy += fy;
-        b.vx -= fx;
-        b.vy -= fy;
+        if (!a.pinned) {
+          a.vx += fx;
+          a.vy += fy;
+        }
+        if (!b.pinned) {
+          b.vx -= fx;
+          b.vy -= fy;
+        }
       }
 
-      // Center gravity & damping
-      for (const n of simNodes) {
-        n.vx += (cx - n.x) * 0.012;
-        n.vy += (cy - n.y) * 0.012;
-        n.vx *= 0.82;
-        n.vy *= 0.82;
-        n.x += n.vx;
-        n.y += n.vy;
+      for (const n of nodes) {
+        if (!n.pinned) {
+          n.vx *= 0.84;
+          n.vy *= 0.84;
+          n.x += n.vx;
+          n.y += n.vy;
+        }
+        const targetZ = selId ? (neighbors.has(n.id) ? 1.0 : 0.25) : 0.85;
+        n.z += (targetZ - n.z) * 0.1;
       }
+
+      ctx.clearRect(0, 0, w, h);
+      const { x: vx, y: vy, zoom } = viewRef.current;
+
+      ctx.save();
+      ctx.translate(w / 2 + vx, h / 2 + vy);
+      ctx.scale(zoom, zoom);
+
+      // Draw curved edges + directional CITES particle streams
+      for (let ei = 0; ei < edges.length; ei++) {
+        const e = edges[ei];
+        const a = byId.get(e.source);
+        const b = byId.get(e.target);
+        if (!a || !b) continue;
+        const isFocus = selId !== null && (e.source === selId || e.target === selId);
+        const isCite = e.type === "CITES_PAPER";
+        const alpha = selId ? (isFocus ? 0.72 : 0.08) : isCite ? 0.55 : 0.18;
+
+        const mx = (a.x + b.x) / 2 - (b.y - a.y) * 0.12;
+        const my = (a.y + b.y) / 2 + (b.x - a.x) * 0.12;
+
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        ctx.strokeStyle = isCite
+          ? `rgba(244, 114, 182, ${alpha})`
+          : isFocus
+            ? `rgba(103, 232, 249, ${alpha})`
+            : `rgba(255, 255, 255, ${alpha})`;
+        ctx.lineWidth = isFocus ? 1.9 : isCite ? 1.5 : 0.9;
+        ctx.stroke();
+
+        // Directional particle stream for CITES edges (or focused edges)
+        if (isCite || isFocus) {
+          const speed = isFocus ? 0.65 : 0.32;
+          const p = (t * speed + ei * 0.27) % 1;
+          const inv = 1 - p;
+          const px = inv * inv * a.x + 2 * inv * p * mx + p * p * b.x;
+          const py = inv * inv * a.y + 2 * inv * p * my + p * p * b.y;
+          ctx.beginPath();
+          ctx.arc(px, py, isFocus ? 2.6 : 1.9, 0, Math.PI * 2);
+          ctx.fillStyle = isCite ? "#fbcfe8" : "#67e8f9";
+          ctx.fill();
+        }
+      }
+
+      // Draw nodes sorted back-to-front by z-depth
+      const sorted = [...nodes].sort((a, b) => a.z - b.z);
+      for (const n of sorted) {
+        const zScale = 0.68 + n.z * 0.42;
+        const r = baseRadius(n) * zScale;
+        const col = nodeColor(n);
+        const isSel = n.id === selId;
+        const isSurvivor =
+          n.type === "paper" &&
+          survivorSet.has((n.paper_id ?? n.label).toLowerCase());
+
+        ctx.globalAlpha = 0.22 + n.z * 0.78;
+
+        // Live Retrieval Synergy orbital cyan halo
+        if (isSurvivor) {
+          const pulse = 1 + Math.sin(t * 3.5) * 0.14;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, (r + 7) * pulse, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(103, 232, 249, 0.78)";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+
+        // Specular halo
+        if (isSel || n.z > 0.7) {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, r + (isSel ? 5 : 2), 0, Math.PI * 2);
+          ctx.fillStyle = isSel ? "rgba(103, 232, 249, 0.2)" : "rgba(255, 255, 255, 0.04)";
+          ctx.fill();
+        }
+
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.strokeStyle = isSel ? "#ffffff" : "rgba(255,255,255,0.35)";
+        ctx.lineWidth = isSel ? 2 : 1;
+        ctx.stroke();
+
+        // Crisp label for focused or foreground nodes
+        if (n.z > 0.55 || isSel || isSurvivor) {
+          const label = n.label.length > 22 ? `${n.label.slice(0, 20)}…` : n.label;
+          ctx.font = `${isSel ? "600 10px" : "500 9px"} ui-sans-serif, system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.fillStyle = isSel ? "#ffffff" : "#e5e7eb";
+          ctx.fillText(label, n.x, n.y + r + 12);
+        }
+      }
+
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      raf = window.requestAnimationFrame(draw);
+    };
+
+    raf = window.requestAnimationFrame(draw);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", resize);
+    };
+  }, [visibleData, survivorSet]);
+
+  const screenToWorld = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const { x: vx, y: vy, zoom } = viewRef.current;
+    return {
+      x: (clientX - rect.left - rect.width / 2 - vx) / zoom,
+      y: (clientY - rect.top - rect.height / 2 - vy) / zoom,
+    };
+  };
+
+  const hitTest = (clientX: number, clientY: number): SimNode | null => {
+    const pt = screenToWorld(clientX, clientY);
+    for (let i = nodesRef.current.length - 1; i >= 0; i--) {
+      const n = nodesRef.current[i];
+      const r = baseRadius(n) + 6;
+      if (Math.hypot(pt.x - n.x, pt.y - n.y) <= r) return n;
     }
+    return null;
+  };
 
-    setNodes(simNodes);
-  }, [visibleData]);
+  const selectedNode = selectedId
+    ? nodesRef.current.find((n) => n.id === selectedId) ??
+      graph?.nodes.find((n) => n.id === selectedId) ??
+      null
+    : null;
 
-  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
-  const selectedNode = selectedId ? nodeById.get(selectedId) ?? null : null;
-
-  const connectedPapers = useMemo(() => {
-    if (!selectedNode || !graph) return [];
-    if (selectedNode.type === "paper") return [];
-    const linked = new Set<string>();
+  const citeCounts = useMemo(() => {
+    if (!selectedNode || !graph) return { incoming: 0, outgoing: 0 };
+    let incoming = 0;
+    let outgoing = 0;
     for (const e of graph.edges) {
-      if (e.target === selectedNode.id && e.source.startsWith("paper::")) {
-        linked.add(e.source.replace("paper::", ""));
-      }
+      if (e.type !== "CITES_PAPER") continue;
+      if (e.target === selectedNode.id) incoming += 1;
+      if (e.source === selectedNode.id) outgoing += 1;
     }
-    return Array.from(linked).sort();
+    return { incoming, outgoing };
   }, [selectedNode, graph]);
-
-  const connectedConcepts = useMemo(() => {
-    if (!selectedNode || !graph || selectedNode.type !== "paper") return [];
-    const labels: string[] = [];
-    for (const e of graph.edges) {
-      if (e.source === selectedNode.id) {
-        const target = graph.nodes.find((n) => n.id === e.target);
-        if (target) labels.push(target.label);
-      }
-    }
-    return labels.slice(0, 10);
-  }, [selectedNode, graph]);
-
-  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    if (drag.kind === "pan") {
-      setPan({ x: drag.origX + (e.clientX - drag.startX), y: drag.origY + (e.clientY - drag.startY) });
-    } else if (drag.nodeId) {
-      const dx = (e.clientX - drag.startX) / zoom;
-      const dy = (e.clientY - drag.startY) / zoom;
-      setNodes((prev) =>
-        prev.map((n) => (n.id === drag.nodeId ? { ...n, x: drag.origX + dx, y: drag.origY + dy } : n))
-      );
-    }
-  };
-
-  const handleSvgPointerUp = () => {
-    dragRef.current = null;
-  };
-
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    setZoom((z) => Math.max(0.35, Math.min(3.0, Number((z * factor).toFixed(2)))));
-  };
 
   const filterMeta = [
     { key: "papers", label: "Papers", color: NODE_COLORS.paper },
@@ -241,38 +400,38 @@ export function GraphExplorer({ refreshToken, onOpenPdf, onPrefillQuery }: Graph
   return (
     <div className="flex h-full flex-col">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-black/25 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-black/25 px-3 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
           {filterMeta.map((f) => (
             <button
               key={f.key}
               onClick={() => setFilters((prev) => ({ ...prev, [f.key]: !prev[f.key] }))}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ring-1 transition ${
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-medium ring-1 transition ${
                 filters[f.key]
-                  ? "bg-white/10 text-zinc-100 ring-white/20"
-                  : "bg-transparent text-zinc-500 ring-white/5"
+                  ? "bg-white/[0.09] text-zinc-100 ring-white/20"
+                  : "bg-transparent text-zinc-500 ring-white/[0.06]"
               }`}
             >
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: f.color }} />
+              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: f.color }} />
               {f.label}
             </button>
           ))}
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div className="flex overflow-hidden rounded-md ring-1 ring-white/10">
+          <div className="flex overflow-hidden rounded-full ring-1 ring-white/10">
             <button
               onClick={() => setMinShared(2)}
-              className={`px-2 py-1 text-[10px] font-mono ${
-                minShared === 2 ? "bg-indigo-500/30 text-indigo-200" : "bg-black/30 text-zinc-400"
+              className={`px-2.5 py-0.5 font-mono text-[10px] ${
+                minShared === 2 ? "bg-cyan-400/20 text-cyan-200" : "bg-black/30 text-zinc-400"
               }`}
             >
               2+
             </button>
             <button
               onClick={() => setMinShared(1)}
-              className={`px-2 py-1 text-[10px] font-mono ${
-                minShared === 1 ? "bg-indigo-500/30 text-indigo-200" : "bg-black/30 text-zinc-400"
+              className={`px-2.5 py-0.5 font-mono text-[10px] ${
+                minShared === 1 ? "bg-cyan-400/20 text-cyan-200" : "bg-black/30 text-zinc-400"
               }`}
             >
               1+
@@ -280,17 +439,17 @@ export function GraphExplorer({ refreshToken, onOpenPdf, onPrefillQuery }: Graph
           </div>
           <button
             onClick={() => {
-              setPan({ x: 0, y: 0 });
-              setZoom(1);
+              viewRef.current = { x: 0, y: 0, zoom: 1 };
+              setSelectedId(null);
             }}
-            className="rounded-md bg-white/5 p-1 text-zinc-300 hover:bg-white/10"
-            title="Reset view"
+            className="rounded-full bg-white/[0.04] p-1 text-zinc-300 ring-1 ring-white/10 hover:bg-white/10"
+            title="Reset view & depth focus"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => void loadGraph()}
-            className="rounded-md bg-white/5 p-1 text-zinc-300 hover:bg-white/10"
+            className="rounded-full bg-white/[0.04] p-1 text-zinc-300 ring-1 ring-white/10 hover:bg-white/10"
             title="Refresh graph"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -300,199 +459,153 @@ export function GraphExplorer({ refreshToken, onOpenPdf, onPrefillQuery }: Graph
 
       {/* Stats strip */}
       {graph && (
-        <div className="flex items-center gap-3 border-b border-white/10 bg-[#0d111a]/80 px-3 py-1.5 text-[10px] font-mono text-zinc-400">
+        <div className="flex items-center gap-3 border-b border-white/[0.06] bg-black/20 px-3 py-1 font-mono text-[10px] text-zinc-400">
           <span>{graph.stats.papers} papers</span>
           <span>·</span>
           <span>{graph.stats.shared_concepts} concepts</span>
           <span>·</span>
-          <span>{graph.stats.shared_citations} shared cites</span>
-          <span>·</span>
           <span>{graph.stats.direct_citations} direct cites</span>
+          {activeSurvivors.length > 0 && (
+            <span className="rounded-full bg-cyan-400/15 px-2 py-0.5 text-cyan-200">
+              {activeSurvivors.length} active retrieval halos
+            </span>
+          )}
           <span className="ml-auto text-zinc-500">{graph.store}</span>
         </div>
       )}
 
-      {/* Interactive SVG Canvas */}
-      <div className="relative flex-1 overflow-hidden bg-[#07090e]">
+      {/* Interactive Canvas2D Force-Directed Depth Field */}
+      <div className="relative flex-1 overflow-hidden bg-[#050609]/60">
         {error && (
           <div className="absolute left-3 right-3 top-3 z-10 rounded-lg border border-rose-400/30 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
             {error}
           </div>
         )}
-        {!loading && nodes.length === 0 && (
-          <div className="flex h-full flex-col items-center justify-center text-zinc-500">
+        {!loading && visibleData.nodes.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-zinc-500">
             <Network className="mb-2 h-8 w-8 text-zinc-600" />
             <p className="text-xs">No shared graph nodes match the current filter.</p>
           </div>
         )}
 
-        <svg
-          ref={svgRef}
+        <canvas
+          ref={canvasRef}
           className="h-full w-full cursor-grab active:cursor-grabbing"
           onPointerDown={(e) => {
-            if ((e.target as Element).tagName === "svg") {
+            const hit = hitTest(e.clientX, e.clientY);
+            if (hit) {
+              setSelectedId(hit.id);
+              hit.pinned = true;
+              dragRef.current = {
+                kind: "node",
+                node: hit,
+                startX: e.clientX,
+                startY: e.clientY,
+                origX: hit.x,
+                origY: hit.y,
+              };
+            } else {
               setSelectedId(null);
               dragRef.current = {
                 kind: "pan",
                 startX: e.clientX,
                 startY: e.clientY,
-                origX: pan.x,
-                origY: pan.y,
+                origX: viewRef.current.x,
+                origY: viewRef.current.y,
               };
             }
           }}
-          onPointerMove={handleSvgPointerMove}
-          onPointerUp={handleSvgPointerUp}
-          onPointerLeave={handleSvgPointerUp}
-          onWheel={handleWheel}
-        >
-          <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-            {visibleData.edges.map((edge, idx) => {
-              const a = nodeById.get(edge.source);
-              const b = nodeById.get(edge.target);
-              if (!a || !b) return null;
-              const isHighlighted =
-                selectedId !== null && (edge.source === selectedId || edge.target === selectedId);
-              return (
-                <line
-                  key={`${edge.source}-${edge.target}-${idx}`}
-                  x1={a.x}
-                  y1={a.y}
-                  x2={b.x}
-                  y2={b.y}
-                  stroke={
-                    edge.type === "CITES_PAPER"
-                      ? "#f43f5e"
-                      : isHighlighted
-                      ? "#38bdf8"
-                      : "rgba(255,255,255,0.12)"
-                  }
-                  strokeWidth={edge.type === "CITES_PAPER" ? 2.2 : isHighlighted ? 1.8 : 1}
-                  strokeDasharray={edge.type === "CITES_REF" ? "4 3" : undefined}
-                />
-              );
-            })}
+          onPointerMove={(e) => {
+            const d = dragRef.current;
+            if (!d) return;
+            if (d.kind === "pan") {
+              viewRef.current.x = d.origX + (e.clientX - d.startX);
+              viewRef.current.y = d.origY + (e.clientY - d.startY);
+            } else if (d.node) {
+              d.node.x = d.origX + (e.clientX - d.startX) / viewRef.current.zoom;
+              d.node.y = d.origY + (e.clientY - d.startY) / viewRef.current.zoom;
+            }
+          }}
+          onPointerUp={() => {
+            dragRef.current = null;
+          }}
+          onPointerLeave={() => {
+            dragRef.current = null;
+          }}
+          onWheel={(e) => {
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.1 : 0.9;
+            viewRef.current.zoom = Math.max(0.35, Math.min(3.0, viewRef.current.zoom * factor));
+          }}
+        />
 
-            {nodes.map((node) => {
-              const r = nodeRadius(node);
-              const fill = nodeColor(node);
-              const isSelected = node.id === selectedId;
-              return (
-                <g
-                  key={node.id}
-                  transform={`translate(${node.x}, ${node.y})`}
-                  className="cursor-pointer"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    setSelectedId(node.id);
-                    dragRef.current = {
-                      kind: "node",
-                      nodeId: node.id,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      origX: node.x,
-                      origY: node.y,
-                    };
-                  }}
-                >
-                  <circle
-                    r={r + (isSelected ? 4 : 0)}
-                    fill={fill}
-                    fillOpacity={isSelected ? 0.95 : 0.78}
-                    stroke={isSelected ? "#ffffff" : "rgba(255,255,255,0.28)"}
-                    strokeWidth={isSelected ? 2 : 1}
+        {/* Floating glass node inspector card */}
+        {selectedNode && (
+          <div className="glass-surface absolute bottom-4 left-4 right-4 max-w-lg rounded-2xl p-3.5 text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: nodeColor(selectedNode) }}
                   />
-                  <text
-                    y={r + 12}
-                    textAnchor="middle"
-                    className="pointer-events-none select-none fill-zinc-300 text-[9px] font-medium"
-                  >
-                    {node.label.length > 20 ? `${node.label.slice(0, 18)}…` : node.label}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-        </svg>
-      </div>
-
-      {/* Bottom Detail Bar */}
-      {selectedNode && (
-        <div className="border-t border-white/10 bg-[#11151f]/95 p-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: nodeColor(selectedNode) }}
-                />
-                <span className="truncate text-xs font-semibold text-white">{selectedNode.label}</span>
-                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono uppercase text-zinc-300">
-                  {selectedNode.kind ?? selectedNode.type}
-                </span>
+                  <span className="truncate font-semibold text-white">{selectedNode.label}</span>
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] uppercase text-zinc-300">
+                    {selectedNode.kind ?? selectedNode.type}
+                  </span>
+                </div>
+                {selectedNode.title && selectedNode.title !== selectedNode.label && (
+                  <p className="mt-1 line-clamp-2 text-[11px] text-zinc-400">{selectedNode.title}</p>
+                )}
+                {selectedNode.type === "paper" && (
+                  <p className="mt-1 font-mono text-[10px] text-zinc-400">
+                    {citeCounts.incoming} incoming · {citeCounts.outgoing} outgoing direct cites
+                  </p>
+                )}
               </div>
-              {selectedNode.title && selectedNode.title !== selectedNode.label && (
-                <p className="mt-1 line-clamp-1 text-[11px] text-zinc-400">{selectedNode.title}</p>
-              )}
-              {connectedPapers.length > 0 && (
-                <p className="mt-1 text-[11px] text-zinc-400">
-                  Linked papers: <span className="font-mono text-zinc-200">{connectedPapers.join(", ")}</span>
-                </p>
-              )}
-              {connectedConcepts.length > 0 && (
-                <p className="mt-1 text-[11px] text-zinc-400">
-                  Shared links: <span className="text-zinc-200">{connectedConcepts.join(", ")}</span>
-                </p>
-              )}
-            </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              {selectedNode.type === "paper" ? (
-                <>
-                  <button
-                    onClick={() => onOpenPdf(selectedNode.paper_id ?? selectedNode.label)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/20 px-2.5 py-1.5 text-[11px] font-medium text-indigo-200 ring-1 ring-indigo-400/30 hover:bg-indigo-500/30"
-                  >
-                    <FileText className="h-3 w-3" />
-                    Open PDF
-                  </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {selectedNode.type === "paper" ? (
+                  <>
+                    <button
+                      onClick={() => {
+                        const pid = selectedNode.paper_id ?? selectedNode.label;
+                        if (onOpenInReader) onOpenInReader(pid);
+                        else onOpenPdf(pid);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-400/20 px-2.5 py-1.5 text-[11px] font-medium text-cyan-200 ring-1 ring-cyan-300/35 hover:bg-cyan-400/30"
+                    >
+                      <FileText className="h-3 w-3" />
+                      Open in Reader
+                    </button>
+                    <button
+                      onClick={() =>
+                        onPrefillQuery(
+                          `Summarize the methodology and key findings in ${selectedNode.paper_id ?? selectedNode.label}.`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-zinc-200 ring-1 ring-white/10 hover:bg-white/10"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Ask
+                    </button>
+                  </>
+                ) : (
                   <button
                     onClick={() =>
-                      onPrefillQuery(
-                        `Summarize the methodology, datasets, and key findings in ${selectedNode.paper_id ?? selectedNode.label}.`
-                      )
+                      onPrefillQuery(`Which uploaded papers use ${selectedNode.label} and how?`)
                     }
-                    className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 ring-1 ring-white/10 hover:bg-white/10"
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-400/20 px-2.5 py-1.5 text-[11px] font-medium text-indigo-200 ring-1 ring-indigo-300/30 hover:bg-indigo-400/30"
                   >
                     <Sparkles className="h-3 w-3" />
-                    Ask
+                    Ask about node
                   </button>
-                </>
-              ) : (
-                <button
-                  onClick={() => {
-                    if (selectedNode.type === "citation") {
-                      onPrefillQuery(
-                        `Which uploaded papers cite ${selectedNode.label.replace(/[()]/g, "")} and how do they use it differently?`
-                      );
-                    } else if (connectedPapers.length >= 2) {
-                      onPrefillQuery(
-                        `Compare how ${connectedPapers.slice(0, 4).join(" and ")} use ${selectedNode.label}.`
-                      );
-                    } else {
-                      onPrefillQuery(`Which uploaded papers use ${selectedNode.label} and how?`);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-medium text-cyan-200 ring-1 ring-cyan-400/30 hover:bg-cyan-500/30"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  Compare connected papers
-                </button>
-              )}
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

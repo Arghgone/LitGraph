@@ -43,6 +43,7 @@ import {
 } from "@/lib/api";
 import { ApertureBoot } from "@/components/aperture-boot";
 import { ChatPanel, type ChatMessage } from "@/components/chat-panel";
+import { CitationTether, type HoveredCitationState } from "@/components/citation-tether";
 import { CommandPalette } from "@/components/command-palette";
 import { DiagnosticsModal } from "@/components/diagnostics-modal";
 import {
@@ -128,6 +129,10 @@ export default function LitGraphWorkspace() {
   const [activePage, setActivePage] = useState(1);
   const [activeBbox, setActiveBbox] = useState<number[] | null>(null);
   const [activeBboxes, setActiveBboxes] = useState<number[][]>([]);
+  const [subBboxesNorm, setSubBboxesNorm] = useState<number[][]>([]);
+  const [matchedText, setMatchedText] = useState<string>("");
+  const [matchScore, setMatchScore] = useState<number | undefined>(undefined);
+  const [hoveredCitation, setHoveredCitation] = useState<HoveredCitationState | null>(null);
   const [activeSection, setActiveSection] = useState("");
   const [pageHits, setPageHits] = useState<EvidenceRecord[]>([]);
 
@@ -417,6 +422,9 @@ export default function LitGraphWorkspace() {
     const fallback = bbox && bbox.length === 4 ? bbox : null;
     setActiveBbox(fallback);
     setActiveBboxes(matched?.bboxes?.length ? matched.bboxes : []);
+    setSubBboxesNorm([]);
+    setMatchedText("");
+    setMatchScore(undefined);
     setActiveSection(section ?? "");
     if (siblingRecords) setPageHits(siblingRecords);
 
@@ -426,6 +434,11 @@ export default function LitGraphWorkspace() {
         chunk_bbox: fallback ? fallback.join(",") : undefined,
       })
         .then((res) => {
+          if (res.sub_bboxes_norm && res.sub_bboxes_norm.length > 0) {
+            setSubBboxesNorm(res.sub_bboxes_norm);
+            setMatchedText(res.matched_text ?? "");
+            setMatchScore(res.match_score);
+          }
           if (res.sub_bboxes && res.sub_bboxes.length > 0) {
             setActiveBboxes(res.sub_bboxes);
             setActiveBbox(res.sub_bboxes[0]);
@@ -645,6 +658,12 @@ export default function LitGraphWorkspace() {
 
   return (
     <div className="optical-canvas relative flex h-screen w-screen flex-col overflow-hidden">
+      {/* Light-Filament Citation Tether Overlay */}
+      <CitationTether
+        hoveredCitation={hoveredCitation}
+        onClear={() => setHoveredCitation(null)}
+      />
+
       {/* Gravitational Refraction Drop Field (window-level drag-and-drop) */}
       <GravitationalDropField
         onDropFiles={(pdfs) => {
@@ -1003,7 +1022,9 @@ export default function LitGraphWorkspace() {
             >
               <GraphExplorer
                 refreshToken={graphRefresh}
+                activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
                 onOpenPdf={(pid) => handleSelectPaper(pid)}
+                onOpenInReader={(pid) => handleSelectPaper(pid)}
                 onPrefillQuery={(q) => {
                   setInput(q);
                   setViewMode("workbench");
@@ -1086,6 +1107,10 @@ export default function LitGraphWorkspace() {
                   onSend={() => void handleSend()}
                   onStop={handleStop}
                   onOpenCitation={handleOpenCitation}
+                  onCitationHover={(paperId, page, el) =>
+                    setHoveredCitation({ paperId, page, rect: el.getBoundingClientRect() })
+                  }
+                  onCitationLeave={() => setHoveredCitation(null)}
                 />
               </div>
 
@@ -1116,6 +1141,14 @@ export default function LitGraphWorkspace() {
                       pageNo={activePage}
                       activeBbox={activeBbox}
                       activeBboxes={activeBboxes}
+                      subBboxesNorm={subBboxesNorm}
+                      matchedText={matchedText}
+                      matchScore={matchScore}
+                      hoveredCitation={
+                        hoveredCitation
+                          ? { paperId: hoveredCitation.paperId, page: hoveredCitation.page }
+                          : null
+                      }
                       activeSection={activeSection}
                       pageHits={pageHits}
                       onPageChange={setActivePage}

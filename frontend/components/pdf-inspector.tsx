@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, FileText, Hand, Maximize2, Minus, Plus, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Focus, Hand, Maximize2, Minus, Plus, Search, X } from "lucide-react";
 import { pdfUrl, type EvidenceRecord } from "@/lib/api";
 
 interface PdfInspectorProps {
@@ -9,6 +9,10 @@ interface PdfInspectorProps {
   pageNo: number;
   activeBbox: number[] | null;
   activeBboxes?: number[][];
+  subBboxesNorm?: number[][];
+  matchedText?: string;
+  matchScore?: number;
+  hoveredCitation?: { paperId: string; page: number } | null;
   activeSection: string;
   pageHits: EvidenceRecord[];
   onPageChange: (page: number) => void;
@@ -33,6 +37,10 @@ export function PdfInspector({
   pageNo,
   activeBbox,
   activeBboxes,
+  subBboxesNorm,
+  matchedText,
+  matchScore,
+  hoveredCitation,
   activeSection,
   pageHits,
   onPageChange,
@@ -54,6 +62,7 @@ export function PdfInspector({
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1.0);
   const [wheelMode, setWheelMode] = useState<"zoom" | "pan">("zoom");
+  const [spotlight, setSpotlight] = useState(true);
   const [isPanning, setIsPanning] = useState(false);
   const [cssSize, setCssSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [loading, setLoading] = useState(false);
@@ -235,7 +244,22 @@ export function PdfInspector({
       ? [activeBbox]
       : [];
   const hasValidActive = primaryBoxes.length > 0;
-  const activeRects = primaryBoxes.map((b) => toRect(b));
+  const activeRects =
+    subBboxesNorm && subBboxesNorm.length > 0 && cssSize.w > 0 && cssSize.h > 0
+      ? subBboxesNorm
+          .filter((b) => Array.isArray(b) && b.length === 4)
+          .map(([x0, y0, x1, y1]) => ({
+            left: Math.min(x0, x1) * cssSize.w,
+            top: Math.min(y0, y1) * cssSize.h,
+            width: Math.abs(x1 - x0) * cssSize.w,
+            height: Math.abs(y1 - y0) * cssSize.h,
+          }))
+      : primaryBoxes.map((b) => toRect(b));
+  const matchesHovered =
+    Boolean(hoveredCitation) &&
+    Boolean(paperId) &&
+    hoveredCitation?.paperId.toLowerCase() === paperId?.toLowerCase() &&
+    hoveredCitation?.page === pageNo;
   const samePageOthers = pageHits.filter(
     (h) =>
       h.paper_id === paperId &&
@@ -246,15 +270,23 @@ export function PdfInspector({
   );
 
   return (
-    <div className="flex h-full flex-col">
+    <div data-pdf-pane-anchor="true" className="flex h-full flex-col">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-black/25 px-3 py-2">
         <div className="min-w-0">
           <div className="truncate text-xs font-semibold text-zinc-100">{paperId}</div>
           <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
-            <span className={hasValidActive ? "text-rose-300" : "text-zinc-500"}>
-              {hasValidActive ? "BBox Highlight Active" : "Page View"}
+            <span className={activeRects.length > 0 ? "text-cyan-300" : "text-zinc-500"}>
+              {activeRects.length > 0 ? "Spotlight Highlight Active" : "Page View"}
             </span>
+            {typeof matchScore === "number" && matchScore > 0 && (
+              <span
+                className="rounded-full bg-cyan-400/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-200 ring-1 ring-cyan-300/30"
+                title={matchedText || undefined}
+              >
+                Exact Match · {Math.round(matchScore * 100)}%
+              </span>
+            )}
             {activeSection && <span className="truncate">· {activeSection}</span>}
           </div>
         </div>
@@ -306,6 +338,18 @@ export function PdfInspector({
           >
             <Maximize2 className="h-3 w-3" />
             Fit
+          </button>
+          <button
+            onClick={() => setSpotlight((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium ring-1 transition ${
+              spotlight
+                ? "bg-cyan-400/15 text-cyan-200 ring-cyan-300/35"
+                : "bg-white/5 text-zinc-400 ring-white/10 hover:text-zinc-200"
+            }`}
+            title="Toggle Spotlight cutout vignette"
+          >
+            <Focus className="h-3 w-3" />
+            Spotlight
           </button>
           <button
             onClick={() => setWheelMode((m) => (m === "zoom" ? "pan" : "zoom"))}
@@ -394,19 +438,58 @@ export function PdfInspector({
               );
             })}
 
-            {/* Primary glowing red bounding box(es) */}
+            {/* Spotlight Cutout Vignette SVG Mask */}
+            {spotlight && activeRects.length > 0 && cssSize.w > 0 && cssSize.h > 0 && (
+              <svg
+                className="pointer-events-none absolute inset-0 h-full w-full"
+                viewBox={`0 0 ${cssSize.w} ${cssSize.h}`}
+              >
+                <defs>
+                  <mask id={`lg-spotlight-${pageNo}`}>
+                    <rect x="0" y="0" width={cssSize.w} height={cssSize.h} fill="white" />
+                    {activeRects.map((rect, idx) => (
+                      <rect
+                        key={idx}
+                        x={Math.max(0, rect.left - 3)}
+                        y={Math.max(0, rect.top - 2)}
+                        width={rect.width + 6}
+                        height={rect.height + 4}
+                        rx="4"
+                        fill="black"
+                      />
+                    ))}
+                  </mask>
+                </defs>
+                <rect
+                  x="0"
+                  y="0"
+                  width={cssSize.w}
+                  height={cssSize.h}
+                  fill="rgba(5, 6, 9, 0.56)"
+                  mask={`url(#lg-spotlight-${pageNo})`}
+                />
+              </svg>
+            )}
+
+            {/* Primary glowing specular focus bounding box(es) + reticle ticks */}
             {activeRects.map((rect, idx) => (
               <div
                 key={`active-bb-${idx}`}
                 ref={idx === 0 ? activeBoxRef : undefined}
+                data-pdf-tether-target={idx === 0 && matchesHovered ? "active" : undefined}
                 style={{
-                  left: rect.left,
-                  top: rect.top,
-                  width: rect.width,
-                  height: rect.height,
+                  left: rect.left - 2,
+                  top: rect.top - 1,
+                  width: rect.width + 4,
+                  height: rect.height + 2,
                 }}
-                className="pointer-events-none absolute rounded-[3px] border-2 border-rose-500 bg-rose-500/18 shadow-[0_0_20px_rgba(244,63,94,0.4)]"
-              />
+                className="pointer-events-none absolute rounded-[4px] border border-cyan-300/90 bg-cyan-300/[0.06] shadow-[0_0_22px_rgba(103,232,249,0.38)]"
+              >
+                <span className="absolute -left-[2px] -top-[2px] h-2 w-2 border-l-2 border-t-2 border-white/90" />
+                <span className="absolute -right-[2px] -top-[2px] h-2 w-2 border-r-2 border-t-2 border-white/90" />
+                <span className="absolute -bottom-[2px] -left-[2px] h-2 w-2 border-b-2 border-l-2 border-white/90" />
+                <span className="absolute -bottom-[2px] -right-[2px] h-2 w-2 border-b-2 border-r-2 border-white/90" />
+              </div>
             ))}
           </div>
         </div>
