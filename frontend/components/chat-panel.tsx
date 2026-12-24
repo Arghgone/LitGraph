@@ -7,9 +7,9 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { motion } from "motion/react";
-import { Check, Copy, FileCheck2, Square } from "lucide-react";
+import { BookOpen, Check, Copy, FileCheck2, Square } from "lucide-react";
 
-import { exportAudit } from "@/lib/api";
+import { exportAudit, type EvidenceRecord } from "@/lib/api";
 import type { ChatMessage } from "@/lib/ui-types";
 import { ThermalOrb } from "@/components/thermal-orb";
 import { MorphingText } from "@/components/ui/morphing-text";
@@ -20,6 +20,7 @@ import { QueryMotionHud } from "@/components/query-motion-hud";
 import {
   CITATION_REGEX,
   CitationPill,
+  cleanPaperFilename,
   GuardrailBanner,
   StreamingInkProse,
 } from "@/components/ink-stream-text";
@@ -33,7 +34,7 @@ export interface ChatPanelProps {
   hideEmptyState?: boolean;
   onSend: (query: string) => void;
   onStop: () => void;
-  onCitationClick: (paperId: string, page: number, quote?: string) => void;
+  onCitationClick: (paperId: string, page: number, quote?: string, record?: EvidenceRecord) => void;
   onCitationHover: (paperId: string, page: number, rect: DOMRect) => void;
   onCitationLeave: () => void;
 }
@@ -120,7 +121,7 @@ export function ChatPanel({
   };
 
   const renderWithCitations = useCallback(
-    (children: React.ReactNode): React.ReactNode => {
+    (children: React.ReactNode, msgRecords?: EvidenceRecord[]): React.ReactNode => {
       return React.Children.map(children, (child) => {
         if (typeof child !== "string") return child;
         const re = new RegExp(CITATION_REGEX.source, "gi");
@@ -129,18 +130,23 @@ export function ChatPanel({
         let m: RegExpExecArray | null;
         while ((m = re.exec(child)) !== null) {
           if (m.index > last) parts.push(child.slice(last, m.index));
-          const paperId = m[1].trim();
+          const paperId = cleanPaperFilename(m[1]);
           const page = parseInt(m[2], 10) || 1;
           const nearbyQuote = child
-            .slice(Math.max(0, m.index - 110), m.index)
+            .slice(Math.max(0, m.index - 120), m.index)
             .replace(/[*_`#]/g, "")
             .trim();
+          const matchedRec = msgRecords?.find(
+            (r) =>
+              cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
+              r.page_no === page
+          );
           parts.push(
             <CitationPill
               key={`${paperId}-${page}-${m.index}`}
               paperId={paperId}
               page={page}
-              onClick={(pid, pg) => onCitationClick(pid, pg, nearbyQuote)}
+              onClick={(pid, pg) => onCitationClick(pid, pg, nearbyQuote, matchedRec)}
               onHover={(pid, pg, el) => onCitationHover(pid, pg, el.getBoundingClientRect())}
               onLeave={onCitationLeave}
             />
@@ -163,14 +169,12 @@ export function ChatPanel({
 
   return (
     <section className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Left-edge Conversation Scroll Minimap (chat scroll.mp4) */}
       <ConversationMinimap
         messages={messages}
         scrollContainerRef={scrollRef}
         onSelectMessage={jumpToMessage}
       />
 
-      {/* Conversation Stream */}
       <div
         ref={scrollRef}
         className={`flex-1 overflow-y-auto px-5 pb-6 pt-5 sm:px-10 ${
@@ -179,35 +183,35 @@ export function ChatPanel({
       >
         {messages.length === 0 ? (
           hideEmptyState ? null : (
-          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-4 text-center">
-            <ThermalOrb size={76} active={isStreaming} />
-            <div className="w-full space-y-2.5">
-              <MorphingText
-                texts={["Trace Claims", "Map Citations", "Verify Formulas", "Zero Cloud"]}
-                className="h-9 text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-[28px]"
-              />
-              <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
-                {corpusCount > 0
-                  ? `${corpusCount} paper${corpusCount === 1 ? "" : "s"} indexed locally. Every claim is pinned to an exact page coordinate.`
-                  : "Drop PDFs anywhere on the stage or select files in the rail to build your local citation graph."}
-              </p>
-            </div>
-
-            {corpusCount > 0 && composerDocked && (
-              <div className="mt-6 flex flex-wrap justify-center gap-2">
-                {STARTER_CHIPS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => onSend(prompt)}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-left text-xs text-[var(--text-secondary)] transition-all hover:border-orange-500/40 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {prompt}
-                  </button>
-                ))}
+            <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-4 text-center">
+              <ThermalOrb size={76} active={isStreaming} />
+              <div className="w-full space-y-2.5">
+                <MorphingText
+                  texts={["Trace Claims", "Map Citations", "Verify Formulas", "Zero Cloud"]}
+                  className="h-9 text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-[28px]"
+                />
+                <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {corpusCount > 0
+                    ? `${corpusCount} paper${corpusCount === 1 ? "" : "s"} indexed locally. Every claim is pinned to an exact page coordinate.`
+                    : "Drop PDFs anywhere on the stage or select files in the rail to build your local citation graph."}
+                </p>
               </div>
-            )}
-          </div>
+
+              {corpusCount > 0 && composerDocked && (
+                <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  {STARTER_CHIPS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => onSend(prompt)}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-left text-xs text-[var(--text-secondary)] transition-all hover:border-orange-500/40 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-6 py-2">
@@ -234,6 +238,17 @@ export function ChatPanel({
               }
 
               const isHardAbstain = Boolean(m.telemetry?.abstain);
+              // Deduplicate source evidence chips by (paper_id, page_no)
+              const uniqueSources: EvidenceRecord[] = [];
+              const seenSrc = new Set<string>();
+              for (const rec of m.records ?? []) {
+                const key = `${rec.paper_id.toLowerCase()}:${rec.page_no}`;
+                if (!seenSrc.has(key)) {
+                  seenSrc.add(key);
+                  uniqueSources.push(rec);
+                }
+              }
+
               return (
                 <motion.div
                   key={m.id}
@@ -271,12 +286,12 @@ export function ChatPanel({
                         remarkPlugins={[remarkGfm, remarkMath]}
                         rehypePlugins={[rehypeKatex]}
                         components={{
-                          p: ({ children }) => <p>{renderWithCitations(children)}</p>,
-                          li: ({ children }) => <li>{renderWithCitations(children)}</li>,
-                          td: ({ children }) => <td>{renderWithCitations(children)}</td>,
+                          p: ({ children }) => <p>{renderWithCitations(children, m.records)}</p>,
+                          li: ({ children }) => <li>{renderWithCitations(children, m.records)}</li>,
+                          td: ({ children }) => <td>{renderWithCitations(children, m.records)}</td>,
                           blockquote: ({ children }) => (
                             <blockquote className="border-l-2 border-orange-500/50 pl-3 text-[var(--text-secondary)]">
-                              {renderWithCitations(children)}
+                              {renderWithCitations(children, m.records)}
                             </blockquote>
                           ),
                         }}
@@ -286,8 +301,49 @@ export function ChatPanel({
                     </div>
                   )}
 
+                  {/* Restored Clickable Evidence Sources & BBox Jump Strip */}
+                  {!m.isStreaming && uniqueSources.length > 0 && (
+                    <div className="mt-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+                      <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <BookOpen className="h-3 w-3 text-cyan-400" />
+                        <span>Verified Sources ({uniqueSources.length}) · Click to inspect BBox</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {uniqueSources.slice(0, 8).map((rec) => {
+                          const pid = cleanPaperFilename(rec.paper_id);
+                          return (
+                            <button
+                              key={`${rec.cid}-${rec.page_no}`}
+                              type="button"
+                              data-citation-paper={pid}
+                              data-citation-page={rec.page_no}
+                              onClick={() =>
+                                onCitationClick(pid, rec.page_no, rec.text.slice(0, 160), rec)
+                              }
+                              onMouseEnter={(e) =>
+                                onCitationHover(pid, rec.page_no, e.currentTarget.getBoundingClientRect())
+                              }
+                              onMouseLeave={onCitationLeave}
+                              className="inline-flex max-w-[260px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-2.5 py-1 text-left font-mono text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-orange-500/55 hover:text-[var(--text-primary)] cursor-pointer"
+                              title={rec.section ? `${pid} · p.${rec.page_no} · ${rec.section}` : `${pid} · p.${rec.page_no}`}
+                            >
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-cyan-400 via-pink-500 to-orange-400" />
+                              <span className="truncate">{pid.replace(/\.pdf$/i, "")}</span>
+                              <span className="shrink-0 text-cyan-400">p.{rec.page_no}</span>
+                              {rec.section && (
+                                <span className="hidden truncate text-[var(--text-muted)] sm:inline">
+                                  · {rec.section}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {!m.isStreaming && m.content && (
-                    <div className="mt-3 flex items-center gap-2">
+                    <div className="mt-2.5 flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => handleCopy(m)}
@@ -323,7 +379,7 @@ export function ChatPanel({
         )}
       </div>
 
-      {/* Bottom Docked Composer — illuminates with Thermal Border Beam once docked & LLM ready */}
+      {/* Bottom Docked Composer with Seamless 360deg SVG Perimeter Border Beam */}
       <div className="shrink-0 px-4 pb-4 pt-2 sm:px-8">
         <motion.div
           animate={{
@@ -332,12 +388,57 @@ export function ChatPanel({
             scale: composerDocked ? 1 : 0.96,
           }}
           transition={{ type: "spring", stiffness: 320, damping: 28 }}
-          className={`mx-auto max-w-3xl rounded-full transition-shadow duration-300 ${
+          className={`relative mx-auto max-w-3xl rounded-full ${
             composerDocked ? "pointer-events-auto" : "pointer-events-none"
-          } `}
+          }`}
         >
-          <div className={`thermal-beam-shell ${beamActive ? "beam-on" : ""}`}><div className="relative z-10 flex items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-2 py-1">
-            <div className="min-w-0 flex-1 [&>form]:!max-w-none [&>form]:!bg-transparent [&>form]:!shadow-none [&>form]:!h-10 [&>form_input]:!text-[13.5px] [&>form_input]:!pl-4">
+          {/* Seamless constant-velocity SVG perimeter Border Beam */}
+          {beamActive && (
+            <svg
+              className="pointer-events-none absolute -inset-[1px] z-20 h-[calc(100%+2px)] w-[calc(100%+2px)] overflow-visible"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="litgraph-beam-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#22d3ee" />
+                  <stop offset="38%" stopColor="#e11d74" />
+                  <stop offset="72%" stopColor="#f97316" />
+                  <stop offset="100%" stopColor="#fde047" />
+                </linearGradient>
+              </defs>
+              <rect
+                x="1"
+                y="1"
+                width="calc(100% - 2px)"
+                height="calc(100% - 2px)"
+                rx="26"
+                ry="26"
+                fill="none"
+                stroke="url(#litgraph-beam-grad)"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                pathLength={100}
+                className="svg-beam-glow opacity-65"
+              />
+              <rect
+                x="1"
+                y="1"
+                width="calc(100% - 2px)"
+                height="calc(100% - 2px)"
+                rx="26"
+                ry="26"
+                fill="none"
+                stroke="url(#litgraph-beam-grad)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                pathLength={100}
+                className="svg-beam-path"
+              />
+            </svg>
+          )}
+
+          <div className="relative z-10 flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 px-2 py-1 shadow-xl backdrop-blur-xl">
+            <div className="min-w-0 flex-1 [&>form]:!h-10 [&>form]:!max-w-none [&>form]:!bg-transparent [&>form]:!shadow-none [&>form_input]:!pl-4 [&>form_input]:!text-[13.5px]">
               <PlaceholdersAndVanishInput
                 placeholders={
                   messages.length > 0 ? ["Ask a follow-up question…", ...PLACEHOLDERS] : PLACEHOLDERS
@@ -350,20 +451,20 @@ export function ChatPanel({
             </div>
 
             <GlyphMoundVoiceInput
+              currentValue={input}
+              onValueChange={setInput}
               disabled={isStreaming || !composerDocked}
-              onTranscript={(txt) => setInput((prev) => (prev ? `${prev} ${txt}` : txt))}
             />
 
             {isStreaming && (
               <button
                 type="button"
                 onClick={onStop}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-orange-500/40 bg-orange-500/15 px-3 font-mono text-[11px] text-orange-300 transition-colors hover:bg-orange-500/25 cursor-pointer"
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-orange-500/40 bg-orange-500/15 px-3 font-mono text-[11px] text-orange-300 transition-colors hover:bg-orange-500/25 cursor-pointer"
               >
                 <Square className="h-3 w-3 fill-current" /> Stop
               </button>
             )}
-          </div>
           </div>
         </motion.div>
       </div>

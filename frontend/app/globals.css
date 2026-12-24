@@ -269,3 +269,29 @@
   pointer-events: none;
   z-index: 0;
 }
+
+/* Seamless constant-velocity SVG perimeter Border Beam */
+@keyframes svg-perimeter-beam {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+.svg-beam-path {
+  stroke-dasharray: 20 80;
+  animation: svg-perimeter-beam 3.4s linear infinite;
+}
+
+.svg-beam-glow {
+  stroke-dasharray: 20 80;
+  animation: svg-perimeter-beam 3.4s linear infinite;
+  filter: blur(4px);
+}
+
+.pdf-turn-stage {
+  perspective: 1800px;
+  perspective-origin: 50% 50%;
+}

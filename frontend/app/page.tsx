@@ -12,8 +12,10 @@ import {
 } from "lucide-react";
 
 import {
+  clearCorpus,
   createWorkspace,
   deletePaper,
+  deleteWorkspace,
   exportBibtex,
   exportMatrix,
   getCorpus,
@@ -30,6 +32,7 @@ import {
   syncCache,
   type ChatTelemetryEvent,
   type CorpusItem,
+  type EvidenceRecord,
   type GraphResponse,
   type IngestTypedEvent,
   type StatusResponse,
@@ -46,7 +49,7 @@ import type {
 import { OnyxLitgraphPreloader } from "@/components/onyx-litgraph-preloader";
 import { ThermalOrb } from "@/components/thermal-orb";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
-import { LitgraphSidebar } from "@/components/sidebar";
+import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
 import { ChatPanel } from "@/components/chat-panel";
 import { PdfInspector } from "@/components/pdf-inspector";
 import { GraphExplorer } from "@/components/graph-explorer";
@@ -54,6 +57,7 @@ import { CitationTether } from "@/components/citation-tether";
 import { CommandPalette } from "@/components/command-palette";
 import { EngineeringDrawer } from "@/components/engineering-drawer";
 import { BalloonArcheryIngest } from "@/components/balloon-archery-ingest";
+import { cleanPaperFilename } from "@/components/ink-stream-text";
 
 const EMPTY_INGEST: IngestTelemetryState = {
   active: false,
@@ -83,10 +87,18 @@ export default function LitgraphWorkbench() {
   const [balloonStageActive, setBalloonStageActive] = useState(false);
   const [viewMode, setViewMode] = useState<"workbench" | "graph">("workbench");
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [pdfExpanded, setPdfExpanded] = useState(false);
   const [pdfTarget, setPdfTarget] = useState<ActivePdfTarget | null>(null);
   const [hoveredCitation, setHoveredCitation] = useState<HoveredCitation | null>(null);
 
   const [deepScientific, setDeepScientific] = useState(false);
+  const [tuning, setTuning] = useState<RetrievalTuning>({
+    topK: 6,
+    rerank: true,
+    decompose: true,
+    disableThinking: true,
+  });
+
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [windowDragOver, setWindowDragOver] = useState(false);
@@ -100,6 +112,7 @@ export default function LitgraphWorkbench() {
   const chatAbortRef = useRef<AbortController | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
+  const defaultsHydratedRef = useRef(false);
 
   const refreshAll = useCallback(async () => {
     try {
@@ -110,6 +123,15 @@ export default function LitgraphWorkbench() {
       ]);
       setStatus(st);
       setStatusLoaded(true);
+      if (!defaultsHydratedRef.current && st.defaults) {
+        defaultsHydratedRef.current = true;
+        setTuning({
+          topK: st.defaults.top_k,
+          rerank: st.defaults.reranker_enabled,
+          decompose: st.defaults.decompose_enabled,
+          disableThinking: st.defaults.disable_thinking,
+        });
+      }
       setCorpus(corp.papers ?? []);
       if (wsRes) {
         setWorkspaces(wsRes.workspaces ?? []);
@@ -130,7 +152,6 @@ export default function LitgraphWorkbench() {
     }
   }, []);
 
-  // Initial boot + quiet background status heartbeat
   useEffect(() => {
     getHealth()
       .then(() => setBootProgress(0.6))
@@ -149,7 +170,6 @@ export default function LitgraphWorkbench() {
     return () => clearInterval(iv);
   }, [refreshAll, refreshGraph]);
 
-  // Global keyboard shortcuts: Ctrl+K (Palette) & Ctrl+Shift+D (Engineering Drawer)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -164,7 +184,6 @@ export default function LitgraphWorkbench() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Ingest Handler (shared by window drag-drop and sidebar FileUpload)
   const runIngest = useCallback(
     async (files: File[], opts: { force: boolean; deepScientific: boolean }) => {
       const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
@@ -253,7 +272,6 @@ export default function LitgraphWorkbench() {
     [refreshAll, refreshGraph]
   );
 
-  // Clean full-window PDF drag-and-drop with failsafe clear
   useEffect(() => {
     const clearDrag = () => {
       dragDepthRef.current = 0;
@@ -279,9 +297,7 @@ export default function LitgraphWorkbench() {
       const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) =>
         f.name.toLowerCase().endsWith(".pdf")
       );
-      if (dropped.length > 0) {
-        runIngest(dropped, { force: false, deepScientific });
-      }
+      if (dropped.length > 0) runIngest(dropped, { force: false, deepScientific });
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") clearDrag();
@@ -303,7 +319,6 @@ export default function LitgraphWorkbench() {
     };
   }, [runIngest, deepScientific]);
 
-  // Chat Send Handler
   const handleSend = useCallback(
     async (query: string) => {
       chatAbortRef.current?.abort();
@@ -354,11 +369,11 @@ export default function LitgraphWorkbench() {
           {
             query,
             history,
-            top_k: status?.defaults.top_k,
+            top_k: tuning.topK,
             max_context_chars: status?.defaults.max_context_chars,
-            rerank: status?.defaults.reranker_enabled,
-            decompose: status?.defaults.decompose_enabled,
-            disable_thinking: status?.defaults.disable_thinking,
+            rerank: tuning.rerank,
+            decompose: tuning.decompose,
+            disable_thinking: tuning.disableThinking,
           },
           {
             onTelemetry: applyTelemetry,
@@ -410,55 +425,71 @@ export default function LitgraphWorkbench() {
         );
       }
     },
-    [messages, status]
+    [messages, status, tuning]
   );
 
-  // Citation Jump -> Locate exact sub-bboxes + Open PDF Pane
+  // Citation Jump -> Clean filename + match exact EvidenceRecord + locate sub-bboxes
   const handleCitationClick = useCallback(
-    async (paperId: string, page: number, quote?: string) => {
+    async (rawPaperId: string, page: number, quote?: string, explicitRec?: EvidenceRecord) => {
+      const cleaned = cleanPaperFilename(rawPaperId);
+      const exactCorpusMatch =
+        corpus.find((p) => p.paper_id.toLowerCase() === cleaned.toLowerCase())?.paper_id ??
+        corpus.find((p) => p.paper_id.toLowerCase().includes(cleaned.replace(/\.pdf$/i, "").toLowerCase()))
+          ?.paper_id ??
+        cleaned;
+
       setViewMode("workbench");
       setPdfOpen(true);
-      setPdfTarget({ paperId, page, snippet: quote });
 
-      // Look for matching evidence record for stronger fallback bbox
-      const latestRecords = [...messages]
-        .reverse()
-        .find((m) => m.role === "assistant" && m.records?.length)?.records;
-      const rec = latestRecords?.find(
-        (r) => r.paper_id.toLowerCase() === paperId.toLowerCase() && r.page_no === page
-      );
+      const fallbackRec =
+        explicitRec ??
+        [...messages]
+          .reverse()
+          .flatMap((m) => m.records ?? [])
+          .find(
+            (r) =>
+              r.paper_id.toLowerCase() === exactCorpusMatch.toLowerCase() && r.page_no === page
+          );
+
+      // Immediately show chunk bbox if available while /locate resolves sentence-level sub-bboxes
+      setPdfTarget({
+        paperId: exactCorpusMatch,
+        page,
+        bbox: fallbackRec?.bbox?.length === 4 ? fallbackRec.bbox : null,
+        snippet: quote ?? fallbackRec?.text?.slice(0, 160),
+      });
 
       try {
         const loc = await locatePdfSnippet(
-          paperId,
+          exactCorpusMatch,
           page,
-          rec?.text ?? quote ?? "",
-          rec?.bbox ?? null,
+          fallbackRec?.text ?? quote ?? "",
+          fallbackRec?.bbox ?? null,
           { quote: quote ?? undefined }
         );
         setPdfTarget({
-          paperId,
+          paperId: exactCorpusMatch,
           page: loc.page_no || page,
-          bbox: loc.bbox,
+          bbox: loc.bbox ?? (fallbackRec?.bbox?.length === 4 ? fallbackRec.bbox : null),
           subBboxesNorm: loc.sub_bboxes_norm,
           matchedText: loc.matched_text,
           matchScore: loc.match_score,
           snippet: quote,
         });
       } catch {
-        /* PDF still opens on target page */
+        /* Fallback chunk bbox & target page stay visible */
       }
     },
-    [messages]
+    [corpus, messages]
   );
 
-  // Workspace & Export Helpers
   const handleSwitchWorkspace = async (id: string) => {
     try {
       await switchWorkspace(id);
       setMessages([]);
       setPdfTarget(null);
       setPdfOpen(false);
+      setPdfExpanded(false);
       await refreshAll();
       await refreshGraph();
     } catch {
@@ -472,6 +503,34 @@ export default function LitgraphWorkbench() {
       setMessages([]);
       setPdfTarget(null);
       setPdfOpen(false);
+      setPdfExpanded(false);
+      await refreshAll();
+      await refreshGraph();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleDeleteWorkspace = async (id: string) => {
+    try {
+      await deleteWorkspace(id);
+      setMessages([]);
+      setPdfTarget(null);
+      setPdfOpen(false);
+      setPdfExpanded(false);
+      await refreshAll();
+      await refreshGraph();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleClearCorpus = async () => {
+    try {
+      await clearCorpus();
+      setPdfTarget(null);
+      setPdfOpen(false);
+      setPdfExpanded(false);
       await refreshAll();
       await refreshGraph();
     } catch {
@@ -492,7 +551,8 @@ export default function LitgraphWorkbench() {
   const handleExportMatrix = async (fmt: "markdown" | "csv") => {
     try {
       const res = await exportMatrix({ format: fmt });
-      const body = typeof res.content === "string" ? res.content : JSON.stringify(res.content, null, 2);
+      const body =
+        typeof res.content === "string" ? res.content : JSON.stringify(res.content, null, 2);
       downloadText(
         `litgraph-matrix.${fmt === "csv" ? "csv" : "md"}`,
         body,
@@ -527,7 +587,6 @@ export default function LitgraphWorkbench() {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden thermal-canvas">
-      {/* Fast Onyx 3D Glyph Preloader (fixed z-[9999]) */}
       <OnyxLitgraphPreloader
         progress={bootProgress}
         forceOpen={replayBoot}
@@ -538,7 +597,7 @@ export default function LitgraphWorkbench() {
       <header className="z-30 flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-xl">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <ThermalOrb size={22} active={isStreaming || ingestTelemetry.active} />
+            <ThermalOrb size={24} active={isStreaming || ingestTelemetry.active} />
             <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
               LitGraph
             </span>
@@ -548,12 +607,11 @@ export default function LitgraphWorkbench() {
           </span>
         </div>
 
-        {/* Center Segmented Switch: Workbench / Graph */}
         <div className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
           <button
             type="button"
             onClick={() => setViewMode("workbench")}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               viewMode === "workbench"
                 ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -565,9 +623,10 @@ export default function LitgraphWorkbench() {
             type="button"
             onClick={() => {
               setViewMode("graph");
+              setPdfExpanded(false);
               refreshGraph();
             }}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               viewMode === "graph"
                 ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -577,21 +636,23 @@ export default function LitgraphWorkbench() {
           </button>
         </div>
 
-        {/* Right Utility Actions */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="hidden items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex cursor-pointer"
+            className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex"
           >
             <Command className="h-3 w-3" /> Ctrl K
           </button>
 
           <button
             type="button"
-            onClick={() => setPdfOpen((v) => !v)}
+            onClick={() => {
+              setPdfOpen((v) => !v);
+              if (pdfOpen) setPdfExpanded(false);
+            }}
             title="Toggle PDF reader pane"
-            className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors ${
               pdfOpen
                 ? "border-orange-500/45 bg-orange-500/12 text-orange-300"
                 : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -604,7 +665,7 @@ export default function LitgraphWorkbench() {
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
             title="Engineering Inspector (Ctrl+Shift+D)"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] cursor-pointer"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
@@ -612,7 +673,7 @@ export default function LitgraphWorkbench() {
           <AnimatedThemeToggler
             duration={420}
             variant="circle"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           />
         </div>
       </header>
@@ -631,6 +692,8 @@ export default function LitgraphWorkbench() {
           status={status}
           deepScientific={deepScientific}
           setDeepScientific={setDeepScientific}
+          tuning={tuning}
+          setTuning={setTuning}
           ingestActive={ingestTelemetry.active}
           onSelectFilesForIngest={runIngest}
           onOpenPaper={(pid) => {
@@ -648,9 +711,13 @@ export default function LitgraphWorkbench() {
               /* ignore */
             }
           }}
+          onClearCorpus={handleClearCorpus}
           onNewChat={() => setMessages([])}
           onSwitchWorkspace={handleSwitchWorkspace}
           onCreateWorkspace={handleCreateWorkspace}
+          onDeleteWorkspace={handleDeleteWorkspace}
+          onExportMatrix={handleExportMatrix}
+          onExportBibtex={handleExportBibtex}
           onSyncCache={async () => {
             await syncCache().catch(() => {});
             await refreshAll();
@@ -666,8 +733,8 @@ export default function LitgraphWorkbench() {
                 isStreaming={isStreaming}
                 corpusCount={corpus.length}
                 composerDocked={composerDocked}
-                hideEmptyState={balloonStageActive || ingestTelemetry.active}
                 llmActive={Boolean(status?.llm_online)}
+                hideEmptyState={balloonStageActive || ingestTelemetry.active}
                 onSend={handleSend}
                 onStop={() => chatAbortRef.current?.abort()}
                 onCitationClick={handleCitationClick}
@@ -677,24 +744,38 @@ export default function LitgraphWorkbench() {
                 onCitationLeave={() => setHoveredCitation(null)}
               />
 
+              {/* Split Pane OR Same-Window Expanded Full-Workbench PDF Reader */}
               <AnimatePresence initial={false}>
                 {pdfOpen && (
                   <motion.div
                     initial={{ width: 0, opacity: 0 }}
-                    animate={{ width: "44%", opacity: 1 }}
+                    animate={
+                      pdfExpanded
+                        ? { width: "100%", opacity: 1 }
+                        : { width: "45%", opacity: 1 }
+                    }
                     exit={{ width: 0, opacity: 0 }}
                     transition={{ type: "spring", stiffness: 320, damping: 32 }}
-                    className="h-full min-w-[340px] max-w-[720px] shrink-0 overflow-hidden"
+                    className={
+                      pdfExpanded
+                        ? "absolute inset-0 z-40 h-full w-full overflow-hidden bg-[var(--bg-canvas)]"
+                        : "h-full min-w-[360px] max-w-[740px] shrink-0 overflow-hidden"
+                    }
                   >
                     <PdfInspector
                       target={pdfTarget}
                       hoveredCitation={hoveredCitation}
+                      expanded={pdfExpanded}
+                      onToggleExpand={() => setPdfExpanded((v) => !v)}
                       onPageChange={(pg) =>
                         setPdfTarget((prev) =>
                           prev ? { ...prev, page: pg, subBboxesNorm: undefined, bbox: undefined } : prev
                         )
                       }
-                      onClose={() => setPdfOpen(false)}
+                      onClose={() => {
+                        setPdfExpanded(false);
+                        setPdfOpen(false);
+                      }}
                     />
                   </motion.div>
                 )}
@@ -715,7 +796,7 @@ export default function LitgraphWorkbench() {
         </main>
       </div>
 
-      {/* Full-Window Thermal Drag-and-Drop Overlay */}
+      {/* Full-Window Drag-and-Drop Overlay */}
       <AnimatePresence>
         {windowDragOver && (
           <motion.div
@@ -724,22 +805,19 @@ export default function LitgraphWorkbench() {
             exit={{ opacity: 0 }}
             className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center bg-black/65 backdrop-blur-md"
           >
-            <div className="thermal-border-beam rounded-3xl">
-              <div className="flex flex-col items-center gap-3 rounded-3xl bg-[var(--bg-elevated)]/95 px-12 py-10 text-center">
-                <Upload className="h-9 w-9 text-orange-400" />
-                <div className="text-base font-semibold text-[var(--text-primary)]">
-                  Drop PDFs to Parse &amp; Ingest
-                </div>
-                <div className="font-mono text-[11px] text-[var(--text-muted)]">
-                  Releases Squad Archers · Press Esc to cancel
-                </div>
+            <div className="rounded-3xl border border-orange-500/45 bg-[var(--bg-elevated)]/95 px-12 py-10 text-center shadow-2xl">
+              <Upload className="mx-auto mb-3 h-9 w-9 text-orange-400" />
+              <div className="text-base font-semibold text-[var(--text-primary)]">
+                Drop PDFs to Parse &amp; Ingest
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                Releases Squad Archers · Press Esc to cancel
               </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Balloon-Archery Ingest Stage & Standby Balloon Float */}
       <BalloonArcheryIngest
         ingest={ingestTelemetry}
         llmOnline={Boolean(status?.llm_online)}
@@ -752,13 +830,8 @@ export default function LitgraphWorkbench() {
         }}
       />
 
-      {/* Light-Filament Citation Tether */}
-      <CitationTether
-        hovered={hoveredCitation}
-        onClear={() => setHoveredCitation(null)}
-      />
+      <CitationTether hovered={hoveredCitation} onClear={() => setHoveredCitation(null)} />
 
-      {/* Ctrl+K Command Palette */}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -785,7 +858,6 @@ export default function LitgraphWorkbench() {
         }}
       />
 
-      {/* Ctrl+Shift+D Engineering Drawer */}
       <EngineeringDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}

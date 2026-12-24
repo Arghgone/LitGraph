@@ -4,7 +4,17 @@ import React, { useMemo } from "react";
 import { ShieldAlert, Info } from "lucide-react";
 import type { AbstainEvent, LowConfidenceEvent } from "@/lib/api";
 
-export const CITATION_REGEX = /\[([^\]\[]+?\.pdf)\s*,\s*(?:Page|p\.?)\s*(\d+)\]/gi;
+// Matches [foo.pdf, Page 9], [Table | Source: foo.pdf, Page 9], [Excerpt 1 | Source: foo.pdf, Page 9 | Section: ...]
+// Group 1 is ALWAYS just the clean PDF filename (never includes "Table | Source:").
+export const CITATION_REGEX =
+  /\[(?:[^\]\[]*?[|:]\s*)?([^\]\[|:]+?\.pdf)\s*,\s*(?:Page|p\.?)\s*(\d+)(?:\s*\|[^\]\[]*)?\]/gi;
+
+export function cleanPaperFilename(raw: string): string {
+  const trimmed = raw.trim();
+  const afterColon = trimmed.includes(":") ? trimmed.split(":").pop()!.trim() : trimmed;
+  const afterPipe = afterColon.includes("|") ? afterColon.split("|").pop()!.trim() : afterColon;
+  return afterPipe.replace(/^["'`(]+|["'`)]+$/g, "").trim();
+}
 
 export interface CitationPillProps {
   paperId: string;
@@ -21,22 +31,23 @@ export function CitationPill({
   onHover,
   onLeave,
 }: CitationPillProps) {
-  const shortName = paperId.replace(/\.pdf$/i, "");
+  const cleanId = cleanPaperFilename(paperId);
+  const shortName = cleanId.replace(/\.pdf$/i, "");
   return (
     <button
       type="button"
-      data-citation-paper={paperId}
+      data-citation-paper={cleanId}
       data-citation-page={page}
       onClick={(e) => {
         e.stopPropagation();
-        onClick?.(paperId, page);
+        onClick?.(cleanId, page);
       }}
-      onMouseEnter={(e) => onHover?.(paperId, page, e.currentTarget)}
+      onMouseEnter={(e) => onHover?.(cleanId, page, e.currentTarget)}
       onMouseLeave={() => onLeave?.()}
-      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-orange-500/60 hover:bg-orange-500/10 hover:text-orange-300 dark:hover:text-amber-200 cursor-pointer"
-      title={`Inspect ${paperId}, Page ${page}`}
+      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-orange-500/60 hover:bg-orange-500/12 hover:text-amber-200 cursor-pointer"
+      title={`Inspect ${cleanId}, Page ${page}`}
     >
-      <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-tr from-cyan-400 via-pink-500 to-orange-400 shrink-0" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-cyan-400 via-pink-500 to-orange-400" />
       <span className="max-w-[140px] truncate">{shortName}</span>
       <span className="text-[var(--text-muted)]">p.{page}</span>
     </button>
@@ -50,10 +61,6 @@ interface StreamingInkProseProps {
   onCitationLeave?: () => void;
 }
 
-/**
- * Streams prose with a crisp 190ms focus-blur crystallize on newly arrived words,
- * while rendering [file.pdf, Page X] citation pills immediately with ZERO blur.
- */
 export function StreamingInkProse({
   text,
   onCitationClick,
@@ -76,32 +83,24 @@ export function StreamingInkProse({
       if (!slice) return;
       const lines = slice.split("\n");
       lines.forEach((line, li) => {
-        if (li > 0) {
-          out.push({ kind: "br", key: `br-${idx++}` });
-        }
+        if (li > 0) out.push({ kind: "br", key: `br-${idx++}` });
         const parts = line.match(/\S+\s*|\s+/g);
         if (!parts) return;
-        for (const p of parts) {
-          out.push({ kind: "word", value: p, key: `w-${idx++}` });
-        }
+        for (const p of parts) out.push({ kind: "word", value: p, key: `w-${idx++}` });
       });
     };
 
     while ((m = re.exec(text)) !== null) {
-      if (m.index > last) {
-        pushProse(text.slice(last, m.index));
-      }
+      if (m.index > last) pushProse(text.slice(last, m.index));
       out.push({
         kind: "cite",
-        paperId: m[1].trim(),
+        paperId: cleanPaperFilename(m[1]),
         page: parseInt(m[2], 10) || 1,
         key: `c-${idx++}`,
       });
       last = m.index + m[0].length;
     }
-    if (last < text.length) {
-      pushProse(text.slice(last));
-    }
+    if (last < text.length) pushProse(text.slice(last));
     return out;
   }, [text]);
 
@@ -142,10 +141,10 @@ export function GuardrailBanner({
   if (abstain) {
     return (
       <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-orange-500/35 bg-gradient-to-r from-orange-500/12 via-pink-500/8 to-transparent px-3.5 py-2">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex min-w-0 items-center gap-2.5">
           <ShieldAlert className="h-4 w-4 shrink-0 text-orange-400" />
           <div className="min-w-0">
-            <div className="text-xs font-medium tracking-wide text-orange-200 dark:text-orange-200 text-orange-700">
+            <div className="text-xs font-medium tracking-wide text-orange-300">
               Unverified in Corpus
             </div>
             <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
