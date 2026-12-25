@@ -839,6 +839,12 @@ def get_knowledge_graph(min_shared: int = Query(default=2, ge=1, le=10)) -> dict
     }
 
 
+META_CONV_RE = re.compile(
+    r"\b(?:my\s+(?:first|previous|last|earlier|initial)\s+(?:prompt|question|message|query)|what\s+did\s+i\s+ask)\b",
+    re.I,
+)
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatRequest) -> StreamingResponse:
     retriever, synthesizer = _require_services()
@@ -901,7 +907,7 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                         rerank=req.rerank,
                         decompose=req.decompose,
                         active_paper_ids=scope_ids or None,
-                        history=req.history[-6:],
+                        history=req.history[-16:],
                     )
                 )
                 ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
@@ -933,25 +939,29 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                 rr_ev = tel.get("rerank_survivors") or {}
                 top1_logit = rr_ev.get("top1_logit")
                 survivor_cnt = len(rr_ev.get("survivors") or [])
+                is_meta_conv = bool(META_CONV_RE.search(req.query))
                 lexical_grounded = _has_strong_lexical_hit(standalone_q, payload.get("records") or [])
-                if survivor_cnt == 0 or (low_conf and not lexical_grounded and (top1_logit is None or float(top1_logit) <= -6.0)):
-                    yield _sse(
-                        "abstain",
-                        {
-                            "type": "abstain",
-                            "reason": "no_surviving_records" if survivor_cnt == 0 else "low_rerank_confidence",
-                            "top1_logit": top1_logit,
-                        },
-                    )
-                elif low_conf:
-                    yield _sse(
-                        "low_confidence",
-                        {
-                            "type": "low_confidence",
-                            "reason": "marginal_rerank_confidence",
-                            "top1_logit": top1_logit,
-                        },
-                    )
+                if is_meta_conv or lexical_grounded:
+                    payload["low_confidence"] = False
+                if not is_meta_conv:
+                    if survivor_cnt == 0 or (low_conf and not lexical_grounded and (top1_logit is None or float(top1_logit) <= -6.0)):
+                        yield _sse(
+                            "abstain",
+                            {
+                                "type": "abstain",
+                                "reason": "no_surviving_records" if survivor_cnt == 0 else "low_rerank_confidence",
+                                "top1_logit": top1_logit,
+                            },
+                        )
+                    elif low_conf and not lexical_grounded:
+                        yield _sse(
+                            "low_confidence",
+                            {
+                                "type": "low_confidence",
+                                "reason": "marginal_rerank_confidence",
+                                "top1_logit": top1_logit,
+                            },
+                        )
 
                 # Stream tokens from worker thread without blocking asyncio loop
                 loop = asyncio.get_running_loop()
@@ -964,7 +974,7 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                             max_context_chars=req.max_context_chars,
                             disable_thinking=req.disable_thinking,
                             temperature=req.temperature,
-                            history=req.history[-6:],
+                            history=req.history[-16:],
                         ):
                             loop.call_soon_threadsafe(token_queue.put_nowait, ("token", piece))
                         loop.call_soon_threadsafe(token_queue.put_nowait, ("eof", None))

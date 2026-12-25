@@ -385,7 +385,7 @@ export default function LitgraphWorkbench() {
       const asstId = `a-${Date.now() + 1}`;
       const history = messages
         .filter((m) => !m.isStreaming && m.content.trim())
-        .slice(-8)
+        .slice(-16)
         .map((m) => ({ role: m.role, content: m.content }));
 
       setMessages((prev) => [
