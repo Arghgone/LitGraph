@@ -50,7 +50,7 @@ import type {
   QueryTelemetryState,
 } from "@/lib/ui-types";
 
-import { OnyxLitgraphPreloader } from "@/components/onyx-litgraph-preloader";
+import { OnyxLitgraphPreloader, type PreloaderPhase } from "@/components/onyx-litgraph-preloader";
 import { ThermalOrb } from "@/components/thermal-orb";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
@@ -78,7 +78,9 @@ const EMPTY_INGEST: IngestTelemetryState = {
 
 export default function LitgraphWorkbench() {
   const [bootProgress, setBootProgress] = useState(0.2);
+  const [bootPhase, setBootPhase] = useState<PreloaderPhase>("load");
   const [replayBoot, setReplayBoot] = useState(false);
+  const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
 
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -139,12 +141,10 @@ export default function LitgraphWorkbench() {
     const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
     if (!pdfs.length) return;
     setViewMode("workbench");
+    soundFX.playStagePlop(pdfs.length);
     setStagedFiles((prev) => {
       const map = new Map(prev.map((f) => [f.name, f]));
-      pdfs.forEach((f, idx) => {
-        if (!map.has(f.name)) soundFX.playStagePlop(idx);
-        map.set(f.name, f);
-      });
+      pdfs.forEach((f) => map.set(f.name, f));
       return Array.from(map.values());
     });
   }, []);
@@ -666,6 +666,7 @@ export default function LitgraphWorkbench() {
       <OnyxLitgraphPreloader
         progress={bootProgress}
         forceOpen={replayBoot}
+        onPhaseChange={setBootPhase}
         onComplete={() => setReplayBoot(false)}
       />
 
@@ -826,6 +827,7 @@ export default function LitgraphWorkbench() {
         >
           <StagedFigurineShelf
             files={stagedFiles}
+            indexedNames={new Set(corpus.map((c) => c.paper_id.toLowerCase()))}
             deepScientific={deepScientific}
             setDeepScientific={setDeepScientific}
             forceParse={forceParse}
@@ -836,11 +838,35 @@ export default function LitgraphWorkbench() {
             }
             onClearAll={() => setStagedFiles([])}
             onStartIngest={(origins) => {
-              const batch = [...stagedFiles];
+              const indexedSet = new Set(corpus.map((c) => c.paper_id.toLowerCase()));
+              const newFiles = forceParse
+                ? [...stagedFiles]
+                : stagedFiles.filter((f) => !indexedSet.has(f.name.toLowerCase()));
               setStagedFiles([]);
-              runIngest(batch, { force: forceParse, deepScientific, origins });
+              if (newFiles.length === 0) {
+                soundFX.playSoftClick();
+                setNoticeBanner("All selected PDFs are already indexed in this workspace.");
+                setTimeout(() => setNoticeBanner(null), 3200);
+                syncCache().then(() => refreshAll()).catch(() => {});
+                return;
+              }
+              runIngest(newFiles, { force: forceParse, deepScientific, origins });
             }}
           />
+
+          <AnimatePresence>
+            {noticeBanner && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/95 px-4 py-1.5 font-mono text-[11px] text-[#cedffc] shadow-xl backdrop-blur-xl"
+              >
+                {noticeBanner}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <main
             className={`relative flex min-h-0 flex-1 ${
@@ -853,6 +879,7 @@ export default function LitgraphWorkbench() {
                   messages={messages}
                   isStreaming={isStreaming}
                   corpusCount={corpus.length}
+                  bootPhase={bootPhase}
                   composerDocked={composerDocked}
                   composerAirborne={balloonStageActive}
                   composerStandby={composerStandby}

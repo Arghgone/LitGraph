@@ -6,6 +6,9 @@ class LitgraphSoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private unlocked = false;
+  private lastStageAt = 0;
+  private lastHopAt = 0;
+  private lastGlyphAt = 0;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -63,40 +66,50 @@ class LitgraphSoundEngine {
     }
   }
 
-  private tone(
+  private softTone(
     freq: number,
     endFreq: number,
     dur: number,
     gainPeak: number,
-    type: OscillatorType = "sine",
+    cutoffHz = 1400,
     delay = 0
   ) {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
-    osc.type = type;
+
+    osc.type = "sine";
     osc.frequency.setValueAtTime(freq, now);
     if (endFreq !== freq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + dur);
     }
+
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(cutoffHz, now);
+    filter.Q.value = 0.7;
+
+    const attack = Math.min(0.022, dur * 0.28);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, now + Math.min(0.014, dur * 0.25));
+    gain.gain.linearRampToValueAtTime(gainPeak, now + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(gain);
+
+    osc.connect(filter);
+    filter.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + dur + 0.02);
+    osc.stop(now + dur + 0.03);
   }
 
-  private noiseBurst(
+  private softNoise(
     dur: number,
     gainPeak: number,
     filterType: BiquadFilterType,
     freqStart: number,
     freqEnd: number,
-    q = 1.2,
+    q = 0.9,
     delay = 0
   ) {
     const ctx = this.ensureContext();
@@ -115,114 +128,126 @@ class LitgraphSoundEngine {
     filter.Q.value = q;
     filter.frequency.setValueAtTime(freqStart, now);
     if (freqEnd !== freqStart) {
-      filter.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + dur);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(60, freqEnd), now + dur);
     }
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, now + Math.min(0.01, dur * 0.2));
+    gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.016, dur * 0.25));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
     src.start(now);
-    src.stop(now + dur + 0.02);
+    src.stop(now + dur + 0.03);
   }
 
   playSoftClick() {
-    this.tone(540, 680, 0.06, 0.045, "sine");
+    this.softTone(420, 460, 0.075, 0.022, 1100);
   }
 
   playTileTick(index: number) {
-    const scale = [392, 440, 523.25, 587.33, 659.25];
+    // Muted warm glass pentatonic pulse (never shrill 8-bit)
+    const scale = [261.63, 293.66, 329.63, 392.0, 440.0];
     const f = scale[index % scale.length];
-    this.tone(f, f * 1.01, 0.14, 0.04, "triangle");
+    this.softTone(f, f * 1.004, 0.22, 0.02, 950);
   }
 
   playOrbUnify() {
-    this.tone(196, 293.66, 0.55, 0.055, "sine", 0);
-    this.tone(392, 587.33, 0.65, 0.04, "sine", 0.06);
-    this.tone(587.33, 880, 0.55, 0.028, "triangle", 0.14);
+    this.softTone(196, 220, 0.72, 0.028, 850, 0);
+    this.softTone(293.66, 329.63, 0.78, 0.022, 1100, 0.08);
+    this.softTone(440, 523.25, 0.85, 0.016, 1300, 0.16);
   }
 
-  playStagePlop(index = 0) {
-    const base = 360 + (index % 5) * 42;
-    this.tone(base * 0.72, base * 1.15, 0.11, 0.055, "sine");
+  playStagePlop(count = 1) {
+    // Throttled gentle chord — prevents 10-file drop distortion
+    const now = performance.now();
+    if (now - this.lastStageAt < 120) return;
+    this.lastStageAt = now;
+    const notes = count > 2 ? [293.66, 369.99, 440] : [329.63, 440];
+    notes.forEach((f, idx) => {
+      this.softTone(f * 0.92, f, 0.16, 0.022, 1050, idx * 0.055);
+    });
   }
 
   playFigurineHop(index = 0) {
-    const base = 280 + (index % 6) * 34;
-    this.tone(base, base * 1.55, 0.14, 0.042, "sine");
+    const now = performance.now();
+    if (now - this.lastHopAt < 115) return;
+    this.lastHopAt = now;
+    const scale = [246.94, 293.66, 329.63, 369.99, 392.0];
+    const f = scale[index % scale.length];
+    this.softTone(f, f * 1.18, 0.13, 0.018, 900);
   }
 
   playTickle() {
-    this.tone(620, 920, 0.07, 0.05, "sine", 0);
-    this.tone(760, 1140, 0.08, 0.045, "sine", 0.07);
-    this.tone(860, 1080, 0.06, 0.035, "triangle", 0.14);
+    this.softTone(440, 587.33, 0.09, 0.022, 1200, 0);
+    this.softTone(523.25, 659.25, 0.1, 0.018, 1300, 0.075);
   }
 
   playArrowRelease(golden = false) {
     if (golden) {
-      this.tone(523.25, 1046.5, 0.24, 0.06, "triangle", 0);
-      this.tone(783.99, 1567.98, 0.28, 0.04, "sine", 0.03);
-      this.noiseBurst(0.14, 0.035, "bandpass", 2400, 900, 1.5);
+      this.softTone(392, 587.33, 0.32, 0.03, 1500, 0);
+      this.softTone(587.33, 783.99, 0.36, 0.022, 1800, 0.04);
+      this.softNoise(0.14, 0.018, "bandpass", 1500, 700, 1.1);
     } else {
-      this.tone(340, 175, 0.09, 0.04, "triangle", 0);
-      this.noiseBurst(0.09, 0.028, "bandpass", 1800, 680, 1.4);
+      this.softTone(260, 165, 0.1, 0.02, 900, 0);
+      this.softNoise(0.09, 0.016, "bandpass", 1350, 560, 1.0);
     }
   }
 
   playBalloonPop(pitchBoost = 0) {
-    const f = 1350 + pitchBoost * 85 + Math.random() * 180;
-    this.noiseBurst(0.075, 0.12, "bandpass", f, 260, 1.1);
-    this.tone(240 + pitchBoost * 18, 72, 0.08, 0.07, "sine");
+    const f = 920 + Math.min(6, pitchBoost) * 60;
+    this.softNoise(0.065, 0.055, "bandpass", f, 240, 0.95);
+    this.softTone(195 + Math.min(6, pitchBoost) * 14, 72, 0.085, 0.038, 650);
   }
 
   playBalloonBoing() {
-    this.tone(190, 295, 0.11, 0.05, "sine", 0);
-    this.tone(295, 220, 0.12, 0.04, "sine", 0.09);
+    this.softTone(165, 220, 0.12, 0.024, 720, 0);
+    this.softTone(220, 180, 0.14, 0.018, 680, 0.09);
   }
 
   playDockLand() {
-    // Soft cushioned thud + awakening harmonic shimmer
-    this.tone(135, 52, 0.18, 0.09, "sine", 0);
-    this.tone(392, 392, 0.42, 0.035, "sine", 0.07);
-    this.tone(587.33, 587.33, 0.48, 0.03, "sine", 0.12);
-    this.tone(783.99, 783.99, 0.52, 0.022, "triangle", 0.17);
+    this.softTone(118, 54, 0.2, 0.05, 420, 0);
+    this.softTone(293.66, 293.66, 0.45, 0.02, 1050, 0.06);
+    this.softTone(440, 440, 0.52, 0.016, 1200, 0.12);
   }
 
   playPromptSend() {
-    this.tone(360, 560, 0.12, 0.045, "sine", 0);
-    this.noiseBurst(0.08, 0.022, "highpass", 1600, 3200, 0.9);
+    this.softTone(293.66, 392, 0.16, 0.022, 1100, 0);
+    this.softNoise(0.11, 0.012, "bandpass", 1100, 2100, 0.8);
   }
 
   playMicStart() {
-    this.tone(440, 587.33, 0.11, 0.05, "sine", 0);
-    this.tone(587.33, 783.99, 0.14, 0.045, "sine", 0.07);
+    this.softTone(329.63, 440, 0.13, 0.024, 1100, 0);
+    this.softTone(440, 523.25, 0.16, 0.02, 1250, 0.07);
   }
 
   playMicStop() {
-    this.tone(660, 440, 0.12, 0.045, "sine", 0);
+    this.softTone(440, 329.63, 0.14, 0.022, 1050, 0);
   }
 
   playGlyphTick() {
-    const f = 780 + Math.random() * 340;
-    this.tone(f, f * 1.06, 0.035, 0.018, "sine");
+    // Heavily throttled whisper-soft pulse (max ~2.5/sec, zero machine-gun clicking)
+    const now = performance.now();
+    if (now - this.lastGlyphAt < 390) return;
+    this.lastGlyphAt = now;
+    const f = 460 + Math.random() * 140;
+    this.softTone(f, f * 1.03, 0.05, 0.01, 880);
   }
 
   playSparkLaunch() {
-    this.tone(520, 1180, 0.26, 0.04, "sine", 0);
-    this.noiseBurst(0.18, 0.02, "bandpass", 2200, 4200, 2.0);
+    this.softTone(392, 740, 0.28, 0.022, 1500, 0);
+    this.softNoise(0.18, 0.012, "bandpass", 1600, 3200, 1.4);
   }
 
   playSparkLand() {
-    this.tone(880, 880, 0.34, 0.045, "sine", 0);
-    this.tone(1318.5, 1318.5, 0.38, 0.026, "triangle", 0.03);
+    this.softTone(587.33, 587.33, 0.36, 0.026, 1400, 0);
+    this.softTone(880, 880, 0.4, 0.014, 1600, 0.04);
   }
 
   playPageTurn() {
-    this.noiseBurst(0.16, 0.045, "bandpass", 900, 2200, 0.85);
+    this.softNoise(0.17, 0.028, "bandpass", 780, 1750, 0.75);
   }
 }
 

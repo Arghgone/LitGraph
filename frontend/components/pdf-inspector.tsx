@@ -709,11 +709,13 @@ export function PdfInspector({
                     <mask id="pdf-spotlight-mask">
                       <rect x="0" y="0" width={pageDims.w} height={pageDims.h} fill="white" />
                       {spotlightRects.map((r, i) => {
-                        const pad = 4;
-                        const rx = Math.max(0, r.x0 * pageDims.w - pad);
-                        const ry = Math.max(0, r.y0 * pageDims.h - pad);
-                        const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + pad * 2);
-                        const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + pad * 2);
+                        const padX = 5;
+                        const padTop = 4;
+                        const padBot = 7;
+                        const rx = Math.max(0, r.x0 * pageDims.w - padX);
+                        const ry = Math.max(0, r.y0 * pageDims.h - padTop);
+                        const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + padX * 2);
+                        const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + padTop + padBot);
                         return (
                           <rect key={i} x={rx} y={ry} width={rw} height={rh} rx="5" fill="black" />
                         );
@@ -738,11 +740,13 @@ export function PdfInspector({
                   viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
                 >
                   {spotlightRects.map((r, i) => {
-                    const pad = 3;
-                    const rx = Math.max(0, r.x0 * pageDims.w - pad);
-                    const ry = Math.max(0, r.y0 * pageDims.h - pad);
-                    const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + pad * 2);
-                    const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + pad * 2);
+                    const padX = 4;
+                    const padTop = 3;
+                    const padBot = 6;
+                    const rx = Math.max(0, r.x0 * pageDims.w - padX);
+                    const ry = Math.max(0, r.y0 * pageDims.h - padTop);
+                    const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + padX * 2);
+                    const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + padTop + padBot);
                     return (
                       <rect
                         key={i}

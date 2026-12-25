@@ -20,6 +20,7 @@ export const FIGURINE_PALETTE = [
 
 export interface StagedFigurineShelfProps {
   files: File[];
+  indexedNames: Set<string>;
   deepScientific: boolean;
   setDeepScientific: (v: boolean) => void;
   forceParse: boolean;
@@ -37,6 +38,7 @@ function formatSize(bytes: number): string {
 
 export function StagedFigurineShelf({
   files,
+  indexedNames,
   deepScientific,
   setDeepScientific,
   forceParse,
@@ -82,6 +84,7 @@ export function StagedFigurineShelf({
               {files.map((file, idx) => {
                 const color = FIGURINE_PALETTE[idx % FIGURINE_PALETTE.length];
                 const shortName = file.name.replace(/\.pdf$/i, "");
+                const alreadyIndexed = !forceParse && indexedNames.has(file.name.toLowerCase());
                 return (
                   <motion.div
                     key={file.name}
@@ -151,7 +154,7 @@ export function StagedFigurineShelf({
                       {shortName}
                     </span>
                     <span className="font-mono text-[8.5px] text-[var(--text-muted)]">
-                      {formatSize(file.size)}
+                      {alreadyIndexed ? "indexed ✓" : formatSize(file.size)}
                     </span>
                   </motion.div>
                 );
@@ -174,7 +177,7 @@ export function StagedFigurineShelf({
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#4949fe] via-[#7c6cff] to-[#fe5f14] px-4 py-1.5 text-xs font-medium text-white shadow-[0_6px_24px_rgba(73,73,254,0.35)] transition-transform hover:scale-[1.02] active:scale-[0.98]"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  Parse &amp; Ingest ({files.length})
+                  {(() => { const nNew = forceParse ? files.length : files.filter((f) => !indexedNames.has(f.name.toLowerCase())).length; return nNew === 0 ? "All Indexed ✓" : `Parse & Ingest (${nNew})`; })()}
                 </button>
               </div>
 

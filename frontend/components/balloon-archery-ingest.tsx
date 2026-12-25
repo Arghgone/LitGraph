@@ -214,6 +214,7 @@ export function BalloonArcheryIngest({
   const standbyCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [stageVisible, setStageVisible] = useState(false);
+  const [stageEntered, setStageEntered] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
   const [standbyActive, setStandbyActive] = useState(false);
 
@@ -236,8 +237,10 @@ export function BalloonArcheryIngest({
     if (ingest.active) {
       setStandbyActive(false);
       setFadingOut(false);
+      setStageEntered(false);
       setStageVisible(true);
       onDockedRef.current(false);
+      requestAnimationFrame(() => requestAnimationFrame(() => setStageEntered(true)));
     }
   }, [ingest.active]);
 
@@ -333,7 +336,7 @@ export function BalloonArcheryIngest({
         fill: 0.08,
         targetFill: 0.18,
         fillSpeed: 2.2 + (orderRank % 3) * 0.85,
-        armDelay: 0.55 + orderRank * 0.58 + Math.random() * 0.18,
+        armDelay: 0.35 + orderRank * Math.min(0.32, 1.9 / Math.max(1, unitCount)) + Math.random() * 0.12,
         cached: false,
         blinkTimer: 1.2 + Math.random() * 2.4,
         tickleTimer: 0,
@@ -365,6 +368,7 @@ export function BalloonArcheryIngest({
     let elapsedSinceStart = 0;
     let ingestDoneAt: number | null = null;
     let keystoneCharge = 0;
+    let keystoneSinceReady = 0;
 
     const getComposerAnchor = () => {
       const el = composerShellRef.current;
@@ -926,8 +930,7 @@ export function BalloonArcheryIngest({
 
         if (allCached) a.cached = true;
 
-        // Strict individual stagger gate — even if 10/10 PDFs are delta-cached or finish embedding together,
-        // archers top off and materialize bows in an organic, rhythmic sequence instead of all at once!
+        // Smooth organic liquid climb during parsing (never sits frozen at 16%) + clean staggered bow arming
         const backendDoneForUnit =
           allCached || ingestFinished || st.phase === "llm_restore" || st.phase === "embed_index";
         const readyClock = ingestDoneAt !== null ? elapsedSinceStart - ingestDoneAt : elapsedSinceStart;
@@ -936,15 +939,14 @@ export function BalloonArcheryIngest({
         if (canTopOff) {
           a.targetFill = 1.0;
         } else if (backendDoneForUnit) {
-          a.targetFill = Math.max(a.targetFill, 0.72 + (a.slot % 3) * 0.06);
+          a.targetFill = Math.max(a.targetFill, 0.78 + (a.slot % 3) * 0.05);
         } else if (matched.length > 0) {
           const frac = matched.length / a.paperIds.length;
-          a.targetFill = Math.max(a.targetFill, 0.52 + frac * 0.24);
-        } else if (st.phase === "odl_parse" || st.phase === "ast_build") {
-          const weightRate = 0.085 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
-          a.targetFill = Math.min(0.52, a.targetFill + dt * weightRate);
+          a.targetFill = Math.max(a.targetFill, 0.58 + frac * 0.26);
         } else {
-          a.targetFill = Math.max(a.targetFill, 0.16);
+          // Continuous smooth progress creep across preflight / odl_parse / ast_build
+          const weightRate = 0.11 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
+          a.targetFill = Math.min(0.68, Math.max(0.24, a.targetFill + dt * weightRate));
         }
 
         const prevFill = a.fill;
@@ -1017,13 +1019,26 @@ export function BalloonArcheryIngest({
             nextAutoShotTimer = 0.62 + Math.random() * 0.36;
           }
         }
-      } else if (keystoneBalloon && keystoneArcher && keystoneArcher.armed) {
+      } else if (keystoneBalloon && keystoneArcher) {
         if (readyToDrop) {
-          if (!hasHomingInFlight(keystoneArcher.id)) {
+          // Never stall the final balloon once ingest is complete and LLM is online!
+          keystoneArcher.targetFill = 1.0;
+          keystoneArcher.fill = Math.min(1, keystoneArcher.fill + dt * 3.2);
+          if (!keystoneArcher.armed && keystoneArcher.hopT >= 0.95) {
+            keystoneArcher.armed = true;
+            keystoneArcher.armedAt = elapsedSinceStart;
+            keystoneArcher.drawCharge = 0.7;
+          }
+          keystoneSinceReady += dt;
+          if (
+            keystoneArcher.armed &&
+            keystoneSinceReady >= 0.38 &&
+            !hasHomingInFlight(keystoneArcher.id)
+          ) {
             fireHomingArrow(keystoneArcher, true);
           }
-        } else {
-          // Smoothly charge golden arrow — no awkward repeated misses!
+        } else if (keystoneArcher.armed) {
+          keystoneSinceReady = 0;
           keystoneCharge = Math.min(1, keystoneCharge + dt * 0.85);
         }
       }
@@ -1462,14 +1477,14 @@ export function BalloonArcheryIngest({
     return (
       <>
         <div
-          className={`pointer-events-none fixed inset-0 z-[80] thermal-canvas transition-opacity duration-350 ${
-            fadingOut ? "opacity-0" : "opacity-96"
+          className={`pointer-events-none fixed inset-0 z-[80] thermal-canvas transition-opacity duration-500 ease-out ${
+            !stageEntered || fadingOut ? "opacity-0" : "opacity-96"
           }`}
         />
         <canvas
           ref={ingestCanvasRef}
-          className={`fixed inset-0 z-[95] block h-full w-full transition-opacity duration-350 ${
-            fadingOut ? "pointer-events-none opacity-0" : "opacity-100"
+          className={`fixed inset-0 z-[95] block h-full w-full transition-opacity duration-500 ease-out ${
+            !stageEntered || fadingOut ? "pointer-events-none opacity-0" : "opacity-100"
           }`}
         />
         {!ingest.active && !fadingOut && (

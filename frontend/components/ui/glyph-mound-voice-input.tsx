@@ -245,7 +245,7 @@ function CrystallizingWord({ word, bornAt }: { word: string; bornAt: number }) {
 
   useEffect(() => {
     let raf = 0;
-    const dur = 380;
+    const dur = 480;
     const tick = (now: number) => {
       const p = Math.min(1, (now - bornAt) / dur);
       const locked = Math.floor(p * word.length);
@@ -264,9 +264,9 @@ function CrystallizingWord({ word, bornAt }: { word: string; bornAt: number }) {
 
   return (
     <motion.span
-      initial={{ opacity: 0, y: 26, scale: 0.78, filter: "blur(3px)" }}
+      initial={{ opacity: 0, y: 18, scale: 0.84, filter: "blur(3px)" }}
       animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-      transition={{ type: "spring", stiffness: 360, damping: 24 }}
+      transition={{ duration: 0.44, ease: [0.22, 1, 0.36, 1] }}
       className="inline-block text-[13.5px] leading-[1.55] text-[var(--text-primary)]"
     >
       {rendered}
@@ -304,17 +304,18 @@ export function CrystallizingWordOverlay({
       className="pointer-events-none flex min-h-[24px] flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-0.5 text-[13.5px] leading-[1.55]"
     >
       {baseText && <span className="text-[var(--text-secondary)]">{baseText}</span>}
-      {words.length === 0 ? (
-        <span className="font-mono text-xs text-[var(--text-muted)]">
-          Speak — glyphs rise directly under your words · press Enter to send…
-        </span>
-      ) : (
-        words.map((w) => <CrystallizingWord key={w.id} word={w.word} bornAt={w.bornAt} />)
-      )}
+      {words.map((w) => (
+        <CrystallizingWord key={w.id} word={w.word} bornAt={w.bornAt} />
+      ))}
       <span
         ref={caretRef}
         className="inline-block h-3.5 w-[2px] translate-y-0.5 rounded-full bg-[#949cfe] animate-pulse"
       />
+      {words.length === 0 && (
+        <span className="font-mono text-xs text-[var(--text-muted)]">
+          Speak — glyphs crystallize right here · Enter to send
+        </span>
+      )}
     </div>
   );
 }
@@ -331,7 +332,7 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = 680;
-    const H = 64;
+    const H = 54;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -353,7 +354,7 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
-      smoothCrestU += (voice.caretRatioRef.current - smoothCrestU) * Math.min(1, dt * 8);
+      smoothCrestU += (voice.caretRatioRef.current - smoothCrestU) * Math.min(1, dt * 5.2);
 
       const bands = voice.bandsRef.current;
       const amp = voice.ampRef.current;
@@ -376,7 +377,7 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
         const x = 14 + u * (W - 28);
 
         for (let r = 0; r < litRows; r++) {
-          const y = H - 6 - r * 8.8;
+          const y = H - 5 - r * 8.2;
           const heat = r / Math.max(1, rows - 1);
           const glyphIdx = Math.min(
             GLYPHS.length - 1,
@@ -431,10 +432,10 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           className="overflow-hidden"
         >
-          <div className="px-3 pb-1.5 pt-0">
+          <div className="-mt-1.5 px-3 pb-1.5 pt-0">
             <canvas
               ref={canvasRef}
-              style={{ width: "100%", height: 64 }}
+              style={{ width: "100%", height: 54 }}
               className="block w-full"
             />
           </div>

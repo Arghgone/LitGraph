@@ -179,11 +179,7 @@ function ConstellationCanvas({
 }
 
 export function QueryMotionHud({ telemetry, isStreaming = false, elapsedMs }: QueryMotionHudProps) {
-  const [expanded, setExpanded] = useState(isStreaming);
-
-  useEffect(() => {
-    setExpanded(isStreaming);
-  }, [isStreaming]);
+  const [expanded, setExpanded] = useState(false);
 
   if (!telemetry?.route && !isStreaming) return null;
 
@@ -233,7 +229,7 @@ export function QueryMotionHud({ telemetry, isStreaming = false, elapsedMs }: Qu
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
+            transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
             className="overflow-hidden"
           >
             <div className="mt-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
