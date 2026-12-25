@@ -93,7 +93,7 @@ export function StagedFigurineShelf({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.75 }}
                     transition={{ type: "spring", stiffness: 380, damping: 26 }}
-                    className="group relative flex w-[76px] shrink-0 flex-col items-center"
+                    className="group relative flex w-[92px] shrink-0 flex-col items-center"
                   >
                     <button
                       type="button"
@@ -148,12 +148,12 @@ export function StagedFigurineShelf({
                     />
 
                     <span
-                      className="mt-1 w-full truncate text-center font-mono text-[9.5px] text-[var(--text-primary)]"
+                      className="mt-1 w-full truncate text-center font-mono text-[11.5px] text-[var(--text-primary)]"
                       title={file.name}
                     >
                       {shortName}
                     </span>
-                    <span className="font-mono text-[8.5px] text-[var(--text-muted)]">
+                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
                       {alreadyIndexed ? "indexed ✓" : formatSize(file.size)}
                     </span>
                   </motion.div>
@@ -167,7 +167,7 @@ export function StagedFigurineShelf({
                 <button
                   type="button"
                   onClick={onClearAll}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 >
                   <Trash2 className="h-3 w-3" /> Clear
                 </button>
@@ -181,7 +181,7 @@ export function StagedFigurineShelf({
                 </button>
               </div>
 
-              <div className="flex items-center gap-3 font-mono text-[10px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-3 font-mono text-xs text-[var(--text-muted)]">
                 <label className="flex cursor-pointer select-none items-center gap-1.5">
                   <input
                     type="checkbox"

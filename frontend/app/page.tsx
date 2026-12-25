@@ -681,7 +681,7 @@ export default function LitgraphWorkbench() {
               LitGraph
             </span>
           </div>
-          <span className="hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline-block">
+          <span className="hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-xs text-[var(--text-secondary)] sm:inline-block">
             {activeWsName}
           </span>
         </div>
@@ -719,7 +719,7 @@ export default function LitgraphWorkbench() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex"
+            className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex"
           >
             <Command className="h-3 w-3" /> Ctrl K
           </button>
@@ -861,7 +861,7 @@ export default function LitgraphWorkbench() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                className="pointer-events-none absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/95 px-4 py-1.5 font-mono text-[11px] text-[#cedffc] shadow-xl backdrop-blur-xl"
+                className="pointer-events-none absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/95 px-4 py-1.5 font-mono text-xs text-[#cedffc] shadow-xl backdrop-blur-xl"
               >
                 {noticeBanner}
               </motion.div>
@@ -880,6 +880,8 @@ export default function LitgraphWorkbench() {
                   isStreaming={isStreaming}
                   corpusCount={corpus.length}
                   bootPhase={bootPhase}
+                  activePdfPaperId={pdfOpen ? pdfTarget?.paperId ?? null : null}
+                  activePdfPage={pdfOpen ? pdfTarget?.page ?? null : null}
                   composerDocked={composerDocked}
                   composerAirborne={balloonStageActive}
                   composerStandby={composerStandby}
@@ -960,7 +962,7 @@ export default function LitgraphWorkbench() {
               <div className="text-base font-semibold text-[var(--text-primary)]">
                 Drop PDFs onto the Top Staging Shelf
               </div>
-              <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+              <div className="mt-1 font-mono text-xs text-[var(--text-muted)]">
                 Inspect dormant figurines, then press Parse &amp; Ingest · Esc to cancel
               </div>
             </div>

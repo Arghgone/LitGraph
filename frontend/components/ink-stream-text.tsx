@@ -4,8 +4,12 @@ import React, { useMemo } from "react";
 import { ShieldCheck, Info } from "lucide-react";
 import type { AbstainEvent, LowConfidenceEvent } from "@/lib/api";
 
+// Matches:
+//  1) [file.pdf, Page 9] / [Table | Source: file.pdf, Page 9] / [Excerpt 1 | Source: file.pdf, Page 9 | ...]
+//  2) Unbracketed: file.pdf, Page 4 / file.pdf, p. 4
+//  3) Unbracketed: page 9 of file.pdf
 export const CITATION_REGEX =
-  /\[(?:[^\]\[]*?[|:]\s*)?([^\]\[|:]+?\.pdf)\s*,\s*(?:Page|p\.?)\s*(\d+)(?:\s*\|[^\]\[]*)?\]/gi;
+  /(?:\[(?:[^\]\[]*?[|:]\s*)?([^\]\[|:]+?\.pdf)\s*,\s*(?:Page|p\.?)\s*(\d+)(?:\s*\|[^\]\[]*)?\])|(?:\b([A-Za-z0-9._-]+\.pdf)\s*,\s*(?:Page|p\.?)\s*(\d+)\b)|(?:\b[Pp]age\s+(\d+)\s+of\s+([A-Za-z0-9._-]+\.pdf)\b)/gi;
 
 export function cleanPaperFilename(raw: string): string {
   const trimmed = raw.trim();
@@ -14,13 +18,68 @@ export function cleanPaperFilename(raw: string): string {
   return afterPipe.replace(/^["'`(]+|["'`)]+$/g, "").trim();
 }
 
+export function extractCitationMatch(m: RegExpExecArray): { paperId: string; page: number } {
+  const paperRaw = m[1] ?? m[3] ?? m[6] ?? "";
+  const pageRaw = m[2] ?? m[4] ?? m[5] ?? "1";
+  return {
+    paperId: cleanPaperFilename(paperRaw),
+    page: parseInt(pageRaw, 10) || 1,
+  };
+}
+
+/**
+ * Normalizes LaTeX \[...\] and \(...\) into remark-math $$...$$ and $...$
+ * and preserves intentional single line breaks outside code blocks / tables.
+ */
+export function normalizeMarkdownForDisplay(raw: string): string {
+  if (!raw) return raw;
+  const segments = raw.split(/(```[\s\S]*?```)/g);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg; // Keep fenced code untouched
+      let s = seg
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner: string) => `\n$$\n${inner.trim()}\n$$\n`)
+        .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner: string) => `$${inner.trim()}$`);
+
+      // Preserve single newlines between labeled prose lines (without breaking tables or headings)
+      const lines = s.split("\n");
+      const out: string[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const next = lines[i + 1];
+        const isBlank = !line.trim();
+        const isTableOrFence =
+          /^\s*\|/.test(line) ||
+          /^\s*\$\$/.test(line) ||
+          /^\s*#{1,6}\s/.test(line) ||
+          /^\s*([-*+]|\d+\.)\s/.test(line);
+        const nextIsStructural =
+          next === undefined ||
+          !next.trim() ||
+          /^\s*\|/.test(next) ||
+          /^\s*\$\$/.test(next) ||
+          /^\s*#{1,6}\s/.test(next) ||
+          /^\s*([-*+]|\d+\.)\s/.test(next);
+
+        if (!isBlank && !isTableOrFence && !nextIsStructural && !line.endsWith("  ")) {
+          out.push(`${line}  `);
+        } else {
+          out.push(line);
+        }
+      }
+      return out.join("\n");
+    })
+    .join("");
+}
+
 export interface CitationPillProps {
   paperId: string;
   page: number;
+  active?: boolean;
   onClick?: (paperId: string, page: number, rect: DOMRect) => void;
 }
 
-export function CitationPill({ paperId, page, onClick }: CitationPillProps) {
+export function CitationPill({ paperId, page, active = false, onClick }: CitationPillProps) {
   const cleanId = cleanPaperFilename(paperId);
   const shortName = cleanId.replace(/\.pdf$/i, "");
   return (
@@ -30,12 +89,16 @@ export function CitationPill({ paperId, page, onClick }: CitationPillProps) {
         e.stopPropagation();
         onClick?.(cleanId, page, e.currentTarget.getBoundingClientRect());
       }}
-      className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-[#949cfe]/80 hover:bg-[#4949fe]/15 hover:text-[#cedffc]"
+      className={`mx-0.5 inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 align-baseline font-mono text-xs leading-tight transition-colors duration-150 ${
+        active
+          ? "border-[#949cfe]/85 bg-[#4949fe]/22 text-[#ffffff]"
+          : "border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:border-[#949cfe]/80 hover:bg-[#4949fe]/15 hover:text-[#cedffc]"
+      }`}
       title={`Jump to ${cleanId}, Page ${page}`}
     >
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#949cfe]" />
-      <span className="max-w-[140px] truncate">{shortName}</span>
-      <span className="text-[var(--text-muted)]">p.{page}</span>
+      <span className="max-w-[165px] truncate">{shortName}</span>
+      <span className="text-[var(--text-secondary)]">p.{page}</span>
     </button>
   );
 }
@@ -71,12 +134,8 @@ export function StreamingInkProse({ text, onCitationClick }: StreamingInkProsePr
 
     while ((m = re.exec(text)) !== null) {
       if (m.index > last) pushProse(text.slice(last, m.index));
-      out.push({
-        kind: "cite",
-        paperId: cleanPaperFilename(m[1]),
-        page: parseInt(m[2], 10) || 1,
-        key: `c-${idx++}`,
-      });
+      const { paperId, page } = extractCitationMatch(m);
+      out.push({ kind: "cite", paperId, page, key: `c-${idx++}` });
       last = m.index + m[0].length;
     }
     if (last < text.length) pushProse(text.slice(last));
@@ -84,7 +143,7 @@ export function StreamingInkProse({ text, onCitationClick }: StreamingInkProsePr
   }, [text]);
 
   return (
-    <div className="whitespace-pre-wrap text-[14.5px] leading-[1.72] text-[var(--text-primary)]">
+    <div className="whitespace-pre-wrap text-[14.5px] leading-[1.74] text-[var(--text-primary)]">
       {tokens.map((t) => {
         if (t.kind === "br") return <br key={t.key} />;
         if (t.kind === "cite") {
@@ -117,35 +176,27 @@ export function GuardrailBanner({
 }) {
   if (abstain) {
     return (
-      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#949cfe]/35 bg-gradient-to-r from-[#4949fe]/12 via-[#949cfe]/8 to-transparent px-3.5 py-2">
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#949cfe]/35 bg-gradient-to-r from-[#4949fe]/12 via-[#949cfe]/8 to-transparent px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[#cedffc]" />
           <div className="min-w-0">
-            <div className="text-xs font-medium tracking-wide text-[#f1f0ff]">
-              Unverified in Corpus
+            <div className="text-[13px] font-medium text-[#f1f0ff]">
+              Not found in loaded papers
             </div>
-            <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-              Evidence guardrail · {abstain.reason}
+            <div className="truncate text-xs text-[var(--text-secondary)]">
+              No grounded evidence matched this query in the current workspace.
             </div>
           </div>
         </div>
-        {abstain.top1_logit !== null && abstain.top1_logit !== undefined && (
-          <span className="shrink-0 rounded-md border border-[#949cfe]/25 bg-black/25 px-2 py-0.5 font-mono text-[10px] text-[#cedffc]">
-            logit {abstain.top1_logit.toFixed(2)}
-          </span>
-        )}
       </div>
     );
   }
 
   if (lowConfidence) {
     return (
-      <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
-        <Info className="h-3 w-3 text-[#949cfe]" />
-        <span>Marginal rerank signal</span>
-        {lowConfidence.top1_logit !== null && lowConfidence.top1_logit !== undefined && (
-          <span className="text-[var(--text-muted)]">({lowConfidence.top1_logit.toFixed(2)})</span>
-        )}
+      <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)]">
+        <Info className="h-3.5 w-3.5 text-[#949cfe]" />
+        <span>Partial corpus match</span>
       </div>
     );
   }

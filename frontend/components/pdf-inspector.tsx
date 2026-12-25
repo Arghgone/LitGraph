@@ -106,6 +106,7 @@ export function PdfInspector({
   const [spotlightPinned, setSpotlightPinned] = useState(false);
 
   const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [renderedPageKey, setRenderedPageKey] = useState<string>("");
   const [pagePtSize, setPagePtSize] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
 
   const dragRef = useRef<{
@@ -271,6 +272,7 @@ export function PdfInspector({
         setPageDims({ w: dims.w, h: dims.h });
         setPagePtSize({ w: dims.ptW, h: dims.ptH });
         setRenderedZoom(debouncedZoom);
+        setRenderedPageKey(String(paperId) + ":" + String(page));
 
         const under = underCanvasRef.current;
         if (under && page < numPages) {
@@ -365,7 +367,12 @@ export function PdfInspector({
     const dy = e.clientY - d.startY;
 
     if (d.axis === "undecided" && Math.hypot(dx, dy) > 8) {
-      d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1 ? "turn" : "pan";
+      const wrap = scrollWrapRef.current;
+      const canScrollHoriz = wrap ? wrap.scrollWidth > wrap.clientWidth + 6 : false;
+      d.axis =
+        !canScrollHoriz && Math.abs(dx) > Math.abs(dy) * 1.2 && numPages > 1
+          ? "turn"
+          : "pan";
     }
 
     if (d.axis === "pan") {
@@ -467,11 +474,12 @@ export function PdfInspector({
   const hasBbox = spotlightRects.length > 0 && pageDims.w > 0;
 
   useEffect(() => {
-    if (!hasBbox || (!sparkLandedId && !target?.spotlightTriggerId)) return;
+    if (!hasBbox || renderedPageKey !== `${paperId}:${page}`) return;
+    if (!sparkLandedId && !target?.spotlightTriggerId) return;
     setSpotlightPulse(true);
     const timer = setTimeout(() => setSpotlightPulse(false), 2400);
     return () => clearTimeout(timer);
-  }, [sparkLandedId, target?.spotlightTriggerId, hasBbox]);
+  }, [sparkLandedId, target?.spotlightTriggerId, hasBbox, renderedPageKey, paperId, page]);
 
   useEffect(() => {
     const wrap = scrollWrapRef.current;
@@ -514,7 +522,7 @@ export function PdfInspector({
             {paperId ? paperId.replace(/\.pdf$/i, "") : "PDF Reader"}
           </span>
           {onHighlightedPage && target?.matchScore !== undefined && target.matchScore > 0 && (
-            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] text-blue-200 xl:inline-flex">
+            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 font-mono text-xs text-blue-200 xl:inline-flex">
               <Sparkles className="h-2.5 w-2.5" />
               Exact · {Math.round(target.matchScore * 100)}%
             </span>
@@ -533,7 +541,7 @@ export function PdfInspector({
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[46px] text-center font-mono text-[11px] text-[var(--text-secondary)]">
+              <span className="min-w-[46px] text-center font-mono text-xs text-[var(--text-secondary)]">
                 {page} / {numPages}
               </span>
               <button
@@ -559,7 +567,7 @@ export function PdfInspector({
               <button
                 type="button"
                 onClick={fitWidth}
-                className="cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                className="cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 title="Fit page width"
               >
                 {Math.round(zoom * 100)}%
@@ -585,7 +593,7 @@ export function PdfInspector({
                 <button
                   type="button"
                   onClick={() => setSpotlightPinned((s) => !s)}
-                  className={`ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                  className={`ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs transition-colors ${
                     spotlightPinned
                       ? "border-blue-400/50 bg-blue-500/15 text-blue-200"
                       : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -634,7 +642,7 @@ export function PdfInspector({
             <p className="text-xs font-medium text-[var(--text-secondary)]">
               Click any citation pill, source chip, or paper in the rail
             </p>
-            <p className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
+            <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
               Scroll wheel to zoom · Drag sideways to turn page
             </p>
           </div>
@@ -782,8 +790,8 @@ export function PdfInspector({
       </div>
 
       {paperId && numPages > 0 && (
-        <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
-          <span>Wheel to zoom · Drag up/down to pan · Drag sideways to turn page</span>
+        <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-xs text-[var(--text-muted)]">
+          <span>Wheel to zoom · Drag to pan when zoomed · Use ‹ › or drag sideways to turn page</span>
           {onHighlightedPage && target?.matchedText && (
             <span className="max-w-[240px] truncate text-[var(--text-secondary)]">
               “{target.matchedText}”

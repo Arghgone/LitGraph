@@ -10,8 +10,8 @@
   --border-subtle: rgba(73, 73, 254, 0.12);
   --border-strong: rgba(73, 73, 254, 0.22);
   --text-primary: #0b0a1c;
-  --text-secondary: #434168;
-  --text-muted: #78769c;
+  --text-secondary: #373558;
+  --text-muted: #5b597d;
 }
 
 .dark {
@@ -23,8 +23,8 @@
   --border-subtle: rgba(170, 160, 255, 0.11);
   --border-strong: rgba(190, 185, 255, 0.20);
   --text-primary: #f1f0ff;
-  --text-secondary: rgba(222, 220, 255, 0.66);
-  --text-muted: rgba(186, 182, 240, 0.45);
+  --text-secondary: rgba(232, 230, 255, 0.82);
+  --text-muted: rgba(202, 200, 242, 0.66);
 }
 
 @layer base {

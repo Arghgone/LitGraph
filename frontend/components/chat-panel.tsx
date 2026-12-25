@@ -19,12 +19,13 @@ import {
   useGlyphVoiceDictation,
 } from "@/components/ui/glyph-mound-voice-input";
 import { ConversationMinimap } from "@/components/conversation-minimap";
-import { QueryMotionHud } from "@/components/query-motion-hud";
 import {
   CITATION_REGEX,
   CitationPill,
   cleanPaperFilename,
+  extractCitationMatch,
   GuardrailBanner,
+  normalizeMarkdownForDisplay,
   StreamingInkProse,
 } from "@/components/ink-stream-text";
 
@@ -33,6 +34,8 @@ export interface ChatPanelProps {
   isStreaming: boolean;
   corpusCount: number;
   bootPhase?: "load" | "unify" | "reveal" | "handoff" | "done";
+  activePdfPaperId?: string | null;
+  activePdfPage?: number | null;
   composerDocked: boolean;
   composerAirborne?: boolean;
   composerStandby?: boolean;
@@ -76,6 +79,8 @@ export function ChatPanel({
   isStreaming,
   corpusCount,
   bootPhase = "done",
+  activePdfPaperId = null,
+  activePdfPage = null,
   composerDocked,
   composerAirborne = false,
   composerStandby = false,
@@ -102,7 +107,6 @@ export function ChatPanel({
   const inputRef = useRef("");
   inputRef.current = input;
 
-  // Stores live composer coordinates when Send is pressed so the prompt smoothly glides up into its bubble!
   const pendingOriginRef = useRef<{
     text: string;
     rect: { left: number; top: number; width: number };
@@ -130,7 +134,6 @@ export function ChatPanel({
     el.style.height = `${Math.min(148, Math.max(24, el.scrollHeight))}px`;
   }, [input, voice.listening]);
 
-  // Measure the newly inserted user bubble's exact screen coordinates & launch smooth eased flight from composer
   useLayoutEffect(() => {
     const pending = pendingOriginRef.current;
     const latestUser = [...messages].reverse().find((m) => m.role === "user");
@@ -145,7 +148,6 @@ export function ChatPanel({
     flownIdsRef.current.add(latestUser.id);
     pendingOriginRef.current = null;
 
-    // Position scroll container immediately so measured destination rect is exact
     bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
     const bubbleEl = scrollRef.current?.querySelector<HTMLElement>(
       `[data-user-bubble-id="${latestUser.id}"]`
@@ -305,6 +307,16 @@ export function ChatPanel({
     }
   };
 
+  const isSourceOpen = useCallback(
+    (pid: string, pg: number) =>
+      Boolean(
+        activePdfPaperId &&
+          activePdfPage === pg &&
+          activePdfPaperId.toLowerCase() === pid.toLowerCase()
+      ),
+    [activePdfPaperId, activePdfPage]
+  );
+
   const renderWithCitations = useCallback(
     (children: React.ReactNode, msgRecords?: EvidenceRecord[]): React.ReactNode => {
       return React.Children.map(children, (child) => {
@@ -315,8 +327,7 @@ export function ChatPanel({
         let m: RegExpExecArray | null;
         while ((m = re.exec(child)) !== null) {
           if (m.index > last) parts.push(child.slice(last, m.index));
-          const paperId = cleanPaperFilename(m[1]);
-          const page = parseInt(m[2], 10) || 1;
+          const { paperId, page } = extractCitationMatch(m);
           const nearbyQuote = child
             .slice(Math.max(0, m.index - 120), m.index)
             .replace(/[*_`#]/g, "")
@@ -331,6 +342,7 @@ export function ChatPanel({
               key={`${paperId}-${page}-${m.index}`}
               paperId={paperId}
               page={page}
+              active={isSourceOpen(paperId, page)}
               onClick={(pid, pg, rect) => onCitationClick(pid, pg, rect, nearbyQuote, matchedRec)}
             />
           );
@@ -340,7 +352,7 @@ export function ChatPanel({
         return parts.length > 0 ? parts : child;
       });
     },
-    [onCitationClick]
+    [onCitationClick, isSourceOpen]
   );
 
   const jumpToMessage = (id: string) => {
@@ -360,7 +372,6 @@ export function ChatPanel({
         ? "Ask a follow-up… (Shift+Enter for new line)"
         : PLACEHOLDERS[placeholderIdx];
 
-  // Keep workbench hero orb & text completely invisible while preloader is running (eliminates double-orb & text collision!)
   const preloaderCovering = bootPhase !== "done";
 
   return (
@@ -398,7 +409,7 @@ export function ChatPanel({
             onAnimationComplete={() => {
               setPromptFlight((cur) => (cur?.msgId === promptFlight.msgId ? null : cur));
             }}
-            className="pointer-events-none fixed z-[70] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[#949cfe]/40 bg-[var(--bg-elevated)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)] shadow-[0_14px_38px_rgba(5,4,16,0.55)]"
+            className="pointer-events-none fixed z-[70] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[#949cfe]/40 bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-[0_14px_38px_rgba(5,4,16,0.55)]"
           >
             {promptFlight.text}
           </motion.div>
@@ -425,7 +436,6 @@ export function ChatPanel({
                 transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                 className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-3 text-center"
               >
-                {/* Exact layout anchor for preloader OrbLoader handoff; mounts real Orb only once preloader completes */}
                 <div
                   data-workbench-hero-orb="true"
                   className="flex h-[144px] w-[144px] items-center justify-center"
@@ -434,10 +444,10 @@ export function ChatPanel({
                 </div>
 
                 <div className="space-y-1.5">
-                  <h1 className="text-lg font-medium tracking-tight text-[var(--text-primary)]">
+                  <h1 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
                     LitGraph Workbench
                   </h1>
-                  <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <p className="mx-auto max-w-md text-[13px] leading-relaxed text-[var(--text-secondary)]">
                     {corpusCount > 0
                       ? `${corpusCount} paper${corpusCount === 1 ? "" : "s"} indexed locally · exact page-level verification`
                       : "Drop PDFs anywhere or stage them in the left rail to begin."}
@@ -451,7 +461,7 @@ export function ChatPanel({
                         key={prompt}
                         type="button"
                         onClick={() => launchPrompt(prompt)}
-                        className="cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-left text-xs text-[var(--text-secondary)] transition-all hover:border-[#949cfe]/45 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                        className="cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-left text-[13px] text-[var(--text-secondary)] transition-all hover:border-[#949cfe]/50 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                       >
                         {prompt}
                       </button>
@@ -476,7 +486,7 @@ export function ChatPanel({
                       <div
                         data-user-bubble-id={m.id}
                         style={{ opacity: isInFlight ? 0 : 1 }}
-                        className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)] shadow-sm transition-opacity duration-150"
+                        className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-sm transition-opacity duration-150"
                       >
                         {m.content}
                       </div>
@@ -484,22 +494,15 @@ export function ChatPanel({
                   );
                 }
 
-                // Only show the Unverified abstain banner when the answer truly lacks grounded PDF citations
                 const hasInlinePdfCitation = new RegExp(CITATION_REGEX.source, "i").test(m.content);
                 const trueAbstain =
                   Boolean(m.telemetry?.abstain) &&
                   (m.isStreaming || !hasInlinePdfCitation);
                 const effectiveLowConf =
-                  m.telemetry?.lowConfidence ??
-                  (m.telemetry?.abstain && hasInlinePdfCitation
-                    ? {
-                        type: "low_confidence" as const,
-                        reason: "Cited directly from corpus",
-                        top1_logit: m.telemetry.abstain.top1_logit,
-                      }
-                    : undefined);
+                  !trueAbstain && m.telemetry?.lowConfidence && !hasInlinePdfCitation
+                    ? m.telemetry.lowConfidence
+                    : undefined;
 
-                // Separate real clickable PDF sources from synthetic cross-paper graph summaries (e.g. "knowledge")
                 const pdfSources: EvidenceRecord[] = [];
                 const seenSrc = new Set<string>();
                 let hasGraphContext = false;
@@ -516,6 +519,10 @@ export function ChatPanel({
                   }
                 }
 
+                const formattedMarkdown = m.isStreaming
+                  ? m.content
+                  : normalizeMarkdownForDisplay(m.content);
+
                 return (
                   <motion.div
                     key={m.id}
@@ -527,24 +534,30 @@ export function ChatPanel({
                       trueAbstain ? "guardrail-abstain-rim px-4 py-3.5" : ""
                     }`}
                   >
-                    <QueryMotionHud
-                      telemetry={m.telemetry}
-                      isStreaming={Boolean(m.isStreaming)}
-                      elapsedMs={m.elapsedMs}
-                    />
+                    {/* Minimal clean status indicator ONLY while waiting for first token (no LOCAL/minigraph clutter) */}
+                    {m.isStreaming && !m.content && (
+                      <div className="mb-2 flex items-center gap-2.5 text-[13px] text-[var(--text-secondary)]">
+                        <ThermalOrb size={20} active />
+                        <span>Searching loaded papers…</span>
+                      </div>
+                    )}
 
-                    <GuardrailBanner
-                      abstain={trueAbstain ? m.telemetry?.abstain : undefined}
-                      lowConfidence={effectiveLowConf}
-                    />
+                    {!m.isStreaming && (
+                      <GuardrailBanner
+                        abstain={trueAbstain ? m.telemetry?.abstain : undefined}
+                        lowConfidence={effectiveLowConf}
+                      />
+                    )}
 
                     {m.isStreaming ? (
-                      <StreamingInkProse
-                        text={m.content}
-                        onCitationClick={(pid, pg, rect) => onCitationClick(pid, pg, rect)}
-                      />
+                      m.content ? (
+                        <StreamingInkProse
+                          text={m.content}
+                          onCitationClick={(pid, pg, rect) => onCitationClick(pid, pg, rect)}
+                        />
+                      ) : null
                     ) : (
-                      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:leading-[1.72] prose-p:text-[var(--text-primary)] prose-headings:font-semibold prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-xs">
+                      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-[14.5px] prose-p:leading-[1.74] prose-p:text-[var(--text-primary)] prose-li:text-[14.5px] prose-li:leading-[1.68] prose-headings:font-semibold prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-[13px]">
                         <ReactMarkdown
                           remarkPlugins={[remarkGfm, remarkMath]}
                           rehypePlugins={[rehypeKatex]}
@@ -559,27 +572,29 @@ export function ChatPanel({
                             ),
                           }}
                         >
-                          {m.content}
+                          {formattedMarkdown}
                         </ReactMarkdown>
                       </div>
                     )}
 
-                    {!m.isStreaming && (pdfSources.length > 0 || hasGraphContext) && (
-                      <div className="mt-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
-                        <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions) */}
+                    {!m.isStreaming && !trueAbstain && (pdfSources.length > 0 || hasGraphContext) && (
+                      <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+                        <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
                           <span className="flex items-center gap-1.5">
-                            <BookOpen className="h-3 w-3 text-[#949cfe]" />
-                            <span>Verified Sources ({pdfSources.length}) · Click to inspect</span>
+                            <BookOpen className="h-3.5 w-3.5 text-[#949cfe]" />
+                            <span>Sources ({pdfSources.length})</span>
                           </span>
                           {hasGraphContext && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-[9px] normal-case text-[#949cfe]">
-                              <Network className="h-2.5 w-2.5" /> + Graph Context
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] normal-case text-[#cedffc]">
+                              <Network className="h-3 w-3" /> Graph linked
                             </span>
                           )}
                         </div>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap gap-2">
                           {pdfSources.slice(0, 8).map((rec) => {
                             const pid = cleanPaperFilename(rec.paper_id);
+                            const openNow = isSourceOpen(pid, rec.page_no);
                             return (
                               <button
                                 key={`${rec.cid}-${rec.page_no}`}
@@ -593,16 +608,24 @@ export function ChatPanel({
                                     rec
                                   )
                                 }
-                                className="inline-flex max-w-[260px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-2.5 py-1 text-left font-mono text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/65 hover:text-[var(--text-primary)]"
+                                className={`inline-flex max-w-[290px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left font-mono text-xs transition-colors ${
+                                  openNow
+                                    ? "border-[#949cfe]/85 bg-[#4949fe]/22 text-white shadow-[0_0_12px_rgba(73,73,254,0.28)]"
+                                    : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:border-[#949cfe]/65 hover:text-[var(--text-primary)]"
+                                }`}
                                 title={
                                   rec.section
                                     ? `${pid} · p.${rec.page_no} · ${rec.section}`
                                     : `${pid} · p.${rec.page_no}`
                                 }
                               >
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#949cfe]" />
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    openNow ? "bg-white" : "bg-[#949cfe]"
+                                  }`}
+                                />
                                 <span className="truncate">{pid.replace(/\.pdf$/i, "")}</span>
-                                <span className="shrink-0 text-[#949cfe]">p.{rec.page_no}</span>
+                                <span className="shrink-0 text-[#cedffc]">p.{rec.page_no}</span>
                                 {rec.section && (
                                   <span className="hidden truncate text-[var(--text-muted)] sm:inline">
                                     · {rec.section}
@@ -616,19 +639,19 @@ export function ChatPanel({
                     )}
 
                     {!m.isStreaming && m.content && (
-                      <div className="mt-2.5 flex items-center gap-2">
+                      <div className="mt-3 flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleCopy(m)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                         >
                           {copiedId === m.id ? (
                             <>
-                              <Check className="h-3 w-3 text-emerald-400" /> Copied
+                              <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied
                             </>
                           ) : (
                             <>
-                              <Copy className="h-3 w-3" /> Copy
+                              <Copy className="h-3.5 w-3.5" /> Copy
                             </>
                           )}
                         </button>
@@ -637,9 +660,9 @@ export function ChatPanel({
                           type="button"
                           onClick={() => handleAuditDownload(m, idx)}
                           disabled={auditingId === m.id}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:border-[#949cfe]/45 hover:text-[var(--text-primary)] disabled:opacity-40"
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:text-[var(--text-primary)] disabled:opacity-40"
                         >
-                          <FileCheck2 className="h-3 w-3" />
+                          <FileCheck2 className="h-3.5 w-3.5" />
                           {auditingId === m.id ? "Exporting…" : "Audit .md"}
                         </button>
                       </div>
@@ -741,7 +764,7 @@ export function ChatPanel({
                       onChange={(e) => setInput(e.target.value)}
                       onKeyDown={handleKeyDown}
                       aria-label="Ask LitGraph"
-                      className="block max-h-[148px] w-full resize-none bg-transparent py-0.5 text-[13.5px] leading-[1.55] text-[var(--text-primary)] outline-none disabled:cursor-pointer"
+                      className="block max-h-[148px] w-full resize-none bg-transparent py-0.5 text-[14px] leading-[1.55] text-[var(--text-primary)] outline-none disabled:cursor-pointer"
                     />
                     {!input && (
                       <div className="pointer-events-none absolute inset-0 flex items-center overflow-hidden">
@@ -752,7 +775,7 @@ export function ChatPanel({
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -4 }}
                             transition={{ duration: 0.28 }}
-                            className="truncate text-[13.5px] text-[var(--text-muted)]"
+                            className="truncate text-[14px] text-[var(--text-muted)]"
                           >
                             {activePlaceholder}
                           </motion.span>
@@ -794,7 +817,7 @@ export function ChatPanel({
                   {voice.listening ? (
                     <Square className="h-3 w-3 fill-current" />
                   ) : (
-                    <Mic className="h-3.5 w-3.5" />
+                    <Mic className="h-4 w-4" />
                   )}
                 </button>
 
@@ -802,7 +825,7 @@ export function ChatPanel({
                   <button
                     type="button"
                     onClick={onStop}
-                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/45 bg-[#4949fe]/18 px-3 font-mono text-[11px] text-[#cedffc] transition-colors hover:bg-[#4949fe]/30"
+                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/45 bg-[#4949fe]/18 px-3 font-mono text-xs text-[#cedffc] transition-colors hover:bg-[#4949fe]/30"
                   >
                     <Square className="h-3 w-3 fill-current" /> Stop
                   </button>

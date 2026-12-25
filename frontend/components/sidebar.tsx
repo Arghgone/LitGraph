@@ -139,7 +139,7 @@ export function LitgraphSidebar({
               <button
                 type="button"
                 onClick={onNewChat}
-                className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[#949cfe]/55"
+                className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:border-[#949cfe]/55"
                 title="New conversation"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
@@ -167,7 +167,7 @@ export function LitgraphSidebar({
                 {/* Workspace Switcher */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
                   <div className="mb-1.5 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <span className="flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-[var(--text-muted)]">
                       <FolderKanban className="h-3 w-3 text-[#949cfe]" /> Workspace
                     </span>
                     <div className="flex items-center gap-2">
@@ -184,7 +184,7 @@ export function LitgraphSidebar({
                       <button
                         type="button"
                         onClick={() => setCreatingWs((v) => !v)}
-                        className="cursor-pointer font-mono text-[10px] text-[#949cfe] hover:text-[#cedffc]"
+                        className="cursor-pointer font-mono text-xs text-[#949cfe] hover:text-[#cedffc]"
                       >
                         {creatingWs ? "Cancel" : "+ New"}
                       </button>
@@ -201,7 +201,7 @@ export function LitgraphSidebar({
                       />
                       <button
                         type="submit"
-                        className="cursor-pointer rounded-md bg-[#4949fe]/25 px-2 py-1 font-mono text-[10px] text-[#cedffc] hover:bg-[#4949fe]/40"
+                        className="cursor-pointer rounded-md bg-[#4949fe]/25 px-2 py-1 font-mono text-xs text-[#cedffc] hover:bg-[#4949fe]/40"
                       >
                         Add
                       </button>
@@ -233,7 +233,7 @@ export function LitgraphSidebar({
                     />
                   </div>
                   {stagedCount > 0 && (
-                    <div className="mt-1.5 text-center font-mono text-[10px] text-[#949cfe]">
+                    <div className="mt-1.5 text-center font-mono text-xs text-[#949cfe]">
                       {stagedCount} staged on top shelf ↑
                     </div>
                   )}
@@ -241,7 +241,7 @@ export function LitgraphSidebar({
 
                 {/* Corpus List + Sync + Clear Corpus */}
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <div className="mb-1.5 flex items-center justify-between px-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                  <div className="mb-1.5 flex items-center justify-between px-1 font-mono text-xs uppercase tracking-wider text-[var(--text-muted)]">
                     <span>Corpus ({corpus.length})</span>
                     <div className="flex items-center gap-2">
                       <button
@@ -261,7 +261,7 @@ export function LitgraphSidebar({
                               onClearCorpus();
                             }}
                             onMouseLeave={() => setConfirmClear(false)}
-                            className="cursor-pointer rounded bg-[#4949fe]/25 px-1.5 py-0.5 text-[9px] text-[#cedffc] hover:bg-[#4949fe]/45"
+                            className="cursor-pointer rounded bg-[#4949fe]/25 px-1.5 py-0.5 text-[11px] text-[#cedffc] hover:bg-[#4949fe]/45"
                           >
                             Confirm Clear
                           </button>
@@ -299,11 +299,11 @@ export function LitgraphSidebar({
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
                                 <FileText className="h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
-                                <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                                <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
                                   {paper.paper_id.replace(/\.pdf$/i, "")}
                                 </span>
                               </div>
-                              <div className="mt-0.5 truncate pl-5 font-mono text-[10px] text-[var(--text-muted)]">
+                              <div className="mt-0.5 truncate pl-5 font-mono text-xs text-[var(--text-muted)]">
                                 {paper.chunks}c · {paper.tables}t · {paper.figures}f
                               </div>
                             </div>
@@ -332,7 +332,7 @@ export function LitgraphSidebar({
                       <button
                         type="button"
                         onClick={() => onExportMatrix("markdown")}
-                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-[10px] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-xs text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
                         title="Export comparison matrix (.md)"
                       >
                         <Download className="h-2.5 w-2.5" /> .md
@@ -340,7 +340,7 @@ export function LitgraphSidebar({
                       <button
                         type="button"
                         onClick={() => onExportMatrix("csv")}
-                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-[10px] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-xs text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
                         title="Export comparison matrix (.csv)"
                       >
                         <Download className="h-2.5 w-2.5" /> .csv
@@ -348,7 +348,7 @@ export function LitgraphSidebar({
                       <button
                         type="button"
                         onClick={onExportBibtex}
-                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-[10px] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-xs text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
                         title="Export BibTeX (.bib)"
                       >
                         <Download className="h-2.5 w-2.5" /> .bib
@@ -359,7 +359,7 @@ export function LitgraphSidebar({
                   <button
                     type="button"
                     onClick={() => setTuningOpen((v) => !v)}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-md px-1.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    className="flex w-full cursor-pointer items-center justify-between rounded-md px-1.5 py-1 font-mono text-xs uppercase tracking-wider text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                   >
                     <span className="flex items-center gap-1.5">
                       <Sliders className="h-3 w-3" /> Tuning
@@ -368,7 +368,7 @@ export function LitgraphSidebar({
                   </button>
 
                   {tuningOpen && (
-                    <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2 font-mono text-[10px] text-[var(--text-secondary)]">
+                    <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2 font-mono text-xs text-[var(--text-secondary)]">
                       <label className="flex items-center justify-between">
                         <span>Top-K ({tuning.topK})</span>
                         <input
@@ -422,7 +422,7 @@ export function LitgraphSidebar({
                 </div>
                 <div title={`${corpus.length} Papers`} className="flex flex-col items-center gap-0.5">
                   <FileText className="h-4 w-4" />
-                  <span className="font-mono text-[9px]">{corpus.length}</span>
+                  <span className="font-mono text-[11px]">{corpus.length}</span>
                 </div>
                 <div title="Retrieval Tuning" className="rounded-lg p-2 hover:bg-[var(--bg-subtle)]">
                   <Sliders className="h-4 w-4" />
@@ -447,7 +447,7 @@ export function LitgraphSidebar({
                   }`}
                 />
                 {effectiveOpen && (
-                  <span className="truncate font-mono text-[10px]">
+                  <span className="truncate font-mono text-xs">
                     {status?.llm_online ? "Engine Ready" : "Engine Standby"}
                   </span>
                 )}

@@ -237,17 +237,19 @@ class LitgraphSoundEngine {
   }
 
   playSparkLaunch() {
-    this.softTone(392, 740, 0.28, 0.022, 1500, 0);
-    this.softNoise(0.18, 0.012, "bandpass", 1600, 3200, 1.4);
+    // Pitch-neutral airy shimmer (no cartoon upward slide)
+    this.softNoise(0.16, 0.014, "bandpass", 1900, 2600, 1.2);
+    this.softTone(329.63, 336, 0.14, 0.012, 950, 0);
   }
 
   playSparkLand() {
-    this.softTone(587.33, 587.33, 0.36, 0.026, 1400, 0);
-    this.softTone(880, 880, 0.4, 0.014, 1600, 0.04);
+    // Quiet muted glass tap
+    this.softTone(523.25, 493.88, 0.14, 0.018, 1050, 0);
   }
 
   playPageTurn() {
-    this.softNoise(0.17, 0.028, "bandpass", 780, 1750, 0.75);
+    // Soft paper brush with gentle swell instead of percussive snap
+    this.softNoise(0.24, 0.02, "bandpass", 620, 1350, 0.55);
   }
 }
 
