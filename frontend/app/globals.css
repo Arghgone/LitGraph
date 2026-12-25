@@ -75,22 +75,21 @@
   filter: blur(5px);
 }
 
-/* Streaming Focus-Blur Ink Reveal — prose words ONLY */
+/* Smooth Optical Unblur Ink Reveal — prose words ONLY */
 .ink-crystallize {
   display: inline;
-  animation: ink-crystallize-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ink-crystallize-in 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: filter, opacity;
 }
 
 @keyframes ink-crystallize-in {
   0% {
     opacity: 0;
-    filter: blur(4px);
-    transform: translateY(2px);
+    filter: blur(7px);
   }
   100% {
     opacity: 1;
     filter: blur(0px);
-    transform: translateY(0);
   }
 }
 

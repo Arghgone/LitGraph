@@ -80,4 +80,5 @@ export interface ActivePdfTarget {
   matchScore?: number;
   snippet?: string;
   spotlightTriggerId?: number;
+  locateDone?: boolean;
 }

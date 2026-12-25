@@ -26,7 +26,6 @@ import {
   extractCitationMatch,
   GuardrailBanner,
   normalizeMarkdownForDisplay,
-  StreamingInkProse,
 } from "@/components/ink-stream-text";
 
 export interface ChatPanelProps {
@@ -112,6 +111,7 @@ export function ChatPanel({
     rect: { left: number; top: number; width: number };
   } | null>(null);
   const flownIdsRef = useRef<Set<string>>(new Set());
+  const streamedMsgIdsRef = useRef<Set<string>>(new Set());
 
   const composerDisabled = isStreaming || !composerDocked || composerAirborne || composerStandby;
   const voice = useGlyphVoiceDictation(input, setInput, composerDisabled);
@@ -358,9 +358,25 @@ export function ChatPanel({
   );
 
   const renderWithCitations = useCallback(
-    (children: React.ReactNode, msgRecords?: EvidenceRecord[]): React.ReactNode => {
-      const walk = (node: React.ReactNode): React.ReactNode => {
-        return React.Children.map(node, (child) => {
+    (
+      children: React.ReactNode,
+      msgRecords?: EvidenceRecord[],
+      animateWords = false
+    ): React.ReactNode => {
+      const renderProseChunk = (slice: string, keyPrefix: string): React.ReactNode => {
+        if (!animateWords || !slice) return slice;
+        const chunks = slice.match(/\S+\s*|\s+/g);
+        if (!chunks) return slice;
+        return chunks.map((chunk, wi) => (
+          <span key={`${keyPrefix}-w-${wi}`} className="ink-crystallize">
+            {chunk}
+          </span>
+        ));
+      };
+
+      const walk = (node: React.ReactNode, pathPrefix = "n"): React.ReactNode => {
+        return React.Children.map(node, (child, ci) => {
+          const nodeKey = `${pathPrefix}-${ci}`;
           if (typeof child === "string") {
             // Strip any leaked <paper id="foo.pdf"> XML wrappers into clean text
             const cleaned = child.replace(/<paper\s+id=["']([^"']+)["']\s*>/gi, "$1");
@@ -368,8 +384,13 @@ export function ChatPanel({
             const parts: React.ReactNode[] = [];
             let last = 0;
             let m: RegExpExecArray | null;
+            let segIdx = 0;
             while ((m = re.exec(cleaned)) !== null) {
-              if (m.index > last) parts.push(cleaned.slice(last, m.index));
+              if (m.index > last) {
+                parts.push(
+                  renderProseChunk(cleaned.slice(last, m.index), `${nodeKey}-s-${segIdx++}`)
+                );
+              }
               const { paperId, page } = extractCitationMatch(m);
               const nearbyQuote = cleaned
                 .slice(Math.max(0, m.index - 120), m.index)
@@ -393,8 +414,10 @@ export function ChatPanel({
               );
               last = m.index + m[0].length;
             }
-            if (last < cleaned.length) parts.push(cleaned.slice(last));
-            return parts.length > 0 ? parts : cleaned;
+            if (last < cleaned.length) {
+              parts.push(renderProseChunk(cleaned.slice(last), `${nodeKey}-s-${segIdx++}`));
+            }
+            return parts.length > 0 ? parts : renderProseChunk(cleaned, nodeKey);
           }
 
           if (React.isValidElement<{ children?: React.ReactNode }>(child)) {
@@ -423,7 +446,7 @@ export function ChatPanel({
               }
             }
             if (child.props.children !== undefined) {
-              return React.cloneElement(child, {}, walk(child.props.children));
+              return React.cloneElement(child, {}, walk(child.props.children, nodeKey));
             }
           }
           return child;
@@ -607,9 +630,11 @@ export function ChatPanel({
                   }
                 }
 
-                const formattedMarkdown = m.isStreaming
-                  ? m.content
-                  : normalizeMarkdownForDisplay(m.content);
+                if (m.isStreaming) {
+                  streamedMsgIdsRef.current.add(m.id);
+                }
+                const animateWords = m.isStreaming || streamedMsgIdsRef.current.has(m.id);
+                const formattedMarkdown = normalizeMarkdownForDisplay(m.content);
 
                 return (
                   <motion.div
@@ -637,31 +662,48 @@ export function ChatPanel({
                       />
                     )}
 
-                    {m.isStreaming ? (
-                      m.content ? (
-                        <StreamingInkProse
-                          text={m.content}
-                          onCitationClick={(pid, pg, rect) => onCitationClick(pid, pg, rect)}
-                        />
-                      ) : null
-                    ) : (
+                    {m.content && (
                       <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-[14.5px] prose-p:leading-[1.74] prose-p:text-[var(--text-primary)] prose-li:text-[14.5px] prose-li:leading-[1.68] prose-headings:font-semibold prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-[13px]">
                         <ReactMarkdown
                           remarkPlugins={[remarkGfm, remarkMath]}
                           rehypePlugins={[rehypeKatex]}
                           components={{
-                            p: ({ children }) => <p>{renderWithCitations(children, m.records)}</p>,
-                            li: ({ children }) => <li>{renderWithCitations(children, m.records)}</li>,
-                            td: ({ children }) => <td>{renderWithCitations(children, m.records)}</td>,
+                            p: ({ children }) => (
+                              <p>{renderWithCitations(children, m.records, animateWords)}</p>
+                            ),
+                            li: ({ children }) => (
+                              <li>{renderWithCitations(children, m.records, animateWords)}</li>
+                            ),
+                            td: ({ children }) => (
+                              <td>{renderWithCitations(children, m.records, animateWords)}</td>
+                            ),
+                            th: ({ children }) => (
+                              <th>{renderWithCitations(children, m.records, animateWords)}</th>
+                            ),
+                            h1: ({ children }) => (
+                              <h1>{renderWithCitations(children, m.records, animateWords)}</h1>
+                            ),
+                            h2: ({ children }) => (
+                              <h2>{renderWithCitations(children, m.records, animateWords)}</h2>
+                            ),
+                            h3: ({ children }) => (
+                              <h3>{renderWithCitations(children, m.records, animateWords)}</h3>
+                            ),
+                            h4: ({ children }) => (
+                              <h4>{renderWithCitations(children, m.records, animateWords)}</h4>
+                            ),
                             blockquote: ({ children }) => (
                               <blockquote className="border-l-2 border-[#949cfe]/50 pl-3 text-[var(--text-secondary)]">
-                                {renderWithCitations(children, m.records)}
+                                {renderWithCitations(children, m.records, animateWords)}
                               </blockquote>
                             ),
                           }}
                         >
                           {formattedMarkdown}
                         </ReactMarkdown>
+                        {m.isStreaming && (
+                          <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-gradient-to-t from-[#4949fe] via-[#949cfe] to-[#cedffc] align-baseline" />
+                        )}
                       </div>
                     )}
 

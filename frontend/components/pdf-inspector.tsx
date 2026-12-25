@@ -25,6 +25,7 @@ export interface PdfInspectorProps {
   expanded: boolean;
   onToggleExpand: () => void;
   onPageChange: (page: number) => void;
+  onTargetReady?: (triggerId: number) => void;
   onClose: () => void;
 }
 
@@ -54,8 +55,14 @@ interface PdfDocLike {
   destroy?: () => Promise<void>;
 }
 
-const MIN_ZOOM = 1.15;
-const MAX_ZOOM = 3.0;
+const DEFAULT_FIT_ZOOM = 1.0;
+
+function computeFitZoom(wrapW: number, wrapH: number, ptW: number, ptH: number): number {
+  if (wrapW > 40 && wrapH > 40 && ptW > 0 && ptH > 0) {
+    return +Math.min((wrapW - 20) / ptW, (wrapH - 20) / ptH).toFixed(4);
+  }
+  return DEFAULT_FIT_ZOOM;
+}
 
 function mergeContiguousRects(rects: NormRect[]): NormRect[] {
   if (rects.length <= 1) return rects;
@@ -85,6 +92,7 @@ export function PdfInspector({
   expanded,
   onToggleExpand,
   onPageChange,
+  onTargetReady,
   onClose,
 }: PdfInspectorProps) {
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
@@ -107,14 +115,16 @@ export function PdfInspector({
   } | null>(null);
 
   const [numPages, setNumPages] = useState(0);
-  const [zoom, setZoom] = useState(MIN_ZOOM);
-  const [debouncedZoom, setDebouncedZoom] = useState(MIN_ZOOM);
-  const [renderedZoom, setRenderedZoom] = useState(MIN_ZOOM);
+  const [zoom, setZoom] = useState(DEFAULT_FIT_ZOOM);
+  const [debouncedZoom, setDebouncedZoom] = useState(DEFAULT_FIT_ZOOM);
+  const [renderedZoom, setRenderedZoom] = useState(DEFAULT_FIT_ZOOM);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [spotlightPulse, setSpotlightPulse] = useState(false);
+  const [spotlightPhase, setSpotlightPhase] = useState<"idle" | "in" | "out">("idle");
   const [spotlightPinned, setSpotlightPinned] = useState(false);
+  const readyFiredRef = useRef(0);
 
   const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [renderedPageKey, setRenderedPageKey] = useState<string>("");
@@ -146,6 +156,35 @@ export function PdfInspector({
 
   const paperId = target?.paperId ?? null;
   const page = target?.page ?? 1;
+
+  // Observe scrollWrapRef dimensions for dynamic fitZoom
+  useEffect(() => {
+    const el = scrollWrapRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [paperId]);
+
+  const fitZoom = useMemo(
+    () => computeFitZoom(viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h),
+    [viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h]
+  );
+  const maxZoom = Math.max(3.0, fitZoom * 3);
+  const prevFitZoomRef = useRef(fitZoom);
+
+  // Keep zoom snapped to fitZoom on resize/expand if already fitted or below floor
+  useEffect(() => {
+    const prevFit = prevFitZoomRef.current;
+    prevFitZoomRef.current = fitZoom;
+    setZoom((z) => (Math.abs(z - prevFit) <= 0.03 || z < fitZoom ? fitZoom : z));
+  }, [fitZoom, expanded]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedZoom(zoom), 130);
@@ -214,7 +253,7 @@ export function PdfInspector({
     []
   );
 
-  // Cursor-Anchored Mouse Wheel Zoom (minimum 115%, gentle step)
+  // Cursor-Anchored Mouse Wheel Zoom (floor locked to dynamic fitZoom)
   useEffect(() => {
     const el = scrollWrapRef.current;
     if (!el || !paperId) return;
@@ -236,11 +275,11 @@ export function PdfInspector({
       const mag = Math.abs(e.deltaY);
       const rawStep = mag >= 50 ? 0.055 : Math.max(0.015, mag * 0.00075);
       const delta = e.deltaY < 0 ? rawStep : -rawStep;
-      setZoom((z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, +(z + delta).toFixed(2))));
+      setZoom((z) => Math.max(fitZoom, Math.min(maxZoom, +(z + delta).toFixed(3))));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [paperId]);
+  }, [paperId, fitZoom, maxZoom]);
 
   const liveScale = renderedZoom > 0 ? zoom / renderedZoom : 1;
   const displayW = pageDims.w ? Math.round(pageDims.w * liveScale) : undefined;
@@ -287,6 +326,24 @@ export function PdfInspector({
           doc.destroy?.().catch(() => {});
           return;
         }
+        const firstPage = await doc.getPage(1);
+        if (cancelled) {
+          doc.destroy?.().catch(() => {});
+          return;
+        }
+        const ptVp = firstPage.getViewport({ scale: 1 });
+        const nextPt = { w: ptVp.width, h: ptVp.height };
+        setPagePtSize(nextPt);
+        const wrap = scrollWrapRef.current;
+        const wrapW = wrap?.clientWidth ?? 0;
+        const wrapH = wrap?.clientHeight ?? 0;
+        const nextFit = computeFitZoom(wrapW, wrapH, nextPt.w, nextPt.h);
+        prevFitZoomRef.current = nextFit;
+        setZoom(nextFit);
+        setDebouncedZoom(nextFit);
+        setViewportSize((prev) =>
+          prev.w === wrapW && prev.h === wrapH ? prev : { w: wrapW, h: wrapH }
+        );
         pdfDocRef.current = doc;
         setNumPages(doc.numPages);
       } catch (err) {
@@ -408,11 +465,8 @@ export function PdfInspector({
   }, [paperId, numPages, triggerPageTurn]);
 
   const fitWidth = useCallback(() => {
-    const wrap = scrollWrapRef.current;
-    if (!wrap || !pagePtSize.w) return;
-    const avail = Math.max(260, wrap.clientWidth - 48);
-    setZoom(Math.max(MIN_ZOOM, Math.min(2.6, +(avail / pagePtSize.w).toFixed(2))));
-  }, [pagePtSize.w]);
+    setZoom(fitZoom);
+  }, [fitZoom]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || animatingTurn) return;
@@ -438,11 +492,17 @@ export function PdfInspector({
 
     if (d.axis === "undecided" && Math.hypot(dx, dy) > 8) {
       const wrap = scrollWrapRef.current;
-      const canScrollHoriz = wrap ? wrap.scrollWidth > wrap.clientWidth + 6 : false;
-      d.axis =
-        !canScrollHoriz && Math.abs(dx) > Math.abs(dy) * 1.2 && numPages > 1
-          ? "turn"
-          : "pan";
+      const overflows = wrap
+        ? wrap.scrollWidth > wrap.clientWidth + 2 || wrap.scrollHeight > wrap.clientHeight + 2
+        : false;
+      const isZoomedIn = zoom > fitZoom + 0.02;
+      if (!isZoomedIn && Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1) {
+        d.axis = "turn";
+      } else if (isZoomedIn && overflows) {
+        d.axis = "pan";
+      } else {
+        d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1 ? "turn" : "pan";
+      }
     }
 
     if (d.axis === "pan") {
@@ -541,14 +601,71 @@ export function PdfInspector({
   }, [onHighlightedPage, target?.subBboxesNorm, target?.bbox, pagePtSize.w, pagePtSize.h]);
 
   const hasBbox = spotlightRects.length > 0 && pageDims.w > 0;
+  const needsSparkLand = Boolean(target?.spotlightTriggerId);
+  const bboxVisible =
+    hasBbox && (!needsSparkLand || sparkLandedId === target?.spotlightTriggerId);
 
+  // Signal parent once target page is loaded, located, and scrolled into view
   useEffect(() => {
-    if (!hasBbox || renderedPageKey !== String(paperId) + ":" + String(page)) return;
-    if (!sparkLandedId && !target?.spotlightTriggerId) return;
-    setSpotlightPulse(true);
-    const timer = setTimeout(() => setSpotlightPulse(false), 2400);
-    return () => clearTimeout(timer);
-  }, [sparkLandedId, target?.spotlightTriggerId, hasBbox, renderedPageKey, paperId, page]);
+    const triggerId = target?.spotlightTriggerId;
+    if (!triggerId || readyFiredRef.current === triggerId) return;
+    if (renderedPageKey !== String(paperId) + ":" + String(page)) return;
+    if (pageDims.w <= 0) return;
+    if (target?.locateDone === false) return;
+    const wrap = scrollWrapRef.current;
+    if (!wrap || wrap.clientWidth <= 220) return;
+
+    readyFiredRef.current = triggerId;
+
+    if (spotlightRects.length > 0 && pageDims.h > 0) {
+      const first = spotlightRects[0];
+      const targetY = first.y0 * pageDims.h - wrap.clientHeight * 0.32;
+      wrap.scrollTo({ top: Math.max(0, targetY), behavior: "auto" });
+    }
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        onTargetReady?.(triggerId);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [
+    target?.spotlightTriggerId,
+    target?.locateDone,
+    renderedPageKey,
+    paperId,
+    page,
+    pageDims.w,
+    pageDims.h,
+    spotlightRects,
+    onTargetReady,
+  ]);
+
+  // Two-speed spotlight: smooth fade-in (500ms) -> hold (1400ms) -> gradual fade-out (1600ms)
+  useEffect(() => {
+    if (
+      !bboxVisible ||
+      !target?.spotlightTriggerId ||
+      sparkLandedId !== target.spotlightTriggerId
+    ) {
+      setSpotlightPhase("idle");
+      return;
+    }
+    setSpotlightPhase("idle");
+    let fadeOutTimer: ReturnType<typeof setTimeout> | undefined;
+    const raf = requestAnimationFrame(() => {
+      setSpotlightPhase("in");
+      fadeOutTimer = setTimeout(() => setSpotlightPhase("out"), 1400);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (fadeOutTimer) clearTimeout(fadeOutTimer);
+    };
+  }, [bboxVisible, sparkLandedId, target?.spotlightTriggerId]);
 
   useEffect(() => {
     const wrap = scrollWrapRef.current;
@@ -567,7 +684,11 @@ export function PdfInspector({
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded, onToggleExpand]);
 
-  const showScrim = hasBbox && (spotlightPulse || spotlightPinned);
+  const showScrim = hasBbox && (spotlightPhase === "in" || spotlightPinned);
+  const scrimTransition =
+    spotlightPhase === "out" && !spotlightPinned
+      ? "transition-opacity duration-[1600ms] ease-in-out"
+      : "transition-opacity duration-500 ease-out";
   const absCurl = Math.abs(curlProgress);
   const peelingForward = curlProgress < 0;
   const rotateYDeg = curlProgress * 124;
@@ -622,9 +743,9 @@ export function PdfInspector({
 
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(MIN_ZOOM, +(z - 0.1).toFixed(2)))}
+                onClick={() => setZoom((z) => Math.max(fitZoom, +(z - 0.1).toFixed(3)))}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                title="Zoom out (min 115%)"
+                title="Zoom out (min 100%)"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
@@ -632,13 +753,13 @@ export function PdfInspector({
                 type="button"
                 onClick={fitWidth}
                 className="cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                title="Fit page width (min 115%)"
+                title="Fit page (100%)"
               >
-                {Math.round(zoom * 100)}%
+                {Math.round((zoom / fitZoom) * 100)}%
               </button>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(MAX_ZOOM, +(z + 0.1).toFixed(2)))}
+                onClick={() => setZoom((z) => Math.min(maxZoom, +(z + 0.1).toFixed(3)))}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 title="Zoom in (Mouse Wheel at cursor)"
               >
@@ -648,7 +769,7 @@ export function PdfInspector({
                 type="button"
                 onClick={fitWidth}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                title="Fit width"
+                title="Fit page"
               >
                 <Scan className="h-3.5 w-3.5" />
               </button>
@@ -698,7 +819,7 @@ export function PdfInspector({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        className="pdf-turn-stage relative flex flex-1 cursor-grab select-none items-start overflow-auto bg-[#03030a]/60 p-5 active:cursor-grabbing"
+        className="pdf-turn-stage relative flex flex-1 cursor-grab select-none items-start overflow-auto bg-[#03030a]/60 p-2.5 active:cursor-grabbing"
       >
         {!paperId ? (
           <div className="m-auto max-w-xs text-center">
@@ -770,10 +891,10 @@ export function PdfInspector({
                 />
               )}
 
-              {/* 1. Temporary 2.4s Auto-Fading Dark Spotlight Vignette */}
+              {/* 1. Two-Speed Spotlight Vignette (smooth fade-in -> gradual fade-out) */}
               {hasBbox && (
                 <svg
-                  className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-700 ease-out ${
+                  className={`pointer-events-none absolute inset-0 h-full w-full ${scrimTransition} ${
                     showScrim ? "opacity-100" : "opacity-0"
                   }`}
                   viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
@@ -806,10 +927,10 @@ export function PdfInspector({
                 </svg>
               )}
 
-              {/* 2. Persistent Clean NON-THERMAL Academic Paper Highlight BBox Frame */}
-              {hasBbox && (
+              {/* 2. Persistent Clean NON-THERMAL Academic Paper Highlight BBox Frame (gated on spark landing) */}
+              {bboxVisible && (
                 <svg
-                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  className="pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-300 ease-out"
                   viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
                 >
                   {spotlightRects.map((r, i) => {

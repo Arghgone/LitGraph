@@ -103,8 +103,10 @@ export default function LitgraphWorkbench() {
   const [pdfOpen, setPdfOpen] = useState(false);
   const [pdfExpanded, setPdfExpanded] = useState(false);
   const [pdfTarget, setPdfTarget] = useState<ActivePdfTarget | null>(null);
+  const [pendingSpark, setPendingSpark] = useState<CitationSparkFlight | null>(null);
   const [sparkFlight, setSparkFlight] = useState<CitationSparkFlight | null>(null);
   const [sparkLandedId, setSparkLandedId] = useState(0);
+  const pendingSparkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [tuning, setTuning] = useState<RetrievalTuning>({
     topK: 6,
@@ -484,7 +486,21 @@ export default function LitgraphWorkbench() {
     [messages, status, tuning]
   );
 
-  // Citation Click -> Launch Spark -> Open PDF -> Auto-Fade Spotlight -> Persistent Non-Thermal BBox
+  const handleTargetReady = useCallback((triggerId: number) => {
+    if (pendingSparkTimerRef.current) {
+      clearTimeout(pendingSparkTimerRef.current);
+      pendingSparkTimerRef.current = null;
+    }
+    setPendingSpark((cur) => {
+      if (cur && cur.id === triggerId) {
+        setSparkFlight(cur);
+        return null;
+      }
+      return cur;
+    });
+  }, []);
+
+  // Citation Click -> Open PDF & Locate -> Target Ready -> Spark Flies & Lands -> BBox + Spotlight
   const handleCitationClick = useCallback(
     async (
       rawPaperId: string,
@@ -502,13 +518,22 @@ export default function LitgraphWorkbench() {
         cleaned;
 
       const flightId = Date.now();
-      setSparkFlight({
+      if (pendingSparkTimerRef.current) {
+        clearTimeout(pendingSparkTimerRef.current);
+        pendingSparkTimerRef.current = null;
+      }
+      setSparkLandedId(0);
+      setSparkFlight(null);
+      setPendingSpark({
         id: flightId,
         fromX: fromRect.left + fromRect.width * 0.5,
         fromY: fromRect.top + fromRect.height * 0.5,
         paperId: exactCorpusMatch,
         page,
       });
+      pendingSparkTimerRef.current = setTimeout(() => {
+        handleTargetReady(flightId);
+      }, 900);
 
       setViewMode("workbench");
       setPdfOpen(true);
@@ -530,6 +555,7 @@ export default function LitgraphWorkbench() {
         bbox: fallbackRec?.bbox?.length === 4 ? fallbackRec.bbox : null,
         snippet: quote ?? fallbackRec?.text?.slice(0, 160),
         spotlightTriggerId: flightId,
+        locateDone: false,
       });
 
       try {
@@ -551,12 +577,15 @@ export default function LitgraphWorkbench() {
           matchScore: loc.match_score,
           snippet: quote,
           spotlightTriggerId: flightId,
+          locateDone: true,
         });
       } catch {
-        /* Fallback chunk bbox & target page remain active */
+        setPdfTarget((prev) =>
+          prev && prev.spotlightTriggerId === flightId ? { ...prev, locateDone: true } : prev
+        );
       }
     },
-    [corpus, messages]
+    [corpus, messages, handleTargetReady]
   );
 
   const handleSwitchWorkspace = async (id: string) => {
@@ -935,6 +964,7 @@ export default function LitgraphWorkbench() {
                           // Keep highlightPage, bbox & subBboxesNorm intact so turning back always restores BBox!
                           setPdfTarget((prev) => (prev ? { ...prev, page: pg } : prev))
                         }
+                        onTargetReady={handleTargetReady}
                         onClose={() => {
                           setPdfExpanded(false);
                           setPdfOpen(false);
