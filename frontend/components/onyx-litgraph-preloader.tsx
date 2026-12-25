@@ -319,7 +319,7 @@ const OGP_CSS = `
   opacity: var(--orb-opacity);
   transition:
     transform 860ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 620ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ogp-cam {
@@ -438,7 +438,7 @@ const OGP_CSS = `
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(48% + var(--ogp-r) + var(--ogp-t) * 0.55 + 18px);
+  top: max(28px, calc(48% - var(--ogp-r) - var(--ogp-t) * 0.55 - 38px));
   z-index: 6;
   text-align: center;
   pointer-events: none;
@@ -468,6 +468,8 @@ const OGP_CSS = `
   opacity: calc(0.32 + var(--ogp-lit) * 0.68);
   box-shadow: 0 0 calc(var(--ogp-lit) * 14px) rgba(148, 156, 254, calc(var(--ogp-lit) * 0.35));
   transition: opacity 320ms ease, box-shadow 320ms ease;
+  animation: ogp-rack 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  animation-delay: calc(80ms + var(--i) * 115ms);
 }
 .ogp-fixed[data-phase="unify"] .ogp-tile-tag,
 .ogp-fixed[data-phase="reveal"] .ogp-tile-tag,
@@ -770,8 +772,8 @@ export function OnyxLitgraphPreloader({
       return () => clearTimeout(t);
     }
     if (phase === "handoff") {
-      // Crossfade the preloader orb cleanly ONLY after it arrives at the workbench orb coordinates
-      const tFade = setTimeout(() => setOrbDissolve(true), HANDOFF_MS - 260);
+      // Crossfade the preloader orb over the final 220ms right on top of the mounted workbench orb
+      const tFade = setTimeout(() => setOrbDissolve(true), HANDOFF_MS - 220);
       const tDone = setTimeout(() => {
         setPhase("done");
         onCompleteRef.current?.();

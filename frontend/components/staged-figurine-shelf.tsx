@@ -174,7 +174,14 @@ export function StagedFigurineShelf({
                 <button
                   type="button"
                   onClick={handleIngestClick}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#4949fe] via-[#7c6cff] to-[#fe5f14] px-4 py-1.5 text-xs font-medium text-white shadow-[0_6px_24px_rgba(73,73,254,0.35)] transition-transform hover:scale-[1.02] active:scale-[0.98]"
+                  className={(() => {
+                    const nNew = forceParse
+                      ? files.length
+                      : files.filter((f) => !indexedNames.has(f.name.toLowerCase())).length;
+                    return nNew === 0
+                      ? "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#949cfe]/35 bg-[#4949fe]/15 px-4 py-1.5 text-xs font-medium text-[#cedffc] transition-colors hover:bg-[#4949fe]/25"
+                      : "inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#f1f0ff] px-4 py-1.5 text-xs font-medium text-[#050410] shadow-[0_4px_18px_rgba(241,240,255,0.16)] transition-all hover:bg-white active:scale-[0.98]";
+                  })()}
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
                   {(() => { const nNew = forceParse ? files.length : files.filter((f) => !indexedNames.has(f.name.toLowerCase())).length; return nNew === 0 ? "All Indexed ✓" : `Parse & Ingest (${nNew})`; })()}
@@ -187,10 +194,10 @@ export function StagedFigurineShelf({
                     type="checkbox"
                     checked={deepScientific}
                     onChange={(e) => setDeepScientific(e.target.checked)}
-                    className="accent-[#fe5f14]"
+                    className="accent-[#4949fe]"
                   />
                   <span className="flex items-center gap-1">
-                    <Flame className="h-2.5 w-2.5 text-[#fe5f14]" /> Formula Hybrid
+                    <Flame className="h-2.5 w-2.5 text-[#949cfe]" /> Formula Hybrid
                   </span>
                 </label>
                 <label className="flex cursor-pointer select-none items-center gap-1">

@@ -4,13 +4,16 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   ChevronLeft,
   ChevronRight,
+  Copy,
   Eye,
   EyeOff,
   FileText,
+  Hand,
   Maximize2,
   Minimize2,
   Scan,
   Sparkles,
+  Type,
   X,
   ZoomIn,
   ZoomOut,
@@ -21,9 +24,13 @@ import type { ActivePdfTarget } from "@/lib/ui-types";
 
 export interface PdfInspectorProps {
   target: ActivePdfTarget | null;
+  openTabs?: ActivePdfTarget[];
   sparkLandedId: number;
   expanded: boolean;
   onToggleExpand: () => void;
+  onSelectTab?: (paperId: string) => void;
+  onCloseTab?: (paperId: string) => void;
+  onAskFromSelection?: (formattedQuote: string) => void;
   onPageChange: (page: number) => void;
   onTargetReady?: (triggerId: number) => void;
   onClose: () => void;
@@ -41,8 +48,19 @@ interface RenderTaskLike {
   cancel: () => void;
 }
 
+interface PdfTextSpanItem {
+  str: string;
+  left: number;
+  top: number;
+  fontSize: number;
+  width: number;
+}
+
 interface PdfPageLike {
-  getViewport: (opts: { scale: number }) => { width: number; height: number };
+  getViewport: (opts: { scale: number }) => { width: number; height: number; transform: number[] };
+  getTextContent: () => Promise<{
+    items: Array<{ str?: string; transform?: number[]; width?: number; height?: number }>;
+  }>;
   render: (opts: {
     canvasContext: CanvasRenderingContext2D;
     viewport: { width: number; height: number };
@@ -88,9 +106,13 @@ function mergeContiguousRects(rects: NormRect[]): NormRect[] {
 
 export function PdfInspector({
   target,
+  openTabs = [],
   sparkLandedId,
   expanded,
   onToggleExpand,
+  onSelectTab,
+  onCloseTab,
+  onAskFromSelection,
   onPageChange,
   onTargetReady,
   onClose,
@@ -126,7 +148,30 @@ export function PdfInspector({
 
   const [spotlightPhase, setSpotlightPhase] = useState<"idle" | "in" | "out">("idle");
   const [spotlightPinned, setSpotlightPinned] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [altHeld, setAltHeld] = useState(false);
+  const [textItems, setTextItems] = useState<PdfTextSpanItem[]>([]);
+  const [pdfSel, setPdfSel] = useState<{ text: string; x: number; y: number } | null>(null);
   const readyFiredRef = useRef(0);
+  const textSelectActive = selectMode || altHeld;
+
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (e.key === "Alt") setAltHeld(true);
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === "Alt") setAltHeld(false);
+    };
+    const onBlur = () => setAltHeld(false);
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
 
   const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [renderedPageKey, setRenderedPageKey] = useState<string>("");
@@ -411,6 +456,33 @@ export function PdfInspector({
         setRenderedZoom(debouncedZoom);
         setRenderedPageKey(String(paperId) + ":" + String(page));
 
+        // Extract transparent aligned text layer for Select & Ask in Chat
+        try {
+          const pdfjs = await import("pdfjs-dist");
+          const safePage = Math.max(1, Math.min(doc.numPages, page));
+          const pdfPage = await doc.getPage(safePage);
+          const cssVp = pdfPage.getViewport({ scale: debouncedZoom });
+          const tc = await pdfPage.getTextContent();
+          if (!cancelled) {
+            const nextItems: PdfTextSpanItem[] = [];
+            for (const item of tc.items) {
+              if (!item.str || !item.transform) continue;
+              const tx = pdfjs.Util.transform(cssVp.transform, item.transform);
+              const fontSize = Math.max(6, Math.hypot(tx[2], tx[3]) || (item.height ?? 10) * debouncedZoom);
+              nextItems.push({
+                str: item.str,
+                left: tx[4],
+                top: tx[5] - fontSize,
+                fontSize,
+                width: (item.width ?? 0) * debouncedZoom,
+              });
+            }
+            setTextItems(nextItems);
+          }
+        } catch {
+          if (!cancelled) setTextItems([]);
+        }
+
         const under = underCanvasRef.current;
         if (under && page < numPages) {
           renderPageToCanvas(doc, page + 1, under, debouncedZoom, "under").catch(() => {});
@@ -503,7 +575,7 @@ export function PdfInspector({
   }, [fitZoom]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || animatingTurn) return;
+    if (e.button !== 0 || animatingTurn || textSelectActive) return;
     const wrap = scrollWrapRef.current;
     dragRef.current = {
       active: true,
@@ -734,6 +806,44 @@ export function PdfInspector({
       data-pdf-pane-anchor="true"
       className="flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] backdrop-blur-xl"
     >
+      {/* Opened PDF Tabs Strip */}
+      {openTabs.length > 0 && (
+        <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[#070616]/80 px-2 pt-1">
+          {openTabs.map((tab) => {
+            const isActive = paperId?.toLowerCase() === tab.paperId.toLowerCase();
+            const shortName = tab.paperId.replace(/\.pdf$/i, "");
+            return (
+              <div
+                key={tab.paperId}
+                onClick={() => onSelectTab?.(tab.paperId)}
+                className={`group flex max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
+                  isActive
+                    ? "border-[#949cfe] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-secondary)]"
+                }`}
+                title={`${tab.paperId} · Page ${tab.page}`}
+              >
+                <span className="truncate">{shortName}</span>
+                <span className="shrink-0 text-[10px] opacity-70">p.{tab.page}</span>
+                {onCloseTab && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseTab(tab.paperId);
+                    }}
+                    className="ml-0.5 rounded p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100"
+                    title="Close tab"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Toolbar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -809,6 +919,24 @@ export function PdfInspector({
                 <Scan className="h-3.5 w-3.5" />
               </button>
 
+              <div className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode((s) => !s);
+                  setPdfSel(null);
+                }}
+                className={`cursor-pointer rounded-md p-1 transition-colors ${
+                  textSelectActive
+                    ? "bg-[#4949fe]/25 text-[#cedffc]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                }`}
+                title={textSelectActive ? "Text Select mode (switch to Hand/Pan)" : "Hand mode (switch to Text Select, or hold Alt)"}
+              >
+                {textSelectActive ? <Type className="h-3.5 w-3.5" /> : <Hand className="h-3.5 w-3.5" />}
+              </button>
+
               {hasBbox && (
                 <button
                   type="button"
@@ -847,14 +975,77 @@ export function PdfInspector({
         </div>
       </div>
 
+      {/* PDF Text Selection Floating Pill */}
+      {pdfSel && (
+        <div
+          style={{ left: pdfSel.x, top: pdfSel.y }}
+          onMouseDown={(e) => e.preventDefault()}
+          className="fixed z-[85] flex -translate-x-1/2 -translate-y-full items-center gap-1 rounded-full border border-[#949cfe]/45 bg-[#0b0a1b]/95 px-2 py-1 font-mono text-[11px] text-[#f1f0ff] shadow-[0_8px_24px_rgba(5,4,16,0.65)] backdrop-blur-xl"
+        >
+          {onAskFromSelection && (
+            <button
+              type="button"
+              onClick={() => {
+                onAskFromSelection(`Regarding [${paperId}, Page ${page}]: "${pdfSel.text}"\n\n`);
+                window.getSelection()?.removeAllRanges();
+                setPdfSel(null);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 hover:bg-white/10"
+            >
+              <Sparkles className="h-3 w-3 text-[#949cfe]" />
+              Ask in chat
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(pdfSel.text).catch(() => {});
+              window.getSelection()?.removeAllRanges();
+              setPdfSel(null);
+            }}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[var(--text-secondary)] hover:bg-white/10 hover:text-white"
+          >
+            <Copy className="h-3 w-3" />
+            Copy
+          </button>
+        </div>
+      )}
+
       {/* PDF Stage */}
       <div
         ref={scrollWrapRef}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
+        onPointerUp={(e) => {
+          onPointerUp(e);
+          if (!textSelectActive) {
+            if (pdfSel) setPdfSel(null);
+            return;
+          }
+          const sel = window.getSelection();
+          if (!sel || sel.isCollapsed) {
+            setPdfSel(null);
+            return;
+          }
+          const txt = sel.toString().trim();
+          if (txt.length < 4) {
+            setPdfSel(null);
+            return;
+          }
+          const rect = sel.getRangeAt(0).getBoundingClientRect();
+          setPdfSel({
+            text: txt,
+            x: Math.max(90, Math.min(window.innerWidth - 90, rect.left + rect.width * 0.5)),
+            y: Math.max(40, rect.top - 10),
+          });
+        }}
         onPointerCancel={onPointerUp}
-        className="pdf-turn-stage relative flex flex-1 cursor-grab select-none items-start overflow-auto bg-[#03030a]/60 p-2.5 active:cursor-grabbing"
+        onScroll={() => {
+          if (pdfSel) setPdfSel(null);
+        }}
+        className={`pdf-turn-stage relative flex flex-1 overflow-auto bg-[#03030a]/60 p-2.5 ${
+          textSelectActive ? "cursor-text select-text" : "cursor-grab select-none active:cursor-grabbing"
+        }`}
       >
         {!paperId ? (
           <div className="m-auto max-w-xs text-center">
@@ -1018,6 +1209,35 @@ export function PdfInspector({
                   }}
                   className="pointer-events-none absolute"
                 />
+              )}
+
+              {/* Aligned Transparent PDF Text Selection Layer */}
+              {textItems.length > 0 && (
+                <div
+                  className={`absolute inset-0 overflow-hidden ${
+                    textSelectActive
+                      ? "pointer-events-auto cursor-text select-text"
+                      : "pointer-events-none select-none"
+                  }`}
+                >
+                  {textItems.map((it, idx) => (
+                    <span
+                      key={idx}
+                      style={{
+                        position: "absolute",
+                        left: it.left * liveScale,
+                        top: it.top * liveScale,
+                        fontSize: it.fontSize * liveScale,
+                        width: it.width > 0 ? it.width * liveScale : undefined,
+                        lineHeight: 1,
+                        whiteSpace: "pre",
+                        color: "transparent",
+                      }}
+                    >
+                      {it.str}
+                    </span>
+                  ))}
+                </div>
               )}
             </div>
           </div>

@@ -7,7 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Network, Sparkles, Square } from "lucide-react";
+import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Network, Pencil, Sparkles, Square } from "lucide-react";
 
 import { exportAudit, type EvidenceRecord } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
@@ -46,6 +46,9 @@ export interface ChatPanelProps {
   onSend: (query: string) => void;
   onStop: () => void;
   onWakeLlm?: () => void;
+  draftQuote?: { id: number; text: string } | null;
+  onAskFromSelection?: (formattedQuote: string) => void;
+  onEditLastPrompt?: (userMsgId: string, updatedQuery: string) => void;
   onCitationClick: (
     paperId: string,
     page: number,
@@ -320,6 +323,9 @@ export function ChatPanel({
   onSend,
   onStop,
   onWakeLlm,
+  draftQuote = null,
+  onAskFromSelection,
+  onEditLastPrompt,
   onCitationClick,
 }: ChatPanelProps) {
   const [input, setInput] = useState("");
@@ -327,6 +333,9 @@ export function ChatPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [auditingId, setAuditingId] = useState<string | null>(null);
   const [waking, setWaking] = useState(false);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [selPopup, setSelPopup] = useState<{ text: string; x: number; y: number } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -348,6 +357,24 @@ export function ChatPanel({
   useEffect(() => {
     if (llmActive) setWaking(false);
   }, [llmActive]);
+
+  // Insert quoted selection text into composer and focus at end
+  useEffect(() => {
+    if (!draftQuote?.text) return;
+    setInput((prev) => {
+      const sep = prev && !prev.endsWith("\n") ? "\n" : "";
+      const next = `${prev}${sep}${draftQuote.text}`;
+      inputRef.current = next;
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    });
+  }, [draftQuote?.id, draftQuote?.text]);
 
   useEffect(() => {
     const iv = setInterval(() => {
@@ -618,6 +645,37 @@ export function ChatPanel({
         : PLACEHOLDERS[placeholderIdx];
 
   const preloaderCovering = bootPhase !== "done";
+  const showHeroOrb = bootPhase === "handoff" || bootPhase === "done";
+
+  const handleThreadMouseUp = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      setSelPopup(null);
+      return;
+    }
+    const text = sel.toString().trim();
+    if (text.length < 4) {
+      setSelPopup(null);
+      return;
+    }
+    const anchor = sel.anchorNode;
+    const el = anchor instanceof HTMLElement ? anchor : anchor?.parentElement;
+    if (!el || !el.closest('[data-assistant-prose="true"]')) {
+      setSelPopup(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (rect.width < 4 && rect.height < 4) {
+      setSelPopup(null);
+      return;
+    }
+    setSelPopup({
+      text,
+      x: Math.max(80, Math.min(window.innerWidth - 80, rect.left + rect.width * 0.5)),
+      y: Math.max(40, rect.top - 10),
+    });
+  }, []);
 
   return (
     <section
@@ -631,8 +689,36 @@ export function ChatPanel({
         onSelectMessage={jumpToMessage}
       />
 
+      {/* Floating glass pill for assistant prose selection */}
+      <AnimatePresence>
+        {selPopup && onAskFromSelection && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 4, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 3, scale: 0.96 }}
+            transition={{ duration: 0.14 }}
+            style={{ left: selPopup.x, top: selPopup.y }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onAskFromSelection(`Regarding: "${selPopup.text}"\n\n`);
+              window.getSelection()?.removeAllRanges();
+              setSelPopup(null);
+            }}
+            className="fixed z-[85] inline-flex -translate-x-1/2 -translate-y-full cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/45 bg-[#0b0a1b]/95 px-3 py-1.5 font-mono text-[11px] text-[#f1f0ff] shadow-[0_8px_24px_rgba(5,4,16,0.65)] backdrop-blur-xl transition-colors hover:border-[#cedffc] hover:bg-[#1a1838]"
+          >
+            <Sparkles className="h-3 w-3 text-[#949cfe]" />
+            <span>Ask in chat</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+
       <div
         ref={scrollRef}
+        onMouseUp={handleThreadMouseUp}
+        onScroll={() => {
+          if (selPopup) setSelPopup(null);
+        }}
         className={`relative flex-1 overflow-y-auto px-5 pb-6 pt-5 sm:px-10 ${
           messages.length > 0 ? "chat-scroll-mask" : ""
         }`}
@@ -642,11 +728,8 @@ export function ChatPanel({
             hideEmptyState ? null : (
               <motion.div
                 key="empty-hero"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{
-                  opacity: preloaderCovering ? 0 : 1,
-                  y: preloaderCovering ? 10 : 0,
-                }}
+                initial={{ opacity: 1, y: 0 }}
+                animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -18, scale: 0.96, position: "absolute", pointerEvents: "none" }}
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="inset-0 mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-3 text-center"
@@ -657,10 +740,13 @@ export function ChatPanel({
                   data-workbench-hero-orb="true"
                   className="flex h-[144px] w-[144px] items-center justify-center"
                 >
-                  {!preloaderCovering && <ThermalOrb size={144} active={isStreaming} />}
+                  {showHeroOrb && <ThermalOrb size={144} active={isStreaming} />}
                 </motion.div>
 
-                <div className="space-y-1.5">
+                <div
+                  className="space-y-1.5 transition-opacity duration-300"
+                  style={{ opacity: preloaderCovering ? 0 : 1 }}
+                >
                   <h1 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
                     LitGraph Workbench
                   </h1>
@@ -708,22 +794,88 @@ export function ChatPanel({
             >
               {(() => {
                 let lastAssistantIdx = -1;
+                let lastUserIdx = -1;
                 for (let i = messages.length - 1; i >= 0; i--) {
-                  if (messages[i].role === "assistant") {
+                  if (lastAssistantIdx < 0 && messages[i].role === "assistant") {
                     lastAssistantIdx = i;
-                    break;
                   }
+                  if (lastUserIdx < 0 && messages[i].role === "user") {
+                    lastUserIdx = i;
+                  }
+                  if (lastAssistantIdx >= 0 && lastUserIdx >= 0) break;
                 }
                 return messages.map((m, idx) => {
                 if (m.role === "user") {
+                  const canEdit = idx === lastUserIdx && !isStreaming && Boolean(onEditLastPrompt);
+                  const isEditing = editingMsgId === m.id;
                   return (
-                    <div key={m.id} data-chat-msg-id={m.id} className="flex justify-end">
-                      <div
-                        data-user-bubble-id={m.id}
-                        className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-sm will-change-transform"
-                      >
-                        {m.content}
-                      </div>
+                    <div key={m.id} data-chat-msg-id={m.id} className="group flex items-start justify-end gap-1.5">
+                      {canEdit && !isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMsgId(m.id);
+                            setEditDraft(m.content);
+                          }}
+                          title="Edit & resend prompt"
+                          className="mt-2 cursor-pointer rounded-md p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] group-hover:opacity-100"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {isEditing ? (
+                        <div className="w-full max-w-[82%] rounded-2xl rounded-br-md border border-[#949cfe]/55 bg-[var(--bg-elevated)] p-3 shadow-sm">
+                          <textarea
+                            autoFocus
+                            value={editDraft}
+                            onChange={(e) => setEditDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                e.preventDefault();
+                                setEditingMsgId(null);
+                              } else if (e.key === "Enter" && !e.shiftKey) {
+                                e.preventDefault();
+                                const trimmed = editDraft.trim();
+                                if (trimmed) {
+                                  setEditingMsgId(null);
+                                  onEditLastPrompt?.(m.id, trimmed);
+                                }
+                              }
+                            }}
+                            rows={Math.min(6, Math.max(2, editDraft.split("\n").length))}
+                            className="w-full resize-none bg-transparent text-[14.5px] leading-relaxed text-[var(--text-primary)] focus:outline-none"
+                          />
+                          <div className="mt-2 flex items-center justify-end gap-2 font-mono text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => setEditingMsgId(null)}
+                              className="cursor-pointer rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const trimmed = editDraft.trim();
+                                if (trimmed) {
+                                  setEditingMsgId(null);
+                                  onEditLastPrompt?.(m.id, trimmed);
+                                }
+                              }}
+                              className="cursor-pointer rounded-md bg-[#f1f0ff] px-2.5 py-1 font-medium text-[#050410] hover:bg-white"
+                            >
+                              Save &amp; Resend
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          data-user-bubble-id={m.id}
+                          className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-sm will-change-transform"
+                        >
+                          {m.content}
+                        </div>
+                      )}
                     </div>
                   );
                 }
@@ -789,14 +941,16 @@ export function ChatPanel({
                     )}
 
                     {m.content && (
-                      <MemoizedAssistantMarkdown
-                        content={m.content}
-                        isStreaming={Boolean(m.isStreaming)}
-                        records={m.records}
-                        activePdfPaperId={activePdfPaperId}
-                        activePdfPage={activePdfPage}
-                        onCitationClick={onCitationClick}
-                      />
+                      <div data-assistant-prose="true">
+                        <MemoizedAssistantMarkdown
+                          content={m.content}
+                          isStreaming={Boolean(m.isStreaming)}
+                          records={m.records}
+                          activePdfPaperId={activePdfPaperId}
+                          activePdfPage={activePdfPage}
+                          onCitationClick={onCitationClick}
+                        />
+                      </div>
                     )}
 
                     {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions) */}

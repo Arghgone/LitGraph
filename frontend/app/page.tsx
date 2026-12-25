@@ -104,6 +104,8 @@ export default function LitgraphWorkbench() {
   const [pdfOpen, setPdfOpen] = useState(false);
   const [pdfExpanded, setPdfExpanded] = useState(false);
   const [pdfTarget, setPdfTarget] = useState<ActivePdfTarget | null>(null);
+  const [openPdfTabs, setOpenPdfTabs] = useState<ActivePdfTarget[]>([]);
+  const [draftQuote, setDraftQuote] = useState<{ id: number; text: string } | null>(null);
   const [pendingSpark, setPendingSpark] = useState<CitationSparkFlight | null>(null);
   const [sparkFlight, setSparkFlight] = useState<CitationSparkFlight | null>(null);
   const [sparkLandedId, setSparkLandedId] = useState(0);
@@ -401,24 +403,79 @@ export default function LitgraphWorkbench() {
     };
   }, [stageIncomingFiles]);
 
+  const upsertPdfTab = useCallback((nextTarget: ActivePdfTarget) => {
+    setOpenPdfTabs((prev) => {
+      const idx = prev.findIndex(
+        (t) => t.paperId.toLowerCase() === nextTarget.paperId.toLowerCase()
+      );
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = { ...copy[idx], ...nextTarget };
+        return copy;
+      }
+      const next = [...prev, nextTarget];
+      return next.length > 6 ? next.slice(next.length - 6) : next;
+    });
+  }, []);
+
+  const handleSelectPdfTab = useCallback(
+    (paperId: string) => {
+      const found = openPdfTabs.find((t) => t.paperId.toLowerCase() === paperId.toLowerCase());
+      if (found) {
+        setViewMode("workbench");
+        setPdfOpen(true);
+        setPdfTarget(found);
+      }
+    },
+    [openPdfTabs]
+  );
+
+  const handleClosePdfTab = useCallback(
+    (paperId: string) => {
+      setOpenPdfTabs((prev) => {
+        const idx = prev.findIndex((t) => t.paperId.toLowerCase() === paperId.toLowerCase());
+        if (idx < 0) return prev;
+        const next = prev.filter((_, i) => i !== idx);
+        if (pdfTarget && pdfTarget.paperId.toLowerCase() === paperId.toLowerCase()) {
+          const fallback = next[Math.min(idx, next.length - 1)] ?? null;
+          setPdfTarget(fallback);
+          if (!fallback) {
+            setPdfExpanded(false);
+            setPdfOpen(false);
+          }
+        }
+        return next;
+      });
+    },
+    [pdfTarget]
+  );
+
+  const handleAskFromSelection = useCallback((formattedQuote: string) => {
+    setDraftQuote({ id: Date.now(), text: formattedQuote });
+  }, []);
+
   const handleSend = useCallback(
-    async (query: string) => {
+    async (query: string, historyOverride?: ChatMessage[]) => {
       chatAbortRef.current?.abort();
       const ctrl = new AbortController();
       chatAbortRef.current = ctrl;
 
       const userId = `u-${Date.now()}`;
       const asstId = `a-${Date.now() + 1}`;
-      const history = messages
+      const baseMessages = historyOverride ?? messages;
+      const history = baseMessages
         .filter((m) => !m.isStreaming && m.content.trim())
         .slice(-16)
         .map((m) => ({ role: m.role, content: m.content }));
 
-      setMessages((prev) => [
-        ...prev.map((m) => (m.followups ? { ...m, followups: undefined } : m)),
-        { id: userId, role: "user", content: query, createdAt: Date.now(), dockedFromComposer: true },
-        { id: asstId, role: "assistant", content: "", createdAt: Date.now(), isStreaming: true, telemetry: {} },
-      ]);
+      setMessages((prev) => {
+        const source = historyOverride ?? prev;
+        return [
+          ...source.map((m) => (m.followups ? { ...m, followups: undefined } : m)),
+          { id: userId, role: "user", content: query, createdAt: Date.now(), dockedFromComposer: true },
+          { id: asstId, role: "assistant", content: "", createdAt: Date.now(), isStreaming: true, telemetry: {} },
+        ];
+      });
       setQueryTelemetry({});
       setIsStreaming(true);
 
@@ -543,6 +600,19 @@ export default function LitgraphWorkbench() {
     });
   }, []);
 
+  const handleEditLastPrompt = useCallback(
+    (userMsgId: string, updatedQuery: string) => {
+      const q = updatedQuery.trim();
+      if (!q) return;
+      chatAbortRef.current?.abort();
+      const idx = messages.findIndex((m) => m.id === userMsgId);
+      if (idx < 0) return;
+      const truncated = messages.slice(0, idx);
+      handleSend(q, truncated);
+    },
+    [messages, handleSend]
+  );
+
   // Citation Click -> Open PDF & Locate -> Target Ready -> Spark Flies & Lands -> BBox + Spotlight
   const handleCitationClick = useCallback(
     async (
@@ -591,7 +661,7 @@ export default function LitgraphWorkbench() {
               r.paper_id.toLowerCase() === exactCorpusMatch.toLowerCase() && r.page_no === page
           );
 
-      setPdfTarget({
+      const initialTarget: ActivePdfTarget = {
         paperId: exactCorpusMatch,
         page,
         highlightPage: page,
@@ -599,7 +669,9 @@ export default function LitgraphWorkbench() {
         snippet: quote ?? fallbackRec?.text?.slice(0, 160),
         spotlightTriggerId: flightId,
         locateDone: false,
-      });
+      };
+      setPdfTarget(initialTarget);
+      upsertPdfTab(initialTarget);
 
       try {
         const loc = await locatePdfSnippet(
@@ -610,7 +682,7 @@ export default function LitgraphWorkbench() {
           { quote: quote ?? undefined }
         );
         const resolvedPage = loc.page_no || page;
-        setPdfTarget({
+        const resolvedTarget: ActivePdfTarget = {
           paperId: exactCorpusMatch,
           page: resolvedPage,
           highlightPage: resolvedPage,
@@ -621,14 +693,16 @@ export default function LitgraphWorkbench() {
           snippet: quote,
           spotlightTriggerId: flightId,
           locateDone: true,
-        });
+        };
+        setPdfTarget(resolvedTarget);
+        upsertPdfTab(resolvedTarget);
       } catch {
         setPdfTarget((prev) =>
           prev && prev.spotlightTriggerId === flightId ? { ...prev, locateDone: true } : prev
         );
       }
     },
-    [corpus, messages, handleTargetReady]
+    [corpus, messages, handleTargetReady, upsertPdfTab]
   );
 
   const handleSwitchWorkspace = async (id: string) => {
@@ -875,13 +949,15 @@ export default function LitgraphWorkbench() {
           onStageFiles={stageIncomingFiles}
           onOpenPaper={(pid) => {
             setViewMode("workbench");
-            setPdfTarget({ paperId: pid, page: 1 });
+            const t: ActivePdfTarget = { paperId: pid, page: 1 };
+            setPdfTarget(t);
+            upsertPdfTab(t);
             setPdfOpen(true);
           }}
           onDeletePaper={async (pid) => {
             try {
               await deletePaper(pid);
-              if (pdfTarget?.paperId === pid) setPdfTarget(null);
+              handleClosePdfTab(pid);
               await refreshAll();
               await refreshGraph();
             } catch {
@@ -978,6 +1054,9 @@ export default function LitgraphWorkbench() {
                   onSend={handleSend}
                   onStop={() => chatAbortRef.current?.abort()}
                   onCitationClick={handleCitationClick}
+                  draftQuote={draftQuote}
+                  onAskFromSelection={handleAskFromSelection}
+                  onEditLastPrompt={handleEditLastPrompt}
                 />
 
                 <AnimatePresence initial={false}>
@@ -999,12 +1078,21 @@ export default function LitgraphWorkbench() {
                     >
                       <PdfInspector
                         target={pdfTarget}
+                        openTabs={openPdfTabs}
                         sparkLandedId={sparkLandedId}
                         expanded={pdfExpanded}
                         onToggleExpand={() => setPdfExpanded((v) => !v)}
+                        onSelectTab={handleSelectPdfTab}
+                        onCloseTab={handleClosePdfTab}
+                        onAskFromSelection={handleAskFromSelection}
                         onPageChange={(pg) =>
                           // Keep highlightPage, bbox & subBboxesNorm intact so turning back always restores BBox!
-                          setPdfTarget((prev) => (prev ? { ...prev, page: pg } : prev))
+                          setPdfTarget((prev) => {
+                            if (!prev) return prev;
+                            const next = { ...prev, page: pg };
+                            upsertPdfTab(next);
+                            return next;
+                          })
                         }
                         onTargetReady={handleTargetReady}
                         onClose={() => {
@@ -1022,8 +1110,10 @@ export default function LitgraphWorkbench() {
                 activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
                 onRefresh={refreshGraph}
                 onOpenInReader={(pid) => {
+                  const t: ActivePdfTarget = { paperId: pid, page: 1 };
                   setViewMode("workbench");
-                  setPdfTarget({ paperId: pid, page: 1 });
+                  setPdfTarget(t);
+                  upsertPdfTab(t);
                   setPdfOpen(true);
                 }}
               />
@@ -1092,7 +1182,9 @@ export default function LitgraphWorkbench() {
         onToggleLlm={handleToggleLlm}
         onOpenPaper={(pid) => {
           setViewMode("workbench");
-          setPdfTarget({ paperId: pid, page: 1 });
+          const t: ActivePdfTarget = { paperId: pid, page: 1 };
+          setPdfTarget(t);
+          upsertPdfTab(t);
           setPdfOpen(true);
         }}
       />
