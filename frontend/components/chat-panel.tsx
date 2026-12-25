@@ -9,7 +9,7 @@ import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Network, Pencil, Sparkles, Square } from "lucide-react";
 
-import { exportAudit, type EvidenceRecord } from "@/lib/api";
+import { exportAudit, type CorpusItem, type EvidenceRecord } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
 import type { ChatMessage } from "@/lib/ui-types";
 import { ThermalOrb } from "@/components/thermal-orb";
@@ -32,6 +32,7 @@ export interface ChatPanelProps {
   messages: ChatMessage[];
   isStreaming: boolean;
   corpusCount: number;
+  corpus?: CorpusItem[];
   bootPhase?: "load" | "unify" | "reveal" | "handoff" | "done";
   activePdfPaperId?: string | null;
   activePdfPage?: number | null;
@@ -309,6 +310,7 @@ export function ChatPanel({
   messages,
   isStreaming,
   corpusCount,
+  corpus = [],
   bootPhase = "done",
   activePdfPaperId = null,
   activePdfPage = null,
@@ -336,6 +338,53 @@ export function ChatPanel({
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [selPopup, setSelPopup] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionStart, setMentionStart] = useState<number>(-1);
+  const [mentionIdx, setMentionIdx] = useState<number>(0);
+
+  const mentionMatches = useMemo(() => {
+    if (mentionQuery === null || corpus.length === 0) return [];
+    const q = mentionQuery.toLowerCase();
+    return corpus
+      .filter((p) => !q || p.paper_id.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [mentionQuery, corpus]);
+
+  const updateMentionState = useCallback((value: string, cursor: number) => {
+    const before = value.slice(0, cursor);
+    const m = /(?:^|\s)@([A-Za-z0-9._-]*)$/.exec(before);
+    if (m) {
+      setMentionQuery(m[1] ?? "");
+      setMentionStart(cursor - (m[1]?.length ?? 0) - 1);
+      setMentionIdx(0);
+    } else {
+      setMentionQuery(null);
+      setMentionStart(-1);
+    }
+  }, []);
+
+  const insertMention = useCallback(
+    (paperId: string) => {
+      const el = textareaRef.current;
+      const cur = inputRef.current;
+      const end = el?.selectionStart ?? cur.length;
+      const start = mentionStart >= 0 ? mentionStart : end;
+      const token = `@${paperId} `;
+      const next = `${cur.slice(0, start)}${token}${cur.slice(end)}`;
+      inputRef.current = next;
+      setInput(next);
+      setMentionQuery(null);
+      setMentionStart(-1);
+      requestAnimationFrame(() => {
+        if (el) {
+          el.focus();
+          const pos = start + token.length;
+          el.setSelectionRange(pos, pos);
+        }
+      });
+    },
+    [mentionStart]
+  );
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -576,6 +625,30 @@ export function ChatPanel({
   }, [voice.listening, voice.stop, submitQuery]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionQuery !== null && mentionMatches.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIdx((i) => (i + 1) % mentionMatches.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIdx((i) => (i - 1 + mentionMatches.length) % mentionMatches.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const chosen = mentionMatches[Math.min(mentionIdx, mentionMatches.length - 1)];
+        if (chosen) insertMention(chosen.paper_id);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionQuery(null);
+        setMentionStart(-1);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       submitQuery();
@@ -1081,7 +1154,32 @@ export function ChatPanel({
       </div>
 
       {/* Bottom Docked / Continuously Airborne Composer Card */}
-      <div className="shrink-0 px-4 pb-4 pt-2 sm:px-8">
+      <div className="relative shrink-0 px-4 pb-4 pt-2 sm:px-8">
+        {/* @paper Quick-Scope Mentions Popover */}
+        {mentionQuery !== null && mentionMatches.length > 0 && !composerDisabled && (
+          <div className="absolute bottom-full left-4 right-4 z-[85] mx-auto mb-1.5 max-w-3xl px-0 sm:left-8 sm:right-8">
+            <div className="w-full max-w-sm overflow-hidden rounded-xl border border-[#949cfe]/35 bg-[#0b0a1b]/95 p-1 shadow-2xl backdrop-blur-xl">
+              {mentionMatches.map((p, i) => (
+                <button
+                  key={p.paper_id}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertMention(p.paper_id)}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs transition-colors ${
+                    i === mentionIdx
+                      ? "bg-[#4949fe]/25 text-[#f1f0ff]"
+                      : "text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span className="truncate">{p.paper_id.replace(/\.pdf$/i, "")}</span>
+                  <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                    {p.chunks}c{p.tables ? ` · ${p.tables}t` : ""}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div
           ref={composerShellRef}
           onClick={() => {
@@ -1165,9 +1263,16 @@ export function ChatPanel({
                       rows={1}
                       value={input}
                       disabled={composerDisabled}
-                      onChange={(e) => setInput(e.target.value)}
+                      onChange={(e) => {
+                        setInput(e.target.value);
+                        updateMentionState(e.target.value, e.target.selectionStart ?? e.target.value.length);
+                      }}
+                      onClick={(e) => {
+                        const t = e.currentTarget;
+                        updateMentionState(t.value, t.selectionStart ?? t.value.length);
+                      }}
                       onKeyDown={handleKeyDown}
-                      aria-label="Ask LitGraph"
+                      aria-label="Ask LitGraph (type @ to scope to a paper)"
                       className="block max-h-[148px] w-full resize-none bg-transparent py-0.5 text-[14px] leading-[1.55] text-[var(--text-primary)] outline-none disabled:cursor-pointer"
                     />
                     {!input && (

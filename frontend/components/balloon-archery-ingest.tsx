@@ -967,6 +967,14 @@ export function BalloonArcheryIngest({
           matched.length === a.paperIds.length &&
           matched.length > 0 &&
           matched.every((m) => m.phase === "delta_skip");
+        const parsedCount = matched.filter((m) => {
+          const ph = m.phase as string;
+          return ph === "parsed" || ph === "ast_build" || ph === "embed_index" || ph === "indexed" || ph === "delta_skip";
+        }).length;
+        const armedCount = matched.filter((m) => {
+          const ph = m.phase as string;
+          return ph === "embed_index" || ph === "indexed" || ph === "delta_skip";
+        }).length;
 
         if (allCached) a.cached = true;
 
@@ -976,7 +984,7 @@ export function BalloonArcheryIngest({
           ingestFinished ||
           st.phase === "llm_restore" ||
           st.phase === "embed_index" ||
-          matched.length >= a.paperIds.length;
+          armedCount >= a.paperIds.length;
 
         if (backendDoneForUnit && a.unlockAt === null) {
           a.unlockAt = elapsedSinceStart + a.armDelay;
@@ -987,6 +995,10 @@ export function BalloonArcheryIngest({
           a.targetFill = 1.0;
         } else if (backendDoneForUnit) {
           a.targetFill = Math.max(a.targetFill, 0.74 + (a.slot % 3) * 0.06);
+        } else if (parsedCount > 0) {
+          // Smooth climb toward 0.90 as real-time per-PDF parsed ticks arrive
+          const frac = parsedCount / a.paperIds.length;
+          a.targetFill = Math.max(a.targetFill, 0.58 + frac * 0.32);
         } else if (matched.length > 0) {
           const frac = matched.length / a.paperIds.length;
           a.targetFill = Math.max(a.targetFill, 0.56 + frac * 0.24);
@@ -1549,11 +1561,27 @@ export function BalloonArcheryIngest({
               setStageVisible(false);
               onComposerDockedChange(llmOnline);
             }}
-            className="fixed right-5 top-5 z-[96] cursor-pointer rounded-full border border-[var(--border-strong)] bg-[#0b0a1b]/85 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[#f1f0ff] backdrop-blur-md hover:border-[#fe5f14]/60"
+            className="fixed right-5 top-5 z-[96] cursor-pointer rounded-full border border-[var(--border-strong)] bg-[#0b0a1b]/85 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[#f1f0ff] backdrop-blur-md hover:border-[#949cfe]/60"
           >
             Skip Drop
           </button>
         )}
+        {ingest.active &&
+          !fadingOut &&
+          (ingest.phase === "llm_restore" ||
+            (ingest.startedAt !== null && Date.now() - ingest.startedAt > 10000)) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (composerShellRef.current) composerShellRef.current.style.transform = "";
+                setStageVisible(false);
+                onComposerDockedChange(true);
+              }}
+              className="fixed right-5 top-5 z-[96] cursor-pointer rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/88 px-3.5 py-1.5 font-mono text-[10.5px] tracking-wider text-[#cedffc] shadow-lg backdrop-blur-md transition-colors hover:border-[#cedffc]/60 hover:bg-[#1a1838]"
+            >
+              Continue in background
+            </button>
+          )}
       </>
     );
   }

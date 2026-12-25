@@ -1194,7 +1194,7 @@ async def ingest_stream(
     if resolved_mode not in {"local", "hybrid", "pymupdf"}:
         raise HTTPException(status_code=400, detail=f"Invalid parser mode: {mode}")
 
-    vram_decision = choose_ingest_vram_tier(resolved_mode)
+    vram_decision = choose_ingest_vram_tier(resolved_mode, file_count=len(saved_paths))
     tier = str(vram_decision["tier"])
     provider_mode = str(vram_decision["provider_mode"])
     gpu_mem_limit = vram_decision["gpu_mem_limit"]

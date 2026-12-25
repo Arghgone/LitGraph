@@ -8,6 +8,7 @@ import {
   FileText,
   FolderKanban,
   Loader2,
+  MessageSquare,
   Pin,
   PinOff,
   Plus,
@@ -20,6 +21,7 @@ import {
 import { Sidebar as AceternitySidebar, SidebarBody } from "@/components/ui/sidebar";
 import { FileUpload } from "@/components/ui/file-upload";
 import type { CorpusItem, StatusResponse, WorkspaceInfo } from "@/lib/api";
+import type { SavedChatThread } from "@/lib/chat-store";
 
 export interface RetrievalTuning {
   topK: number;
@@ -47,6 +49,10 @@ export interface LitgraphSidebarProps {
   clearingCorpus?: boolean;
   onClearCorpus: () => void;
   onNewChat: () => void;
+  threads?: SavedChatThread[];
+  activeThreadId?: string | null;
+  onSelectThread?: (id: string) => void;
+  onDeleteThread?: (id: string) => void;
   onSwitchWorkspace: (id: string) => void;
   onCreateWorkspace: (name: string) => void;
   onDeleteWorkspace: (id: string) => void;
@@ -75,6 +81,10 @@ export function LitgraphSidebar({
   clearingCorpus = false,
   onClearCorpus,
   onNewChat,
+  threads = [],
+  activeThreadId = null,
+  onSelectThread,
+  onDeleteThread,
   onSwitchWorkspace,
   onCreateWorkspace,
   onDeleteWorkspace,
@@ -90,6 +100,7 @@ export function LitgraphSidebar({
   const [uploadKey, setUploadKey] = useState(0);
   const [confirmClear, setConfirmClear] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
+  const [threadsOpen, setThreadsOpen] = useState(true);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -167,6 +178,66 @@ export function LitgraphSidebar({
 
             {effectiveOpen ? (
               <>
+                {/* Saved Workspace Threads (Collapsible) */}
+                {threads.length > 0 && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setThreadsOpen((v) => !v)}
+                      className="flex w-full cursor-pointer items-center justify-between px-1.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <MessageSquare className="h-3 w-3 text-[#949cfe]" />
+                        Threads ({threads.length})
+                      </span>
+                      {threadsOpen ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                    </button>
+                    {threadsOpen && (
+                      <div className="mt-1 max-h-40 space-y-0.5 overflow-y-auto pr-0.5">
+                        {threads.map((th) => {
+                          const isCurrent = th.id === activeThreadId;
+                          const turnCount = th.messages.filter((m) => m.role === "user").length;
+                          return (
+                            <div
+                              key={th.id}
+                              onClick={() => onSelectThread?.(th.id)}
+                              className={`group flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                                isCurrent
+                                  ? "bg-[#4949fe]/18 text-[var(--text-primary)]"
+                                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-medium">{th.title}</div>
+                                <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                                  {turnCount} turn{turnCount === 1 ? "" : "s"}
+                                </div>
+                              </div>
+                              {onDeleteThread && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteThread(th.id);
+                                  }}
+                                  title="Delete thread"
+                                  className="shrink-0 cursor-pointer rounded p-0.5 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-white/10 hover:text-[var(--text-primary)] group-hover:opacity-100"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Workspace Switcher */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
                   <div className="mb-1.5 flex items-center justify-between">

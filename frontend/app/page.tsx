@@ -43,6 +43,13 @@ import {
   type WorkspaceInfo,
 } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
+import {
+  deleteWorkspaceThread,
+  loadWorkspaceThreads,
+  makeThreadTitle,
+  upsertWorkspaceThread,
+  type SavedChatThread,
+} from "@/lib/chat-store";
 import type {
   ActivePdfTarget,
   ChatMessage,
@@ -123,6 +130,8 @@ export default function LitgraphWorkbench() {
   const [windowDragOver, setWindowDragOver] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [threads, setThreads] = useState<SavedChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [backendReady, setBackendReady] = useState(false);
   const [wakingLlm, setWakingLlm] = useState(false);
@@ -224,6 +233,74 @@ export default function LitgraphWorkbench() {
     await startLlm().catch(() => {});
     await refreshAll();
   }, [refreshAll]);
+
+  // Hydrate persistent chat threads whenever activeWorkspace changes
+  useEffect(() => {
+    const loaded = loadWorkspaceThreads(activeWorkspace);
+    setThreads(loaded);
+    if (loaded.length > 0) {
+      setActiveThreadId(loaded[0].id);
+      setMessages(loaded[0].messages);
+    } else {
+      setActiveThreadId(null);
+      setMessages([]);
+    }
+  }, [activeWorkspace]);
+
+  // Auto-save active thread whenever streaming completes or user updates messages
+  useEffect(() => {
+    if (isStreaming || messages.length === 0) return;
+    const hasUser = messages.some((m) => m.role === "user" && m.content.trim());
+    if (!hasUser) return;
+    const tid = activeThreadId ?? `th-${Date.now()}`;
+    if (!activeThreadId) setActiveThreadId(tid);
+    const updated = upsertWorkspaceThread(activeWorkspace, {
+      id: tid,
+      title: makeThreadTitle(messages),
+      updatedAt: Date.now(),
+      messages,
+    });
+    setThreads(updated);
+  }, [messages, isStreaming, activeWorkspace, activeThreadId]);
+
+  const handleNewChat = useCallback(() => {
+    chatAbortRef.current?.abort();
+    setIsStreaming(false);
+    setActiveThreadId(`th-${Date.now()}`);
+    setMessages([]);
+    setQueryTelemetry({});
+  }, []);
+
+  const handleSelectThread = useCallback(
+    (id: string) => {
+      const found = threads.find((t) => t.id === id);
+      if (!found) return;
+      chatAbortRef.current?.abort();
+      setIsStreaming(false);
+      setActiveThreadId(found.id);
+      setMessages(found.messages);
+      setQueryTelemetry({});
+      setViewMode("workbench");
+    },
+    [threads]
+  );
+
+  const handleDeleteThread = useCallback(
+    (id: string) => {
+      const next = deleteWorkspaceThread(activeWorkspace, id);
+      setThreads(next);
+      if (activeThreadId === id) {
+        if (next.length > 0) {
+          setActiveThreadId(next[0].id);
+          setMessages(next[0].messages);
+        } else {
+          setActiveThreadId(null);
+          setMessages([]);
+        }
+      }
+    },
+    [activeWorkspace, activeThreadId]
+  );
 
   // Adaptive status heartbeat: 400ms fast polling during ingest/wake, 4500ms idle
   useEffect(() => {
@@ -966,7 +1043,11 @@ export default function LitgraphWorkbench() {
           }}
           clearingCorpus={clearingCorpus}
           onClearCorpus={handleClearCorpus}
-          onNewChat={() => setMessages([])}
+          onNewChat={handleNewChat}
+          threads={threads}
+          activeThreadId={activeThreadId}
+          onSelectThread={handleSelectThread}
+          onDeleteThread={handleDeleteThread}
           onSwitchWorkspace={handleSwitchWorkspace}
           onCreateWorkspace={handleCreateWorkspace}
           onDeleteWorkspace={handleDeleteWorkspace}
@@ -1039,6 +1120,7 @@ export default function LitgraphWorkbench() {
                   messages={messages}
                   isStreaming={isStreaming}
                   corpusCount={corpus.length}
+                  corpus={corpus}
                   bootPhase={bootPhase}
                   activePdfPaperId={pdfOpen ? pdfTarget?.paperId ?? null : null}
                   activePdfPage={pdfOpen ? pdfTarget?.page ?? null : null}

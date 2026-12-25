@@ -706,8 +706,9 @@ def choose_ingest_vram_tier(
     *,
     min_vram_mb: int | None = None,
     llm_online: bool | None = None,
+    file_count: int = 1,
 ) -> dict[str, object]:
-    """3-tier VRAM lifecycle decision for uploads (keep_llm_cuda / keep_llm_cpu / evict_for_hybrid)."""
+    """3-tier VRAM lifecycle decision for uploads (keep_llm_cuda / keep_llm_cpu / evict_for_hybrid / evict_for_cuda_embed)."""
     if min_vram_mb is None:
         raw_env = os.getenv("LITGRAPH_KEEP_LLM_MIN_VRAM_MB", "750").strip()
         try:
@@ -740,6 +741,12 @@ def choose_ingest_vram_tier(
             tier = "keep_llm_cuda"
             provider_mode = "cuda"
             reason = f"llm_online_free_{free_mb}mb_gte_{min_vram_mb}mb_bucket_{cap_mb}mb"
+        elif file_count >= 4:
+            # Large batch: unload LLM (~3s), embed on CUDA (~2s vs ~67s CPU), reload LLM (~13s)
+            tier = "evict_for_cuda_embed"
+            evict_llm = True
+            provider_mode = "cuda"
+            reason = f"llm_online_free_{free_mb}mb_lt_{min_vram_mb}mb_batch_{file_count}_promote_cuda"
         else:
             tier = "keep_llm_cpu"
             provider_mode = "cpu"

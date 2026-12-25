@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from collections.abc import Callable
@@ -1361,6 +1362,7 @@ def _run_opendataloader(
     do_ocr: bool,
     verbose: bool,
     deep_scientific: bool = False,
+    on_file_ready: Callable[[str], None] | None = None,
 ) -> str:
     with timed_span("parser.import_odl"):
         import opendataloader_pdf
@@ -1495,6 +1497,37 @@ def _run_opendataloader(
         flush=True,
     )
     t_odl = time.perf_counter()
+    stop_watch = threading.Event()
+    watcher: threading.Thread | None = None
+    if on_file_ready is not None and len(pdf_files) > 0:
+        stem_to_name = {p.stem: p.name for p in pdf_files}
+        seen_sizes: dict[str, int] = {}
+        emitted: set[str] = set()
+
+        def _watch_odl_outputs() -> None:
+            while not stop_watch.wait(0.25):
+                for stem, fname in stem_to_name.items():
+                    if fname in emitted:
+                        continue
+                    jf = output_dir / f"{stem}.json"
+                    try:
+                        if not jf.exists():
+                            continue
+                        sz = jf.stat().st_size
+                        if sz > 0 and seen_sizes.get(fname) == sz:
+                            emitted.add(fname)
+                            try:
+                                on_file_ready(fname)
+                            except Exception:
+                                pass
+                        elif sz > 0:
+                            seen_sizes[fname] = sz
+                    except OSError:
+                        pass
+
+        watcher = threading.Thread(target=_watch_odl_outputs, daemon=True, name="odl-watch")
+        watcher.start()
+
     try:
         with timed_span(
             "parser.odl_convert",
@@ -1515,6 +1548,9 @@ def _run_opendataloader(
             )
             odl_meta["wall_ms"] = round((time.perf_counter() - t_odl) * 1000, 1)
     finally:
+        stop_watch.set()
+        if watcher is not None:
+            watcher.join(timeout=1.0)
         if injected:
             if prev_java_opts is None:
                 os.environ.pop("JAVA_TOOL_OPTIONS", None)
@@ -1861,6 +1897,26 @@ def parse_pdfs(
                 "meta": {"mode": expected_parse_mode, "pending": len(pdfs_to_parse), "deep_scientific": deep_scientific},
             },
         )
+        odl_done_count = 0
+        odl_lock = threading.Lock()
+
+        def _on_odl_file_ready(pid: str) -> None:
+            nonlocal odl_done_count
+            with odl_lock:
+                odl_done_count += 1
+                n_done = odl_done_count
+            _emit_parser_event(
+                event_cb,
+                {
+                    "type": "paper_progress",
+                    "paper_id": pid,
+                    "phase": "parsed",
+                    "completed": n_done,
+                    "total": len(pdfs_to_parse),
+                    "stats": {},
+                },
+            )
+
         actual_mode = _run_opendataloader(
             pdfs_to_parse,
             tmp_dir,
@@ -1869,6 +1925,7 @@ def parse_pdfs(
             do_ocr=do_ocr,
             verbose=verbose,
             deep_scientific=deep_scientific,
+            on_file_ready=_on_odl_file_ready,
         )
 
         jobs: list[tuple[str, str, dict[int, float], str, str, str]] = []
