@@ -96,6 +96,7 @@ export function PdfInspector({
   onClose,
 }: PdfInspectorProps) {
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
   const pageWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -156,19 +157,24 @@ export function PdfInspector({
 
   const paperId = target?.paperId ?? null;
   const page = target?.page ?? 1;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
 
-  // Observe scrollWrapRef dimensions for dynamic fitZoom
+  // Observe outer non-scrolling container via offsetWidth/offsetHeight so scrollbars never alter fitZoom
   useEffect(() => {
+    const aside = asideRef.current;
     const el = scrollWrapRef.current;
-    if (!el) return;
+    if (!aside || !el) return;
     const update = () => {
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      setViewportSize((prev) =>
+        Math.abs(prev.w - w) <= 2 && Math.abs(prev.h - h) <= 2 ? prev : { w, h }
+      );
     };
     update();
     const ro = new ResizeObserver(update);
-    ro.observe(el);
+    ro.observe(aside);
     return () => ro.disconnect();
   }, [paperId]);
 
@@ -179,11 +185,16 @@ export function PdfInspector({
   const maxZoom = Math.max(3.0, fitZoom * 3);
   const prevFitZoomRef = useRef(fitZoom);
 
-  // Keep zoom snapped to fitZoom on resize/expand if already fitted or below floor
+  // Only snap zoom to fitZoom when below the new floor or when user was genuinely at 100% fit
   useEffect(() => {
     const prevFit = prevFitZoomRef.current;
+    const curZoom = zoomRef.current;
+    if (curZoom < fitZoom - 0.005) {
+      setZoom(fitZoom);
+    } else if (Math.abs(curZoom - prevFit) < 0.025 && Math.abs(curZoom - fitZoom) > 0.001) {
+      setZoom(fitZoom);
+    }
     prevFitZoomRef.current = fitZoom;
-    setZoom((z) => (Math.abs(z - prevFit) <= 0.03 || z < fitZoom ? fitZoom : z));
   }, [fitZoom, expanded]);
 
   useEffect(() => {
@@ -333,10 +344,12 @@ export function PdfInspector({
         }
         const ptVp = firstPage.getViewport({ scale: 1 });
         const nextPt = { w: ptVp.width, h: ptVp.height };
-        setPagePtSize(nextPt);
+        setPagePtSize((prev) =>
+          Math.abs(prev.w - nextPt.w) > 0.5 || Math.abs(prev.h - nextPt.h) > 0.5 ? nextPt : prev
+        );
         const wrap = scrollWrapRef.current;
-        const wrapW = wrap?.clientWidth ?? 0;
-        const wrapH = wrap?.clientHeight ?? 0;
+        const wrapW = wrap?.offsetWidth ?? 0;
+        const wrapH = wrap?.offsetHeight ?? 0;
         const nextFit = computeFitZoom(wrapW, wrapH, nextPt.w, nextPt.h);
         prevFitZoomRef.current = nextFit;
         setZoom(nextFit);
@@ -373,7 +386,11 @@ export function PdfInspector({
         if (cancelled || !dims) return;
         setError(null);
         setPageDims({ w: dims.w, h: dims.h });
-        setPagePtSize({ w: dims.ptW, h: dims.ptH });
+        setPagePtSize((prev) =>
+          Math.abs(prev.w - dims.ptW) > 0.5 || Math.abs(prev.h - dims.ptH) > 0.5
+            ? { w: dims.ptW, h: dims.ptH }
+            : prev
+        );
         setRenderedZoom(debouncedZoom);
         setRenderedPageKey(String(paperId) + ":" + String(page));
 
@@ -696,6 +713,7 @@ export function PdfInspector({
 
   return (
     <aside
+      ref={asideRef}
       data-pdf-pane-anchor="true"
       className="flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] backdrop-blur-xl"
     >

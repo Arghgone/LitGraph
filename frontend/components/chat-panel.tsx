@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -73,6 +73,240 @@ const STARTER_CHIPS = [
   "Which papers share common references or foundational mechanisms?",
 ];
 
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex];
+
+interface MemoizedAssistantMarkdownProps {
+  content: string;
+  isStreaming: boolean;
+  records?: EvidenceRecord[];
+  activePdfPaperId?: string | null;
+  activePdfPage?: number | null;
+  onCitationClick: (
+    paperId: string,
+    page: number,
+    fromRect: DOMRect,
+    quote?: string,
+    record?: EvidenceRecord
+  ) => void;
+}
+
+const MemoizedAssistantMarkdown = React.memo(
+  function MemoizedAssistantMarkdown({
+    content,
+    isStreaming,
+    records,
+    activePdfPaperId,
+    activePdfPage,
+    onCitationClick,
+  }: MemoizedAssistantMarkdownProps) {
+    // Track whether this instance was ever streamed live so completed messages
+    // never flash or replay unblur animations, while live messages finish cleanly.
+    const everStreamedRef = useRef(isStreaming);
+    if (isStreaming) everStreamedRef.current = true;
+    const [crystalPhase, setCrystalPhase] = useState<"active" | "done">(
+      isStreaming ? "active" : "done"
+    );
+
+    useEffect(() => {
+      if (isStreaming) {
+        setCrystalPhase("active");
+        return;
+      }
+      if (!everStreamedRef.current) return;
+      const t = setTimeout(() => setCrystalPhase("done"), 600);
+      return () => clearTimeout(t);
+    }, [isStreaming]);
+
+    // Stable refs so ReactMarkdown's `components` object never changes identity between tokens
+    const recordsRef = useRef(records);
+    recordsRef.current = records;
+    const activePdfPaperIdRef = useRef(activePdfPaperId);
+    activePdfPaperIdRef.current = activePdfPaperId;
+    const activePdfPageRef = useRef(activePdfPage);
+    activePdfPageRef.current = activePdfPage;
+    const onCitationClickRef = useRef(onCitationClick);
+    onCitationClickRef.current = onCitationClick;
+    const animateRef = useRef(false);
+    animateRef.current = everStreamedRef.current && crystalPhase === "active";
+    const keepSpanRef = useRef(false);
+    keepSpanRef.current = everStreamedRef.current;
+
+    const renderWithCitations = useCallback((children: React.ReactNode): React.ReactNode => {
+      const msgRecords = recordsRef.current;
+      const activePid = activePdfPaperIdRef.current;
+      const activePg = activePdfPageRef.current;
+      const animateWords = animateRef.current;
+      const keepSpan = keepSpanRef.current;
+
+      const isOpen = (pid: string, pg: number) =>
+        Boolean(
+          activePid && activePg === pg && activePid.toLowerCase() === pid.toLowerCase()
+        );
+
+      const renderProseChunk = (slice: string, keyPrefix: string): React.ReactNode => {
+        if (!keepSpan || !slice) return slice;
+        const chunks = slice.match(/\S+\s*|\s+/g);
+        if (!chunks) return slice;
+        return chunks.map((chunk, wi) => (
+          <span
+            key={`${keyPrefix}-w-${wi}`}
+            className={animateWords ? "ink-crystallize" : undefined}
+          >
+            {chunk}
+          </span>
+        ));
+      };
+
+      const walk = (node: React.ReactNode, pathPrefix = "n"): React.ReactNode => {
+        return React.Children.map(node, (child, ci) => {
+          const nodeKey = `${pathPrefix}-${ci}`;
+          if (typeof child === "string") {
+            const cleaned = child.replace(/<paper\s+id=["']([^"']+)["']\s*>/gi, "$1");
+            const re = new RegExp(CITATION_REGEX.source, "gi");
+            const parts: React.ReactNode[] = [];
+            let last = 0;
+            let m: RegExpExecArray | null;
+            let segIdx = 0;
+            while ((m = re.exec(cleaned)) !== null) {
+              if (m.index > last) {
+                parts.push(
+                  renderProseChunk(cleaned.slice(last, m.index), `${nodeKey}-s-${segIdx++}`)
+                );
+              }
+              const { paperId, page } = extractCitationMatch(m);
+              const nearbyQuote = cleaned
+                .slice(Math.max(0, m.index - 120), m.index)
+                .replace(/[*_`#]/g, "")
+                .trim();
+              const matchedRec = msgRecords?.find(
+                (r) =>
+                  cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
+                  r.page_no === page
+              );
+              parts.push(
+                <CitationPill
+                  key={`${paperId}-${page}-${m.index}`}
+                  paperId={paperId}
+                  page={page}
+                  active={isOpen(paperId, page)}
+                  onClick={(pid, pg, rect) =>
+                    onCitationClickRef.current(pid, pg, rect, nearbyQuote, matchedRec)
+                  }
+                />
+              );
+              last = m.index + m[0].length;
+            }
+            if (last < cleaned.length) {
+              parts.push(renderProseChunk(cleaned.slice(last), `${nodeKey}-s-${segIdx++}`));
+            }
+            return parts.length > 0 ? parts : renderProseChunk(cleaned, nodeKey);
+          }
+
+          if (React.isValidElement<{ children?: React.ReactNode }>(child)) {
+            if (child.type === "code" && typeof child.props.children === "string") {
+              const codeStr = child.props.children.trim();
+              const singleRe = new RegExp(CITATION_REGEX.source, "i");
+              const hit = singleRe.exec(codeStr);
+              if (hit && hit[0].length >= codeStr.length - 2) {
+                const { paperId, page } = extractCitationMatch(hit);
+                const matchedRec = msgRecords?.find(
+                  (r) =>
+                    cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
+                    r.page_no === page
+                );
+                return (
+                  <CitationPill
+                    paperId={paperId}
+                    page={page}
+                    active={isOpen(paperId, page)}
+                    onClick={(pid, pg, rect) =>
+                      onCitationClickRef.current(
+                        pid,
+                        pg,
+                        rect,
+                        matchedRec?.text.slice(0, 140),
+                        matchedRec
+                      )
+                    }
+                  />
+                );
+              }
+            }
+            if (child.props.children !== undefined) {
+              return React.cloneElement(child, {}, walk(child.props.children, nodeKey));
+            }
+          }
+          return child;
+        });
+      };
+
+      return walk(children);
+    }, []);
+
+    const markdownComponents = useMemo(
+      () => ({
+        p: ({ children }: { children?: React.ReactNode }) => (
+          <p>{renderWithCitations(children)}</p>
+        ),
+        li: ({ children }: { children?: React.ReactNode }) => (
+          <li>{renderWithCitations(children)}</li>
+        ),
+        td: ({ children }: { children?: React.ReactNode }) => (
+          <td>{renderWithCitations(children)}</td>
+        ),
+        th: ({ children }: { children?: React.ReactNode }) => (
+          <th>{renderWithCitations(children)}</th>
+        ),
+        h1: ({ children }: { children?: React.ReactNode }) => (
+          <h1>{renderWithCitations(children)}</h1>
+        ),
+        h2: ({ children }: { children?: React.ReactNode }) => (
+          <h2>{renderWithCitations(children)}</h2>
+        ),
+        h3: ({ children }: { children?: React.ReactNode }) => (
+          <h3>{renderWithCitations(children)}</h3>
+        ),
+        h4: ({ children }: { children?: React.ReactNode }) => (
+          <h4>{renderWithCitations(children)}</h4>
+        ),
+        blockquote: ({ children }: { children?: React.ReactNode }) => (
+          <blockquote className="border-l-2 border-[#949cfe]/50 pl-3 text-[var(--text-secondary)]">
+            {renderWithCitations(children)}
+          </blockquote>
+        ),
+      }),
+      [renderWithCitations]
+    );
+
+    const formattedMarkdown = useMemo(
+      () => normalizeMarkdownForDisplay(content),
+      [content]
+    );
+
+    return (
+      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-[14.5px] prose-p:leading-[1.74] prose-p:text-[var(--text-primary)] prose-li:text-[14.5px] prose-li:leading-[1.68] prose-headings:font-semibold prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-[13px]">
+        <ReactMarkdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
+          components={markdownComponents}
+        >
+          {formattedMarkdown}
+        </ReactMarkdown>
+        {isStreaming && (
+          <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-gradient-to-t from-[#4949fe] via-[#949cfe] to-[#cedffc] align-baseline" />
+        )}
+      </div>
+    );
+  },
+  (prev, next) =>
+    prev.content === next.content &&
+    prev.isStreaming === next.isStreaming &&
+    prev.records === next.records &&
+    prev.activePdfPaperId === next.activePdfPaperId &&
+    prev.activePdfPage === next.activePdfPage
+);
+
 export function ChatPanel({
   messages,
   isStreaming,
@@ -111,7 +345,6 @@ export function ChatPanel({
     rect: { left: number; top: number; width: number };
   } | null>(null);
   const flownIdsRef = useRef<Set<string>>(new Set());
-  const streamedMsgIdsRef = useRef<Set<string>>(new Set());
 
   const composerDisabled = isStreaming || !composerDocked || composerAirborne || composerStandby;
   const voice = useGlyphVoiceDictation(input, setInput, composerDisabled);
@@ -357,106 +590,6 @@ export function ChatPanel({
     [activePdfPaperId, activePdfPage]
   );
 
-  const renderWithCitations = useCallback(
-    (
-      children: React.ReactNode,
-      msgRecords?: EvidenceRecord[],
-      animateWords = false
-    ): React.ReactNode => {
-      const renderProseChunk = (slice: string, keyPrefix: string): React.ReactNode => {
-        if (!animateWords || !slice) return slice;
-        const chunks = slice.match(/\S+\s*|\s+/g);
-        if (!chunks) return slice;
-        return chunks.map((chunk, wi) => (
-          <span key={`${keyPrefix}-w-${wi}`} className="ink-crystallize">
-            {chunk}
-          </span>
-        ));
-      };
-
-      const walk = (node: React.ReactNode, pathPrefix = "n"): React.ReactNode => {
-        return React.Children.map(node, (child, ci) => {
-          const nodeKey = `${pathPrefix}-${ci}`;
-          if (typeof child === "string") {
-            // Strip any leaked <paper id="foo.pdf"> XML wrappers into clean text
-            const cleaned = child.replace(/<paper\s+id=["']([^"']+)["']\s*>/gi, "$1");
-            const re = new RegExp(CITATION_REGEX.source, "gi");
-            const parts: React.ReactNode[] = [];
-            let last = 0;
-            let m: RegExpExecArray | null;
-            let segIdx = 0;
-            while ((m = re.exec(cleaned)) !== null) {
-              if (m.index > last) {
-                parts.push(
-                  renderProseChunk(cleaned.slice(last, m.index), `${nodeKey}-s-${segIdx++}`)
-                );
-              }
-              const { paperId, page } = extractCitationMatch(m);
-              const nearbyQuote = cleaned
-                .slice(Math.max(0, m.index - 120), m.index)
-                .replace(/[*_`#]/g, "")
-                .trim();
-              const matchedRec = msgRecords?.find(
-                (r) =>
-                  cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
-                  r.page_no === page
-              );
-              parts.push(
-                <CitationPill
-                  key={`${paperId}-${page}-${m.index}`}
-                  paperId={paperId}
-                  page={page}
-                  active={isSourceOpen(paperId, page)}
-                  onClick={(pid, pg, rect) =>
-                    onCitationClick(pid, pg, rect, nearbyQuote, matchedRec)
-                  }
-                />
-              );
-              last = m.index + m[0].length;
-            }
-            if (last < cleaned.length) {
-              parts.push(renderProseChunk(cleaned.slice(last), `${nodeKey}-s-${segIdx++}`));
-            }
-            return parts.length > 0 ? parts : renderProseChunk(cleaned, nodeKey);
-          }
-
-          if (React.isValidElement<{ children?: React.ReactNode }>(child)) {
-            // If LLM wrapped a citation in backticks (`[shannon_1948.pdf, Page 3]`), unwrap it into a real pill!
-            if (child.type === "code" && typeof child.props.children === "string") {
-              const codeStr = child.props.children.trim();
-              const singleRe = new RegExp(CITATION_REGEX.source, "i");
-              const hit = singleRe.exec(codeStr);
-              if (hit && hit[0].length >= codeStr.length - 2) {
-                const { paperId, page } = extractCitationMatch(hit);
-                const matchedRec = msgRecords?.find(
-                  (r) =>
-                    cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
-                    r.page_no === page
-                );
-                return (
-                  <CitationPill
-                    paperId={paperId}
-                    page={page}
-                    active={isSourceOpen(paperId, page)}
-                    onClick={(pid, pg, rect) =>
-                      onCitationClick(pid, pg, rect, matchedRec?.text.slice(0, 140), matchedRec)
-                    }
-                  />
-                );
-              }
-            }
-            if (child.props.children !== undefined) {
-              return React.cloneElement(child, {}, walk(child.props.children, nodeKey));
-            }
-          }
-          return child;
-        });
-      };
-      return walk(children);
-    },
-    [onCitationClick, isSourceOpen]
-  );
-
   const jumpToMessage = (id: string) => {
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-chat-msg-id="${id}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -630,12 +763,6 @@ export function ChatPanel({
                   }
                 }
 
-                if (m.isStreaming) {
-                  streamedMsgIdsRef.current.add(m.id);
-                }
-                const animateWords = m.isStreaming || streamedMsgIdsRef.current.has(m.id);
-                const formattedMarkdown = normalizeMarkdownForDisplay(m.content);
-
                 return (
                   <motion.div
                     key={m.id}
@@ -663,48 +790,14 @@ export function ChatPanel({
                     )}
 
                     {m.content && (
-                      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-[14.5px] prose-p:leading-[1.74] prose-p:text-[var(--text-primary)] prose-li:text-[14.5px] prose-li:leading-[1.68] prose-headings:font-semibold prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-[13px]">
-                        <ReactMarkdown
-                          remarkPlugins={[remarkGfm, remarkMath]}
-                          rehypePlugins={[rehypeKatex]}
-                          components={{
-                            p: ({ children }) => (
-                              <p>{renderWithCitations(children, m.records, animateWords)}</p>
-                            ),
-                            li: ({ children }) => (
-                              <li>{renderWithCitations(children, m.records, animateWords)}</li>
-                            ),
-                            td: ({ children }) => (
-                              <td>{renderWithCitations(children, m.records, animateWords)}</td>
-                            ),
-                            th: ({ children }) => (
-                              <th>{renderWithCitations(children, m.records, animateWords)}</th>
-                            ),
-                            h1: ({ children }) => (
-                              <h1>{renderWithCitations(children, m.records, animateWords)}</h1>
-                            ),
-                            h2: ({ children }) => (
-                              <h2>{renderWithCitations(children, m.records, animateWords)}</h2>
-                            ),
-                            h3: ({ children }) => (
-                              <h3>{renderWithCitations(children, m.records, animateWords)}</h3>
-                            ),
-                            h4: ({ children }) => (
-                              <h4>{renderWithCitations(children, m.records, animateWords)}</h4>
-                            ),
-                            blockquote: ({ children }) => (
-                              <blockquote className="border-l-2 border-[#949cfe]/50 pl-3 text-[var(--text-secondary)]">
-                                {renderWithCitations(children, m.records, animateWords)}
-                              </blockquote>
-                            ),
-                          }}
-                        >
-                          {formattedMarkdown}
-                        </ReactMarkdown>
-                        {m.isStreaming && (
-                          <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-gradient-to-t from-[#4949fe] via-[#949cfe] to-[#cedffc] align-baseline" />
-                        )}
-                      </div>
+                      <MemoizedAssistantMarkdown
+                        content={m.content}
+                        isStreaming={Boolean(m.isStreaming)}
+                        records={m.records}
+                        activePdfPaperId={activePdfPaperId}
+                        activePdfPage={activePdfPage}
+                        onCitationClick={onCitationClick}
+                      />
                     )}
 
                     {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions) */}
