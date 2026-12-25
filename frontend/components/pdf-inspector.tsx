@@ -205,15 +205,17 @@ export function PdfInspector({
     []
   );
 
-  // Plain Mouse Wheel zooms smoothly in-place
+  // Plain Mouse Wheel zooms smoothly with gentle sensitivity and 100% minimum floor
   useEffect(() => {
     const el = scrollWrapRef.current;
     if (!el || !paperId) return;
     const onWheel = (e: WheelEvent) => {
       if (e.shiftKey) return;
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 0.12 : -0.12;
-      setZoom((z) => Math.max(0.55, Math.min(3.0, +(z + factor).toFixed(2))));
+      const mag = Math.abs(e.deltaY);
+      const rawStep = mag >= 50 ? 0.05 : Math.max(0.015, mag * 0.0007);
+      const delta = e.deltaY < 0 ? rawStep : -rawStep;
+      setZoom((z) => Math.max(1.0, Math.min(3.0, +(z + delta).toFixed(2))));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -341,7 +343,7 @@ export function PdfInspector({
     const wrap = scrollWrapRef.current;
     if (!wrap || !pagePtSize.w) return;
     const avail = Math.max(260, wrap.clientWidth - 48);
-    setZoom(Math.max(0.55, Math.min(2.6, +(avail / pagePtSize.w).toFixed(2))));
+    setZoom(Math.max(1.0, Math.min(2.6, +(avail / pagePtSize.w).toFixed(2))));
   }, [pagePtSize.w]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -558,7 +560,7 @@ export function PdfInspector({
 
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.55, +(z - 0.15).toFixed(2)))}
+                onClick={() => setZoom((z) => Math.max(1.0, +(z - 0.1).toFixed(2)))}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 title="Zoom out (Mouse Wheel)"
               >
@@ -574,7 +576,7 @@ export function PdfInspector({
               </button>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(3.0, +(z + 0.15).toFixed(2)))}
+                onClick={() => setZoom((z) => Math.min(3.0, +(z + 0.1).toFixed(2)))}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 title="Zoom in (Mouse Wheel)"
               >
@@ -634,10 +636,10 @@ export function PdfInspector({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        className="pdf-turn-stage relative flex flex-1 cursor-grab select-none items-start justify-center overflow-auto bg-[#03030a]/60 p-5 active:cursor-grabbing"
+        className="pdf-turn-stage relative flex flex-1 cursor-grab select-none items-start overflow-auto bg-[#03030a]/60 p-5 active:cursor-grabbing"
       >
         {!paperId ? (
-          <div className="my-auto max-w-xs text-center">
+          <div className="m-auto max-w-xs text-center">
             <FileText className="mx-auto mb-3 h-8 w-8 text-[var(--text-muted)] opacity-50" />
             <p className="text-xs font-medium text-[var(--text-secondary)]">
               Click any citation pill, source chip, or paper in the rail
@@ -647,7 +649,7 @@ export function PdfInspector({
             </p>
           </div>
         ) : error ? (
-          <div className="my-auto rounded-xl border border-[#949cfe]/35 bg-[#4949fe]/12 px-4 py-3 text-xs text-[#cedffc]">
+          <div className="m-auto rounded-xl border border-[#949cfe]/35 bg-[#4949fe]/12 px-4 py-3 text-xs text-[#cedffc]">
             {error}
           </div>
         ) : (
@@ -656,7 +658,7 @@ export function PdfInspector({
               width: displayW,
               height: displayH,
             }}
-            className="relative shrink-0"
+            className="relative mx-auto shrink-0"
           >
             <canvas
               ref={underCanvasRef}

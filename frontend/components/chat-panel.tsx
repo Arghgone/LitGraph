@@ -250,17 +250,57 @@ export function ChatPanel({
     launchPrompt(inputRef.current);
   }, [launchPrompt]);
 
+  // Global mic shortcut: Win+H (Meta+H) or Alt+H toggles dictation anywhere on the workbench
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if (composerDisabled || !voice.supported) return;
+      if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!voice.listening) {
+          voiceBaseRef.current = inputRef.current.trim();
+        }
+        voice.toggle();
+      }
+    };
+    window.addEventListener("keydown", onShortcut, true);
+    return () => window.removeEventListener("keydown", onShortcut, true);
+  }, [composerDisabled, voice.supported, voice.listening, voice.toggle]);
+
+  // While dictating: Enter sends, ANY other non-modifier key immediately stops dictation & focuses textarea
   useEffect(() => {
     if (!voice.listening) return;
+    const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "OS"]);
     const onWinKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
+        return; // Handled by global toggle above
+      }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
         submitQuery();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        voice.stop(false);
+        return;
       }
+      if (MODIFIERS.has(e.key)) return;
+
+      // Stop dictation cleanly on any other key press and hand control straight to the textarea
+      voice.stop(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        setInput((prev) => prev.slice(0, -1));
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setInput((prev) => (prev ? `${prev}${e.key}` : e.key));
+      }
+      setTimeout(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      }, 15);
     };
     window.addEventListener("keydown", onWinKey, true);
     return () => window.removeEventListener("keydown", onWinKey, true);
@@ -495,11 +535,20 @@ export function ChatPanel({
                 }
 
                 const hasInlinePdfCitation = new RegExp(CITATION_REGEX.source, "i").test(m.content);
+                const mentionsAnyPdf = /[A-Za-z0-9._-]+\.pdf\b/i.test(m.content);
+                const isRefusalText =
+                  /(does not contain|cannot provide a reliable answer|not mentioned in the provided|not found in the provided|no information (?:about|related)|no grounded evidence)/i.test(
+                    m.content
+                  );
+                const looksGrounded =
+                  !m.isStreaming &&
+                  m.content.trim().length > 40 &&
+                  !isRefusalText &&
+                  (hasInlinePdfCitation || mentionsAnyPdf);
                 const trueAbstain =
-                  Boolean(m.telemetry?.abstain) &&
-                  (m.isStreaming || !hasInlinePdfCitation);
+                  Boolean(m.telemetry?.abstain) && (m.isStreaming || !looksGrounded);
                 const effectiveLowConf =
-                  !trueAbstain && m.telemetry?.lowConfidence && !hasInlinePdfCitation
+                  !trueAbstain && m.telemetry?.lowConfidence && !looksGrounded
                     ? m.telemetry.lowConfidence
                     : undefined;
 
@@ -806,7 +855,7 @@ export function ChatPanel({
                       ? "Voice dictation unavailable in this browser"
                       : voice.listening
                         ? "Stop dictation"
-                        : "Dictate query"
+                        : "Dictate query (Win+H / Alt+H · Any key stops)"
                   }
                   className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
                     voice.listening

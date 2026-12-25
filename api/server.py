@@ -334,23 +334,40 @@ def _small_talk_reply(query: str, corpus_count: int) -> str | None:
 
 
 def _has_strong_lexical_hit(query: str, records: list[dict[str, Any]]) -> bool:
-    """True when top surviving chunks literally contain the query's key terms/compound stems."""
+    """True when top surviving chunks literally contain the query's key terms, figure/table refs, or compound stems."""
+    if not records:
+        return False
+    ql = query.lower()
+    # Match Figure 4 / Fig. 4 / Table 2 / Eq. 3 / Section 3.1 directly across text & captions
+    ref_patterns: list[re.Pattern[str]] = []
+    for kind, num in re.findall(r"\b(fig(?:ure)?|table|tbl|eq(?:uation)?|section|sec)\.?\s*(\d+(?:\.\d+)?)\b", ql):
+        if kind.startswith("fig"):
+            ref_patterns.append(re.compile(rf"\bfig(?:ure)?\.?\s*{re.escape(num)}\b", re.I))
+        elif kind.startswith(("tab", "tbl")):
+            ref_patterns.append(re.compile(rf"\b(?:table|tbl)\.?\s*{re.escape(num)}\b", re.I))
+        elif kind.startswith("eq"):
+            ref_patterns.append(re.compile(rf"\beq(?:uation)?\.?\s*\(?{re.escape(num)}\)?\b", re.I))
+        else:
+            ref_patterns.append(re.compile(rf"\b(?:section|sec)\.?\s*{re.escape(num)}\b", re.I))
+
     tokens = [
         t.lower()
         for t in re.findall(r"[A-Za-z0-9]{3,}", query)
-        if t.lower() not in _GUARD_STOPWORDS
+        if t.lower() not in _GUARD_STOPWORDS and t.lower() not in {"figure", "fig", "table", "section", "equation"}
     ]
-    if not tokens or not records:
-        return False
-    # Also allow compound joins like "time stamp" -> "timestamp"
     compounds = [tokens[i] + tokens[i + 1] for i in range(len(tokens) - 1)]
-    for rec in records[:3]:
-        hay = f"{rec.get('section') or ''} {rec.get('text') or ''}".lower()
-        if any(c in hay for c in compounds):
+
+    for rec in records[:5]:
+        captions = " ".join(rec.get("figure_captions") or [])
+        hay = f"{rec.get('paper_id') or ''} {rec.get('section') or ''} {rec.get('text') or ''} {captions}".lower()
+        if ref_patterns and any(pat.search(hay) for pat in ref_patterns):
             return True
-        hits = sum(1 for t in tokens if t in hay)
-        if hits >= max(1, (len(tokens) + 1) // 2) and (hits >= 2 or len(tokens) == 1):
+        if compounds and any(c in hay for c in compounds):
             return True
+        if tokens:
+            hits = sum(1 for t in tokens if t in hay)
+            if hits >= max(1, (len(tokens) + 1) // 2) and (hits >= 2 or len(tokens) == 1):
+                return True
     return False
 
 
