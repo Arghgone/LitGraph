@@ -21,6 +21,7 @@ import {
 import { Sidebar as AceternitySidebar, SidebarBody } from "@/components/ui/sidebar";
 import { FileUpload } from "@/components/ui/file-upload";
 import type { CorpusItem, StatusResponse, WorkspaceInfo } from "@/lib/api";
+import type { OriginRect } from "@/lib/ui-types";
 
 export interface RetrievalTuning {
   topK: number;
@@ -44,7 +45,10 @@ export interface LitgraphSidebarProps {
   tuning: RetrievalTuning;
   setTuning: React.Dispatch<React.SetStateAction<RetrievalTuning>>;
   ingestActive: boolean;
-  onSelectFilesForIngest: (files: File[], opts: { force: boolean; deepScientific: boolean }) => void;
+  onSelectFilesForIngest: (
+    files: File[],
+    opts: { force: boolean; deepScientific: boolean; origins?: Record<string, OriginRect> }
+  ) => void;
   onOpenPaper: (paperId: string) => void;
   onDeletePaper: (paperId: string) => void;
   onClearCorpus: () => void;
@@ -58,9 +62,50 @@ export interface LitgraphSidebarProps {
   onToggleLlm: () => void;
 }
 
+const FIGURINE_TINTS = [
+  "#4949fe",
+  "#fe5f14",
+  "#949cfe",
+  "#e11802",
+  "#fffe71",
+  "#6b6fff",
+  "#ff3604",
+  "#cedffc",
+  "#fe9826",
+  "#b0b9fe",
+];
+
 function formatMb(bytes: number): string {
   const mb = bytes / (1024 * 1024);
   return mb >= 0.1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Miniature dormant 3D-lit frosted-glass paper body waiting to wake up on Parse & Ingest */
+function DormantPaperBody({ color }: { color: string }) {
+  return (
+    <div
+      className="relative flex h-8 w-6 shrink-0 flex-col items-center justify-center overflow-hidden rounded-[6px] border border-white/20 shadow-[inset_0_1px_2px_rgba(255,255,255,0.28),0_4px_10px_rgba(0,0,0,0.45)]"
+      style={{
+        background: `linear-gradient(150deg, rgba(38,36,72,0.95) 0%, rgba(12,11,28,0.98) 72%, ${color}33 100%)`,
+      }}
+    >
+      {/* Dog-ear folded corner */}
+      <span
+        className="absolute right-0 top-0 h-2 w-2 border-b border-l border-white/25 bg-white/15"
+        style={{ clipPath: "polygon(0 0, 100% 100%, 0 100%)" }}
+      />
+      {/* Resting liquid sliver at bottom */}
+      <span
+        className="absolute inset-x-0 bottom-0 h-1.5 opacity-75"
+        style={{ background: color }}
+      />
+      {/* Sleeping closed eyes (wake up into blinking eyes on Parse & Ingest) */}
+      <div className="flex items-center gap-1 -translate-y-0.5">
+        <span className="block h-[1.5px] w-1.5 rounded-full bg-[#f1f0ff]/65" />
+        <span className="block h-[1.5px] w-1.5 rounded-full bg-[#f1f0ff]/65" />
+      </div>
+    </div>
+  );
 }
 
 export function LitgraphSidebar({
@@ -92,6 +137,8 @@ export function LitgraphSidebar({
   onToggleLlm,
 }: LitgraphSidebarProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const stagedItemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
   const [engaged, setEngaged] = useState(false);
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [forceParse, setForceParse] = useState(false);
@@ -101,7 +148,6 @@ export function LitgraphSidebar({
   const [confirmClear, setConfirmClear] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
 
-  // Stay open while user is working inside the sidebar; close only when clicking elsewhere
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
       if (!wrapperRef.current) return;
@@ -127,7 +173,6 @@ export function LitgraphSidebar({
       pdfs.forEach((f) => map.set(f.name, f));
       return Array.from(map.values());
     });
-    // Reset inner dropzone so it stays compact while our clean list below shows every filename
     setUploadKey((k) => k + 1);
   };
 
@@ -137,12 +182,21 @@ export function LitgraphSidebar({
 
   const triggerIngest = () => {
     if (!stagedFiles.length || ingestActive) return;
+    // Capture live screen coordinates of each dormant paper body BEFORE clearing tray
+    const origins: Record<string, OriginRect> = {};
+    for (const f of stagedFiles) {
+      const el = stagedItemRefs.current[f.name];
+      if (el) {
+        const r = el.getBoundingClientRect();
+        origins[f.name] = { x: r.left + 16, y: r.top + r.height * 0.5, w: r.width, h: r.height };
+      }
+    }
     const batch = [...stagedFiles];
     setStagedFiles([]);
     setUploadKey((k) => k + 1);
     setEngaged(false);
     if (!pinned) setOpen(false);
-    onSelectFilesForIngest(batch, { force: forceParse, deepScientific });
+    onSelectFilesForIngest(batch, { force: forceParse, deepScientific, origins });
   };
 
   const submitWorkspace = (e: React.FormEvent) => {
@@ -255,7 +309,7 @@ export function LitgraphSidebar({
                   )}
                 </div>
 
-                {/* Upload Dropzone + Explicit Staged PDF Filenames */}
+                {/* Upload Dropzone + Dormant 3D Paper Figurine Staged Tray */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
                   <div className="overflow-hidden rounded-lg">
                     <FileUpload
@@ -268,9 +322,9 @@ export function LitgraphSidebar({
                   </div>
 
                   {stagedFiles.length > 0 && (
-                    <div className="mt-2 space-y-1.5">
+                    <div className="mt-2 space-y-2">
                       <div className="flex items-center justify-between font-mono text-[10px] text-[var(--text-secondary)]">
-                        <span>Staged ({stagedFiles.length})</span>
+                        <span>Ready to wake ({stagedFiles.length})</span>
                         <button
                           type="button"
                           onClick={() => setStagedFiles([])}
@@ -280,35 +334,39 @@ export function LitgraphSidebar({
                         </button>
                       </div>
 
-                      {/* Visible list of staged PDF filenames */}
-                      <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 p-1.5">
-                        {stagedFiles.map((file) => (
+                      <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 p-1.5">
+                        {stagedFiles.map((file, idx) => (
                           <div
                             key={file.name}
-                            className="flex items-center justify-between gap-1.5 rounded px-1.5 py-0.5 text-[11px]"
+                            ref={(el) => {
+                              stagedItemRefs.current[file.name] = el;
+                            }}
+                            className="flex items-center justify-between gap-2 rounded-md border border-white/[0.06] bg-white/[0.02] px-1.5 py-1"
                           >
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <FileText className="h-3 w-3 shrink-0 text-[#fe5f14]" />
-                              <span
-                                className="truncate text-[var(--text-primary)]"
-                                title={file.name}
-                              >
-                                {file.name}
-                              </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1.5">
-                              <span className="font-mono text-[9px] text-[var(--text-muted)]">
-                                {formatMb(file.size)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => removeStaged(file.name)}
-                                className="cursor-pointer text-[var(--text-muted)] hover:text-[#fe5f14]"
-                                title={`Remove ${file.name}`}
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </span>
+                            <div className="flex min-w-0 items-center gap-2">
+                              <DormantPaperBody
+                                color={FIGURINE_TINTS[idx % FIGURINE_TINTS.length]}
+                              />
+                              <div className="min-w-0">
+                                <div
+                                  className="truncate text-[11px] font-medium text-[var(--text-primary)]"
+                                  title={file.name}
+                                >
+                                  {file.name.replace(/\.pdf$/i, "")}
+                                </div>
+                                <div className="font-mono text-[9px] text-[var(--text-muted)]">
+                                  {formatMb(file.size)} · dormant
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removeStaged(file.name)}
+                              className="shrink-0 cursor-pointer rounded p-0.5 text-[var(--text-muted)] hover:text-[#fe5f14]"
+                              title={`Remove ${file.name}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
                           </div>
                         ))}
                       </div>

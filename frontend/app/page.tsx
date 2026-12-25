@@ -41,8 +41,9 @@ import {
 import type {
   ActivePdfTarget,
   ChatMessage,
-  HoveredCitation,
+  CitationSparkFlight,
   IngestTelemetryState,
+  OriginRect,
   QueryTelemetryState,
 } from "@/lib/ui-types";
 
@@ -53,7 +54,7 @@ import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
 import { ChatPanel } from "@/components/chat-panel";
 import { PdfInspector } from "@/components/pdf-inspector";
 import { GraphExplorer } from "@/components/graph-explorer";
-import { CitationTether } from "@/components/citation-tether";
+import { CitationSpark } from "@/components/citation-spark";
 import { CommandPalette } from "@/components/command-palette";
 import { EngineeringDrawer } from "@/components/engineering-drawer";
 import { BalloonArcheryIngest } from "@/components/balloon-archery-ingest";
@@ -89,7 +90,8 @@ export default function LitgraphWorkbench() {
   const [pdfOpen, setPdfOpen] = useState(false);
   const [pdfExpanded, setPdfExpanded] = useState(false);
   const [pdfTarget, setPdfTarget] = useState<ActivePdfTarget | null>(null);
-  const [hoveredCitation, setHoveredCitation] = useState<HoveredCitation | null>(null);
+  const [sparkFlight, setSparkFlight] = useState<CitationSparkFlight | null>(null);
+  const [sparkLandedId, setSparkLandedId] = useState(0);
 
   const [deepScientific, setDeepScientific] = useState(false);
   const [tuning, setTuning] = useState<RetrievalTuning>({
@@ -159,7 +161,11 @@ export default function LitgraphWorkbench() {
       .catch(() => {});
     refreshAll();
     refreshGraph();
+  }, [refreshAll, refreshGraph]);
 
+  // Adaptive status heartbeat: 400ms fast polling while balloon stage or LLM wake is pending, 4500ms idle
+  useEffect(() => {
+    const fast = balloonStageActive || ingestTelemetry.active || !status?.llm_online;
     const iv = setInterval(() => {
       getStatus()
         .then((st) => {
@@ -167,9 +173,9 @@ export default function LitgraphWorkbench() {
           setStatusLoaded(true);
         })
         .catch(() => {});
-    }, 5000);
+    }, fast ? 400 : 4500);
     return () => clearInterval(iv);
-  }, [refreshAll, refreshGraph]);
+  }, [balloonStageActive, ingestTelemetry.active, status?.llm_online]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -186,7 +192,10 @@ export default function LitgraphWorkbench() {
   }, []);
 
   const runIngest = useCallback(
-    async (files: File[], opts: { force: boolean; deepScientific: boolean }) => {
+    async (
+      files: File[],
+      opts: { force: boolean; deepScientific: boolean; origins?: Record<string, OriginRect> }
+    ) => {
       const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
       if (!pdfs.length) return;
 
@@ -202,7 +211,11 @@ export default function LitgraphWorkbench() {
         phase: "preflight",
         startedAt: Date.now(),
         elapsedSec: null,
-        files: pdfs.map((f) => ({ name: f.name, size: f.size })),
+        files: pdfs.map((f) => ({
+          name: f.name,
+          size: f.size,
+          origin: opts.origins?.[f.name],
+        })),
         papers: {},
         lines: [],
         mode: opts.deepScientific ? "hybrid" : "local",
@@ -222,6 +235,11 @@ export default function LitgraphWorkbench() {
             onEvent: (ev: IngestTypedEvent) => {
               if (ev.type === "phase") {
                 setIngestTelemetry((prev) => ({ ...prev, phase: ev.phase }));
+                if (ev.phase === "llm_restore" || ev.phase === "complete") {
+                  getStatus()
+                    .then((st) => setStatus(st))
+                    .catch(() => {});
+                }
               } else if (ev.type === "paper_progress") {
                 setIngestTelemetry((prev) => ({
                   ...prev,
@@ -298,7 +316,18 @@ export default function LitgraphWorkbench() {
       const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) =>
         f.name.toLowerCase().endsWith(".pdf")
       );
-      if (dropped.length > 0) runIngest(dropped, { force: false, deepScientific });
+      if (dropped.length > 0) {
+        const dropOrigin: Record<string, OriginRect> = {};
+        dropped.forEach((f, idx) => {
+          dropOrigin[f.name] = {
+            x: e.clientX + (idx - (dropped.length - 1) / 2) * 18,
+            y: e.clientY,
+            w: 36,
+            h: 46,
+          };
+        });
+        runIngest(dropped, { force: false, deepScientific, origins: dropOrigin });
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") clearDrag();
@@ -429,15 +458,31 @@ export default function LitgraphWorkbench() {
     [messages, status, tuning]
   );
 
-  // Citation Jump -> Clean filename + match exact EvidenceRecord + locate sub-bboxes
+  // Citation Click -> Launch Glowing Spark -> Open PDF -> Auto-Fading Spotlight -> Clean Non-Thermal BBox
   const handleCitationClick = useCallback(
-    async (rawPaperId: string, page: number, quote?: string, explicitRec?: EvidenceRecord) => {
+    async (
+      rawPaperId: string,
+      page: number,
+      fromRect: DOMRect,
+      quote?: string,
+      explicitRec?: EvidenceRecord
+    ) => {
       const cleaned = cleanPaperFilename(rawPaperId);
       const exactCorpusMatch =
         corpus.find((p) => p.paper_id.toLowerCase() === cleaned.toLowerCase())?.paper_id ??
-        corpus.find((p) => p.paper_id.toLowerCase().includes(cleaned.replace(/\.pdf$/i, "").toLowerCase()))
-          ?.paper_id ??
+        corpus.find((p) =>
+          p.paper_id.toLowerCase().includes(cleaned.replace(/\.pdf$/i, "").toLowerCase())
+        )?.paper_id ??
         cleaned;
+
+      const flightId = Date.now();
+      setSparkFlight({
+        id: flightId,
+        fromX: fromRect.left + fromRect.width * 0.5,
+        fromY: fromRect.top + fromRect.height * 0.5,
+        paperId: exactCorpusMatch,
+        page,
+      });
 
       setViewMode("workbench");
       setPdfOpen(true);
@@ -452,12 +497,12 @@ export default function LitgraphWorkbench() {
               r.paper_id.toLowerCase() === exactCorpusMatch.toLowerCase() && r.page_no === page
           );
 
-      // Immediately show chunk bbox if available while /locate resolves sentence-level sub-bboxes
       setPdfTarget({
         paperId: exactCorpusMatch,
         page,
         bbox: fallbackRec?.bbox?.length === 4 ? fallbackRec.bbox : null,
         snippet: quote ?? fallbackRec?.text?.slice(0, 160),
+        spotlightTriggerId: flightId,
       });
 
       try {
@@ -476,9 +521,10 @@ export default function LitgraphWorkbench() {
           matchedText: loc.matched_text,
           matchScore: loc.match_score,
           snippet: quote,
+          spotlightTriggerId: flightId,
         });
       } catch {
-        /* Fallback chunk bbox & target page stay visible */
+        /* Fallback chunk bbox & target page remain active */
       }
     },
     [corpus, messages]
@@ -583,7 +629,8 @@ export default function LitgraphWorkbench() {
     }
   };
 
-  const composerStandby = statusLoaded && !status?.llm_online && !balloonStageActive && viewMode === "workbench";
+  const composerStandby =
+    statusLoaded && !status?.llm_online && !balloonStageActive && viewMode === "workbench";
   const activeWsName =
     workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
 
@@ -656,7 +703,7 @@ export default function LitgraphWorkbench() {
             title="Toggle PDF reader pane"
             className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors ${
               pdfOpen
-                ? "border-orange-500/45 bg-orange-500/12 text-orange-300"
+                ? "border-[#949cfe]/55 bg-[#4949fe]/18 text-[#cedffc]"
                 : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -681,7 +728,11 @@ export default function LitgraphWorkbench() {
       </header>
 
       {/* Main 3-Surface Spatial Workbench */}
-      <div className={`relative flex min-h-0 flex-1 ${balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"}`}>
+      <div
+        className={`relative flex min-h-0 flex-1 ${
+          balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"
+        }`}
+      >
         <LitgraphSidebar
           open={sidebarOpen}
           setOpen={setSidebarOpen}
@@ -727,7 +778,11 @@ export default function LitgraphWorkbench() {
           onToggleLlm={handleToggleLlm}
         />
 
-        <main className={`relative flex min-w-0 flex-1 ${balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"}`}>
+        <main
+          className={`relative flex min-w-0 flex-1 ${
+            balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"
+          }`}
+        >
           {viewMode === "workbench" ? (
             <>
               <ChatPanel
@@ -738,19 +793,17 @@ export default function LitgraphWorkbench() {
                 composerAirborne={balloonStageActive}
                 composerStandby={composerStandby}
                 composerShellRef={composerShellRef}
-                onWakeLlm={async () => { await startLlm().catch(() => {}); await refreshAll(); }}
                 llmActive={Boolean(status?.llm_online)}
                 hideEmptyState={balloonStageActive || ingestTelemetry.active}
                 onSend={handleSend}
                 onStop={() => chatAbortRef.current?.abort()}
+                onWakeLlm={async () => {
+                  await startLlm().catch(() => {});
+                  await refreshAll();
+                }}
                 onCitationClick={handleCitationClick}
-                onCitationHover={(paperId, page, rect) =>
-                  setHoveredCitation({ paperId, page, rect })
-                }
-                onCitationLeave={() => setHoveredCitation(null)}
               />
 
-              {/* Split Pane OR Same-Window Expanded Full-Workbench PDF Reader */}
               <AnimatePresence initial={false}>
                 {pdfOpen && (
                   <motion.div
@@ -770,7 +823,7 @@ export default function LitgraphWorkbench() {
                   >
                     <PdfInspector
                       target={pdfTarget}
-                      hoveredCitation={hoveredCitation}
+                      sparkLandedId={sparkLandedId}
                       expanded={pdfExpanded}
                       onToggleExpand={() => setPdfExpanded((v) => !v)}
                       onPageChange={(pg) =>
@@ -809,15 +862,15 @@ export default function LitgraphWorkbench() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center bg-black/65 backdrop-blur-md"
+            className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center bg-[#050410]/70 backdrop-blur-md"
           >
-            <div className="rounded-3xl border border-orange-500/45 bg-[var(--bg-elevated)]/95 px-12 py-10 text-center shadow-2xl">
-              <Upload className="mx-auto mb-3 h-9 w-9 text-orange-400" />
+            <div className="rounded-3xl border border-[#949cfe]/40 bg-[#0b0a1b]/95 px-12 py-10 text-center shadow-2xl">
+              <Upload className="mx-auto mb-3 h-9 w-9 text-[#949cfe]" />
               <div className="text-base font-semibold text-[var(--text-primary)]">
-                Drop PDFs to Parse &amp; Ingest
+                Drop PDFs to Wake Figurines
               </div>
               <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                Releases Squad Archers · Press Esc to cancel
+                Pop glowing balloons yourself or let archers take aim · Esc to cancel
               </div>
             </div>
           </motion.div>
@@ -838,7 +891,12 @@ export default function LitgraphWorkbench() {
         }}
       />
 
-      <CitationTether hovered={hoveredCitation} onClear={() => setHoveredCitation(null)} />
+      {/* Click-Launched Citation Spark -> PDF Spotlight Impact */}
+      <CitationSpark
+        flight={sparkFlight}
+        onLand={(id) => setSparkLandedId(id)}
+        onDone={(id) => setSparkFlight((prev) => (prev?.id === id ? null : prev))}
+      />
 
       <CommandPalette
         open={paletteOpen}

@@ -4,8 +4,6 @@ import React, { useMemo } from "react";
 import { ShieldAlert, Info } from "lucide-react";
 import type { AbstainEvent, LowConfidenceEvent } from "@/lib/api";
 
-// Matches [foo.pdf, Page 9], [Table | Source: foo.pdf, Page 9], [Excerpt 1 | Source: foo.pdf, Page 9 | Section: ...]
-// Group 1 is ALWAYS just the clean PDF filename (never includes "Table | Source:").
 export const CITATION_REGEX =
   /\[(?:[^\]\[]*?[|:]\s*)?([^\]\[|:]+?\.pdf)\s*,\s*(?:Page|p\.?)\s*(\d+)(?:\s*\|[^\]\[]*)?\]/gi;
 
@@ -19,35 +17,23 @@ export function cleanPaperFilename(raw: string): string {
 export interface CitationPillProps {
   paperId: string;
   page: number;
-  onClick?: (paperId: string, page: number) => void;
-  onHover?: (paperId: string, page: number, el: HTMLElement) => void;
-  onLeave?: () => void;
+  onClick?: (paperId: string, page: number, rect: DOMRect) => void;
 }
 
-export function CitationPill({
-  paperId,
-  page,
-  onClick,
-  onHover,
-  onLeave,
-}: CitationPillProps) {
+export function CitationPill({ paperId, page, onClick }: CitationPillProps) {
   const cleanId = cleanPaperFilename(paperId);
   const shortName = cleanId.replace(/\.pdf$/i, "");
   return (
     <button
       type="button"
-      data-citation-paper={cleanId}
-      data-citation-page={page}
       onClick={(e) => {
         e.stopPropagation();
-        onClick?.(cleanId, page);
+        onClick?.(cleanId, page, e.currentTarget.getBoundingClientRect());
       }}
-      onMouseEnter={(e) => onHover?.(cleanId, page, e.currentTarget)}
-      onMouseLeave={() => onLeave?.()}
-      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-orange-500/60 hover:bg-orange-500/12 hover:text-amber-200 cursor-pointer"
-      title={`Inspect ${cleanId}, Page ${page}`}
+      className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-[#949cfe]/75 hover:bg-[#4949fe]/15 hover:text-[#cedffc]"
+      title={`Jump to ${cleanId}, Page ${page}`}
     >
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-gradient-to-tr from-[#4949fe] via-[#fe5f14] to-[#fffe71]" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#949cfe]" />
       <span className="max-w-[140px] truncate">{shortName}</span>
       <span className="text-[var(--text-muted)]">p.{page}</span>
     </button>
@@ -56,17 +42,10 @@ export function CitationPill({
 
 interface StreamingInkProseProps {
   text: string;
-  onCitationClick?: (paperId: string, page: number) => void;
-  onCitationHover?: (paperId: string, page: number, el: HTMLElement) => void;
-  onCitationLeave?: () => void;
+  onCitationClick?: (paperId: string, page: number, rect: DOMRect) => void;
 }
 
-export function StreamingInkProse({
-  text,
-  onCitationClick,
-  onCitationHover,
-  onCitationLeave,
-}: StreamingInkProseProps) {
+export function StreamingInkProse({ text, onCitationClick }: StreamingInkProseProps) {
   const tokens = useMemo(() => {
     const out: Array<
       | { kind: "cite"; paperId: string; page: number; key: string }
@@ -115,8 +94,6 @@ export function StreamingInkProse({
               paperId={t.paperId}
               page={t.page}
               onClick={onCitationClick}
-              onHover={onCitationHover}
-              onLeave={onCitationLeave}
             />
           );
         }
@@ -140,11 +117,11 @@ export function GuardrailBanner({
 }) {
   if (abstain) {
     return (
-      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-orange-500/35 bg-gradient-to-r from-orange-500/12 via-pink-500/8 to-transparent px-3.5 py-2">
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#fe5f14]/40 bg-gradient-to-r from-[#e11802]/12 via-[#fe5f14]/8 to-transparent px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-orange-400" />
+          <ShieldAlert className="h-4 w-4 shrink-0 text-[#fe5f14]" />
           <div className="min-w-0">
-            <div className="text-xs font-medium tracking-wide text-orange-300">
+            <div className="text-xs font-medium tracking-wide text-[#fffe71]">
               Unverified in Corpus
             </div>
             <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
@@ -153,7 +130,7 @@ export function GuardrailBanner({
           </div>
         </div>
         {abstain.top1_logit !== null && abstain.top1_logit !== undefined && (
-          <span className="shrink-0 rounded-md border border-orange-500/25 bg-black/25 px-2 py-0.5 font-mono text-[10px] text-orange-300">
+          <span className="shrink-0 rounded-md border border-[#fe5f14]/30 bg-black/25 px-2 py-0.5 font-mono text-[10px] text-[#fffe71]">
             logit {abstain.top1_logit.toFixed(2)}
           </span>
         )}

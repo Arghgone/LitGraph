@@ -16,11 +16,11 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { pdfUrl } from "@/lib/api";
-import type { ActivePdfTarget, HoveredCitation } from "@/lib/ui-types";
+import type { ActivePdfTarget } from "@/lib/ui-types";
 
 export interface PdfInspectorProps {
   target: ActivePdfTarget | null;
-  hoveredCitation: HoveredCitation | null;
+  sparkLandedId: number;
   expanded: boolean;
   onToggleExpand: () => void;
   onPageChange: (page: number) => void;
@@ -48,10 +48,6 @@ interface PdfDocLike {
   destroy?: () => Promise<void>;
 }
 
-/**
- * Merges overlapping or vertically-adjacent line rects in the same paragraph
- * into clean contiguous highlight regions so borders NEVER collide.
- */
 function mergeContiguousRects(rects: NormRect[]): NormRect[] {
   if (rects.length <= 1) return rects;
   const sorted = [...rects].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
@@ -62,7 +58,6 @@ function mergeContiguousRects(rects: NormRect[]): NormRect[] {
     const prev = merged[merged.length - 1];
     const vGap = cur.y0 - prev.y1;
     const hOverlap = Math.min(prev.x1, cur.x1) - Math.max(prev.x0, cur.x0);
-    // Merge if vertically overlapping/tightly stacked (< 1.4% page height) in same column
     if (vGap <= 0.014 && hOverlap > -0.04) {
       prev.x0 = Math.min(prev.x0, cur.x0);
       prev.y0 = Math.min(prev.y0, cur.y0);
@@ -77,7 +72,7 @@ function mergeContiguousRects(rects: NormRect[]): NormRect[] {
 
 export function PdfInspector({
   target,
-  hoveredCitation,
+  sparkLandedId,
   expanded,
   onToggleExpand,
   onPageChange,
@@ -92,11 +87,14 @@ export function PdfInspector({
   const [zoom, setZoom] = useState(1.1);
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [spotlightOn, setSpotlightOn] = useState(true);
+
+  // Auto-fading 2.4s Spotlight pulse (triggered on spark landing) + optional manual pin
+  const [spotlightPulse, setSpotlightPulse] = useState(false);
+  const [spotlightPinned, setSpotlightPinned] = useState(false);
+
   const [pageDims, setPageDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [pagePtSize, setPagePtSize] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
 
-  // Single-Flip 3D Page-Curl + Vertical Pan Drag State
   const dragRef = useRef<{
     active: boolean;
     axis: "undecided" | "turn" | "pan";
@@ -154,12 +152,11 @@ export function PdfInspector({
     []
   );
 
-  // Plain Mouse Scroll Zoom on PDF (non-passive so page doesn't fight zoom)
+  // Plain Mouse Wheel zooms smoothly in-place
   useEffect(() => {
     const el = scrollWrapRef.current;
     if (!el || !paperId) return;
     const onWheel = (e: WheelEvent) => {
-      // Shift+Scroll lets users scroll normally if desired; plain Wheel zooms directly
       if (e.shiftKey) return;
       e.preventDefault();
       const factor = e.deltaY < 0 ? 0.12 : -0.12;
@@ -236,8 +233,6 @@ export function PdfInspector({
     };
   }, [paperId, page, zoom, numPages, renderPageToCanvas]);
 
-  // Commit single page turn with ZERO reverse double-flip:
-  // copies underCanvas -> canvas synchronously while CSS transition is turned off for 1 frame
   const finalizeTurn = useCallback(
     (nextPage: number) => {
       const top = canvasRef.current;
@@ -290,7 +285,6 @@ export function PdfInspector({
     setZoom(Math.max(0.55, Math.min(2.6, +(avail / pagePtSize.w).toFixed(2))));
   }, [pagePtSize.w]);
 
-  // Smart Pointer Gesture: horizontal drag = 3D page peel; vertical drag = pan zoomed page
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || animatingTurn) return;
     const wrap = scrollWrapRef.current;
@@ -369,7 +363,6 @@ export function PdfInspector({
     }
   };
 
-  // Normalize & MERGE BBoxes into clean non-colliding regions
   const spotlightRects = useMemo(() => {
     const normalizeBox = (b: number[]): NormRect | null => {
       if (!b || b.length !== 4) return null;
@@ -405,6 +398,19 @@ export function PdfInspector({
     return mergeContiguousRects(raw);
   }, [target?.subBboxesNorm, target?.bbox, pagePtSize.w, pagePtSize.h]);
 
+  const hasBbox = spotlightRects.length > 0 && pageDims.w > 0;
+
+  // Trigger 2.4s Spotlight pulse on Spark landing (then fade smoothly into clean non-thermal BBox)
+  useEffect(() => {
+    if (!hasBbox || (!sparkLandedId && !target?.spotlightTriggerId)) return;
+    setSpotlightPulse(true);
+    const timer = setTimeout(() => {
+      setSpotlightPulse(false);
+    }, 2400);
+    return () => clearTimeout(timer);
+  }, [sparkLandedId, target?.spotlightTriggerId, hasBbox]);
+
+  // Auto-scroll smoothly to highlighted BBox
   useEffect(() => {
     const wrap = scrollWrapRef.current;
     if (!wrap || !spotlightRects.length || !pageDims.h) return;
@@ -422,13 +428,7 @@ export function PdfInspector({
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded, onToggleExpand]);
 
-  const hasSpotlight = spotlightRects.length > 0 && pageDims.w > 0;
-  const citationMatchesOpen =
-    hoveredCitation &&
-    paperId &&
-    hoveredCitation.paperId.toLowerCase() === paperId.toLowerCase() &&
-    hoveredCitation.page === page;
-
+  const showScrim = hasBbox && (spotlightPulse || spotlightPinned);
   const absCurl = Math.abs(curlProgress);
   const peelingForward = curlProgress < 0;
   const rotateYDeg = curlProgress * 124;
@@ -447,7 +447,7 @@ export function PdfInspector({
             {paperId ? paperId.replace(/\.pdf$/i, "") : "PDF Reader"}
           </span>
           {target?.matchScore !== undefined && target.matchScore > 0 && (
-            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-[#fe5f14]/40 bg-[#fe5f14]/14 px-2 py-0.5 font-mono text-[10px] text-[#fffe71] xl:inline-flex">
+            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] text-blue-200 xl:inline-flex">
               <Sparkles className="h-2.5 w-2.5" />
               Exact · {Math.round(target.matchScore * 100)}%
             </span>
@@ -514,18 +514,18 @@ export function PdfInspector({
                 <Scan className="h-3.5 w-3.5" />
               </button>
 
-              {hasSpotlight && (
+              {hasBbox && (
                 <button
                   type="button"
-                  onClick={() => setSpotlightOn((s) => !s)}
+                  onClick={() => setSpotlightPinned((s) => !s)}
                   className={`ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors ${
-                    spotlightOn
-                      ? "border-[#fe5f14]/45 bg-[#fe5f14]/15 text-[#fffe71]"
+                    spotlightPinned
+                      ? "border-blue-400/50 bg-blue-500/15 text-blue-200"
                       : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
-                  title="Toggle dark spotlight cutout"
+                  title={spotlightPinned ? "Unpin dark spotlight" : "Pin dark spotlight"}
                 >
-                  {spotlightOn ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  {spotlightPinned ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
                   Spotlight
                 </button>
               )}
@@ -623,47 +623,53 @@ export function PdfInspector({
                   style={{
                     opacity: Math.min(0.85, absCurl * 1.15),
                     background: peelingForward
-                      ? "linear-gradient(270deg, rgba(5,4,16,0.48) 0%, rgba(255,255,255,0.26) 11%, rgba(254,95,20,0.18) 24%, transparent 60%)"
-                      : "linear-gradient(90deg, rgba(5,4,16,0.48) 0%, rgba(255,255,255,0.26) 11%, rgba(73,73,254,0.20) 24%, transparent 60%)",
+                      ? "linear-gradient(270deg, rgba(5,4,16,0.46) 0%, rgba(255,255,255,0.26) 11%, rgba(148,156,254,0.16) 24%, transparent 60%)"
+                      : "linear-gradient(90deg, rgba(5,4,16,0.46) 0%, rgba(255,255,255,0.26) 11%, rgba(148,156,254,0.16) 24%, transparent 60%)",
                   }}
                   className="pointer-events-none absolute inset-0"
                 />
               )}
 
-              {/* Merged Non-Colliding Spotlight & Single Outer Thermal Border */}
-              {hasSpotlight && (
+              {/* 1. Temporary 2.4s Auto-Fading Dark Spotlight Vignette */}
+              {hasBbox && (
+                <svg
+                  className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-700 ease-out ${
+                    showScrim ? "opacity-100" : "opacity-0"
+                  }`}
+                  viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
+                >
+                  <defs>
+                    <mask id="pdf-spotlight-mask">
+                      <rect x="0" y="0" width={pageDims.w} height={pageDims.h} fill="white" />
+                      {spotlightRects.map((r, i) => {
+                        const pad = 4;
+                        const rx = Math.max(0, r.x0 * pageDims.w - pad);
+                        const ry = Math.max(0, r.y0 * pageDims.h - pad);
+                        const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + pad * 2);
+                        const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + pad * 2);
+                        return (
+                          <rect key={i} x={rx} y={ry} width={rw} height={rh} rx="5" fill="black" />
+                        );
+                      })}
+                    </mask>
+                  </defs>
+                  <rect
+                    x="0"
+                    y="0"
+                    width={pageDims.w}
+                    height={pageDims.h}
+                    fill="rgba(5, 4, 16, 0.58)"
+                    mask="url(#pdf-spotlight-mask)"
+                  />
+                </svg>
+              )}
+
+              {/* 2. Persistent Clean NON-THERMAL Academic Paper Highlight BBox Frame */}
+              {hasBbox && (
                 <svg
                   className="pointer-events-none absolute inset-0 h-full w-full"
                   viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
                 >
-                  {spotlightOn && (
-                    <>
-                      <defs>
-                        <mask id="pdf-spotlight-mask">
-                          <rect x="0" y="0" width={pageDims.w} height={pageDims.h} fill="white" />
-                          {spotlightRects.map((r, i) => {
-                            const pad = 3;
-                            const rx = Math.max(0, r.x0 * pageDims.w - pad);
-                            const ry = Math.max(0, r.y0 * pageDims.h - pad);
-                            const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + pad * 2);
-                            const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + pad * 2);
-                            return (
-                              <rect key={i} x={rx} y={ry} width={rw} height={rh} rx="5" fill="black" />
-                            );
-                          })}
-                        </mask>
-                      </defs>
-                      <rect
-                        x="0"
-                        y="0"
-                        width={pageDims.w}
-                        height={pageDims.h}
-                        fill="rgba(5, 4, 16, 0.58)"
-                        mask="url(#pdf-spotlight-mask)"
-                      />
-                    </>
-                  )}
-
                   {spotlightRects.map((r, i) => {
                     const pad = 3;
                     const rx = Math.max(0, r.x0 * pageDims.w - pad);
@@ -677,20 +683,20 @@ export function PdfInspector({
                         y={ry}
                         width={rw}
                         height={rh}
-                        rx="5"
-                        fill={spotlightOn ? "rgba(254, 95, 20, 0.06)" : "rgba(254, 95, 20, 0.18)"}
-                        stroke="#fe5f14"
-                        strokeWidth="1.6"
-                        opacity="0.92"
+                        rx="4"
+                        fill={showScrim ? "rgba(59, 130, 246, 0.06)" : "rgba(59, 130, 246, 0.14)"}
+                        stroke="rgba(37, 99, 235, 0.78)"
+                        strokeWidth="1.25"
                       />
                     );
                   })}
                 </svg>
               )}
 
-              {hasSpotlight && spotlightRects[0] && (
+              {/* Spark landing target coordinate */}
+              {hasBbox && spotlightRects[0] && (
                 <div
-                  data-pdf-tether-target={citationMatchesOpen ? "active" : undefined}
+                  data-pdf-spark-target="active"
                   style={{
                     left: `${spotlightRects[0].x0 * 100}%`,
                     top: `${spotlightRects[0].y0 * 100}%`,

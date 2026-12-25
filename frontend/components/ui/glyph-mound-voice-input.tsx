@@ -17,6 +17,7 @@ export interface GlyphVoiceState {
   spokenWords: SpokenMorphWord[];
   bandsRef: React.RefObject<Float32Array>;
   ampRef: React.RefObject<number>;
+  caretRatioRef: React.RefObject<number>;
   launchSparksRef: React.RefObject<
     Array<{ x: number; y: number; vx: number; vy: number; ch: string; life: number; color: string }>
   >;
@@ -41,8 +42,9 @@ export function useGlyphVoiceDictation(
   const onValueChangeRef = useRef(onValueChange);
   onValueChangeRef.current = onValueChange;
 
-  const bandsRef = useRef<Float32Array>(new Float32Array(52));
+  const bandsRef = useRef<Float32Array>(new Float32Array(54));
   const ampRef = useRef(0.24);
+  const caretRatioRef = useRef(0.18);
   const launchSparksRef = useRef<
     Array<{ x: number; y: number; vx: number; vy: number; ch: string; life: number; color: string }>
   >([]);
@@ -61,12 +63,13 @@ export function useGlyphVoiceDictation(
 
   const triggerWordLaunch = useCallback((count: number) => {
     const colors = ["#4949fe", "#949cfe", "#fe5f14", "#fffe71", "#ffffff"];
-    for (let k = 0; k < Math.min(18, count * 6); k++) {
+    const originX = 16 + caretRatioRef.current * (680 - 32);
+    for (let k = 0; k < Math.min(18, count * 7); k++) {
       launchSparksRef.current.push({
-        x: 340 + (Math.random() - 0.5) * 240,
-        y: 52 + Math.random() * 14,
-        vx: (Math.random() - 0.5) * 52,
-        vy: -120 - Math.random() * 95,
+        x: originX + (Math.random() - 0.5) * 46,
+        y: 44 + Math.random() * 14,
+        vx: (Math.random() - 0.5) * 24,
+        vy: -135 - Math.random() * 90,
         ch: GLYPHS[Math.floor(Math.random() * GLYPHS.length)],
         life: 1,
         color: colors[k % colors.length],
@@ -118,6 +121,7 @@ export function useGlyphVoiceDictation(
     baseTextRef.current = currentValueRef.current.trim();
     setSpokenWords([]);
     prevWordCountRef.current = 0;
+    caretRatioRef.current = baseTextRef.current ? 0.35 : 0.14;
 
     if (navigator.mediaDevices?.getUserMedia) {
       try {
@@ -206,6 +210,7 @@ export function useGlyphVoiceDictation(
     spokenWords,
     bandsRef,
     ampRef,
+    caretRatioRef,
     launchSparksRef,
     toggle,
     stop,
@@ -219,14 +224,14 @@ function CrystallizingWord({ word, bornAt }: { word: string; bornAt: number }) {
 
   useEffect(() => {
     let raf = 0;
-    const dur = 400;
+    const dur = 380;
     const tick = (now: number) => {
       const p = Math.min(1, (now - bornAt) / dur);
       const locked = Math.floor(p * word.length);
       let out = "";
       for (let i = 0; i < word.length; i++) {
         if (i < locked) out += word[i];
-        else out += GLYPHS[(i * 5 + Math.floor(now / 34)) % GLYPHS.length];
+        else out += GLYPHS[(i * 5 + Math.floor(now / 32)) % GLYPHS.length];
       }
       setRendered(out);
       if (p < 1) raf = requestAnimationFrame(tick);
@@ -238,7 +243,7 @@ function CrystallizingWord({ word, bornAt }: { word: string; bornAt: number }) {
 
   return (
     <motion.span
-      initial={{ opacity: 0, y: 22, scale: 0.78, filter: "blur(3px)" }}
+      initial={{ opacity: 0, y: 26, scale: 0.78, filter: "blur(3px)" }}
       animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
       transition={{ type: "spring", stiffness: 360, damping: 24 }}
       className="inline-block text-[13.5px] leading-[1.55] text-[var(--text-primary)]"
@@ -249,33 +254,58 @@ function CrystallizingWord({ word, bornAt }: { word: string; bornAt: number }) {
 }
 
 /**
- * Overlay rendered inside the TOP text field area while listening so newly
- * spoken words visibly crystallize upward from ASCII glyphs right into text.
+ * Top text area overlay while dictating: tracks the live horizontal caret
+ * position so the ASCII mound below shifts right beneath the newest word!
  */
 export function CrystallizingWordOverlay({
   baseText,
   words,
+  caretRatioRef,
 }: {
   baseText: string;
   words: SpokenMorphWord[];
+  caretRatioRef: React.RefObject<number>;
 }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const caretRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    const box = containerRef.current;
+    const marker = caretRef.current;
+    if (!box || !marker) return;
+    const br = box.getBoundingClientRect();
+    const mr = marker.getBoundingClientRect();
+    if (br.width > 20) {
+      const ratio = (mr.left - br.left) / br.width;
+      caretRatioRef.current = Math.max(0.1, Math.min(0.9, ratio));
+    }
+  }, [baseText, words, caretRatioRef]);
+
   return (
-    <div className="pointer-events-none flex min-h-[24px] flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-0.5 text-[13.5px] leading-[1.55]">
+    <div
+      ref={containerRef}
+      className="pointer-events-none flex min-h-[24px] flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-0.5 text-[13.5px] leading-[1.55]"
+    >
       {baseText && <span className="text-[var(--text-secondary)]">{baseText}</span>}
       {words.length === 0 ? (
         <span className="font-mono text-xs text-[var(--text-muted)]">
-          Speak — ASCII glyphs rise from below and crystallize here…
+          Speak — glyphs rise directly under your words…
         </span>
       ) : (
         words.map((w) => <CrystallizingWord key={w.id} word={w.word} bornAt={w.bornAt} />)
       )}
+      <span
+        ref={caretRef}
+        className="inline-block h-3.5 w-[2px] translate-y-0.5 rounded-full bg-[#fe5f14] animate-pulse"
+      />
     </div>
   );
 }
 
 /**
- * Audio-reactive ASCII Glyph Mound rendered DIRECTLY BELOW the text field,
- * firing glowing glyphs upward into the text area above.
+ * Seamless borderless ASCII Glyph Mound directly below the text field.
+ * The crest tracks horizontally beneath the live text caret and fires
+ * glowing glyphs straight upward into each incoming word.
  */
 export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -289,7 +319,7 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = 680;
-    const H = 72;
+    const H = 64;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -297,9 +327,10 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
     let raf = 0;
     const t0 = performance.now();
     let last = t0;
-    const cols = 52;
-    const rows = 7;
+    const cols = 54;
+    const rows = 6;
     const colHeights = new Float32Array(cols);
+    let smoothCrestU = voice.caretRatioRef.current;
 
     const draw = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -310,19 +341,26 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
+      // Smoothly glide active mound peak directly under the live caret
+      smoothCrestU += (voice.caretRatioRef.current - smoothCrestU) * Math.min(1, dt * 8);
+
       const bands = voice.bandsRef.current;
       const amp = voice.ampRef.current;
 
       for (let c = 0; c < cols; c++) {
         const u = c / (cols - 1);
-        const bell = Math.exp(-Math.pow((u - 0.5) * 3.0, 2));
+        // Primary crest centered at live caret + gentle broad base swell
+        const caretPeak = Math.exp(-Math.pow((u - smoothCrestU) * 4.4, 2));
+        const baseSwell = 0.28 * Math.exp(-Math.pow((u - 0.5) * 2.4, 2));
+        const env = Math.min(1, caretPeak * 0.86 + baseSwell);
+
         const liveBand = bands[c] || 0;
         const organicWave =
-          0.52 +
-          0.28 * Math.sin(t * 6.0 + c * 0.4) +
-          0.2 * Math.cos(t * 4.2 - c * 0.24);
-        const targetH = bell * (1.2 + (amp * 3.4 + liveBand * 4.8) * organicWave);
-        colHeights[c] += (targetH - colHeights[c]) * 0.24;
+          0.54 +
+          0.26 * Math.sin(t * 6.2 + c * 0.38) +
+          0.2 * Math.cos(t * 4.0 - c * 0.25);
+        const targetH = env * (1.0 + (amp * 3.1 + liveBand * 4.4) * organicWave);
+        colHeights[c] += (targetH - colHeights[c]) * 0.25;
 
         const litRows = Math.min(rows, Math.max(1, Math.round(colHeights[c])));
         const x = 14 + u * (W - 28);
@@ -333,7 +371,8 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
           const glyphIdx = Math.min(
             GLYPHS.length - 1,
             Math.floor(
-              (heat * 0.7 + bell * 0.3 + ((c + Math.floor(t * 11)) % 3) * 0.08) * GLYPHS.length
+              (heat * 0.72 + caretPeak * 0.28 + ((c + Math.floor(t * 11)) % 3) * 0.08) *
+                GLYPHS.length
             )
           );
           const ch = GLYPHS[glyphIdx];
@@ -345,18 +384,18 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
           else if (heat > 0.12) ctx.fillStyle = "#949cfe";
           else ctx.fillStyle = "#4949fe";
 
-          ctx.globalAlpha = 0.36 + bell * 0.64;
+          ctx.globalAlpha = 0.24 + env * 0.76;
           ctx.fillText(ch, x, y);
         }
       }
 
-      // Rising ASCII particles launching UPWARD into the text field above
+      // Rising ASCII particles launching UPWARD from the caret crest straight into the text
       const sparks = voice.launchSparksRef.current;
       for (let i = sparks.length - 1; i >= 0; i--) {
         const sp = sparks[i];
         sp.x += sp.vx * dt;
         sp.y += sp.vy * dt;
-        sp.life -= dt * 2.0;
+        sp.life -= dt * 2.1;
         if (sp.life <= 0 || sp.y < -8) {
           sparks.splice(i, 1);
           continue;
@@ -372,7 +411,7 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [voice.listening, voice.bandsRef, voice.ampRef, voice.launchSparksRef]);
+  }, [voice.listening, voice.bandsRef, voice.ampRef, voice.caretRatioRef, voice.launchSparksRef]);
 
   return (
     <AnimatePresence initial={false}>
@@ -382,12 +421,13 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
           animate={{ opacity: 1, height: "auto" }}
           exit={{ opacity: 0, height: 0 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="overflow-hidden border-t border-[var(--border-subtle)] bg-[#060514]/70"
+          className="overflow-hidden"
         >
-          <div className="px-3 pb-1.5 pt-1">
+          {/* Borderless shared cavity melting smoothly under the text field */}
+          <div className="px-3 pb-1.5 pt-0">
             <canvas
               ref={canvasRef}
-              style={{ width: "100%", height: 72 }}
+              style={{ width: "100%", height: 64 }}
               className="block w-full"
             />
           </div>

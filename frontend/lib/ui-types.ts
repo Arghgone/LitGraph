@@ -25,12 +25,25 @@ export interface PaperProgressSnapshot {
   stats: PaperProgressEvent["stats"];
 }
 
+export interface OriginRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface IngestFileOrigin {
+  name: string;
+  size: number;
+  origin?: OriginRect;
+}
+
 export interface IngestTelemetryState {
   active: boolean;
   phase: IngestPhaseEvent["phase"] | "idle";
   startedAt: number | null;
   elapsedSec: number | null;
-  files: { name: string; size: number }[];
+  files: IngestFileOrigin[];
   papers: Record<string, PaperProgressSnapshot>;
   lines: string[];
   mode: "local" | "hybrid";
@@ -49,10 +62,12 @@ export interface ChatMessage {
   dockedFromComposer?: boolean;
 }
 
-export interface HoveredCitation {
+export interface CitationSparkFlight {
+  id: number;
+  fromX: number;
+  fromY: number;
   paperId: string;
   page: number;
-  rect: DOMRect;
 }
 
 export interface ActivePdfTarget {
@@ -63,4 +78,5 @@ export interface ActivePdfTarget {
   matchedText?: string;
   matchScore?: number;
   snippet?: string;
+  spotlightTriggerId?: number;
 }

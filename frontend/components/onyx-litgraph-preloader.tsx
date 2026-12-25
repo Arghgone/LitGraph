@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { OrbLoader } from "@/components/ui/orb-loader";
 
 export interface OnyxGlyph {
   d: string;
@@ -18,60 +19,49 @@ export interface OnyxPalette {
 }
 
 export interface OnyxLitgraphPreloaderProps {
-  /** Real backend readiness 0..1 (optional; orbit still runs at least minOrbitMs so launch feels intentional). */
   progress?: number;
-  /** Manually replay the launch sequence (e.g., via Ctrl+K). */
   forceOpen?: boolean;
-  /** Fired once the gate lifts and finishes. */
   onComplete?: () => void;
-  /** Minimum orbit duration in ms (default 1050ms for snappy ~2.3s total). */
   minOrbitMs?: number;
   className?: string;
 }
 
 const LITGRAPH_PALETTE: OnyxPalette = {
-  stage: "#050507",
-  metal: "#282a34",
-  shade: "#090a0f",
-  rim: "#747b8f",
-  glitter: "#f6f7fb",
-  ink: "#f4f4f6",
+  stage: "#050410",
+  metal: "#252344",
+  shade: "#09081a",
+  rim: "#949cfe",
+  glitter: "#f1f0ff",
+  ink: "#f1f0ff",
 };
 
-// Five LitGraph-native debossed marks (100x100 viewBox) + abstract feature titles
 const LITGRAPH_GLYPHS: OnyxGlyph[] = [
   {
-    // Page + XY-Cut++ layout split
     d: "M24 14 H62 L76 28 V86 H24 Z M34 40 H66 M34 54 H50 M34 68 H66 M56 50 V72",
     stroke: 6.5,
     label: "READING LAYOUTS",
   },
   {
-    // Exact citation bracket & anchor
     d: "M34 22 H22 V78 H34 M66 22 H78 V78 H66 M37 50 H63 M54 41 L63 50 L54 59",
     stroke: 7.5,
     label: "TRACING CITATIONS",
   },
   {
-    // 3-node evidence constellation
     d: "M50 22 L24 72 L76 72 Z",
     stroke: 7,
     label: "MAPPING EVIDENCE",
   },
   {
-    // Grounding verification shield + check
     d: "M50 13 L79 24 V47 C79 65 66 78 50 87 C34 78 21 65 21 47 V24 Z M35 50 L45 60 L66 39",
     stroke: 7,
     label: "GROUNDING CLAIMS",
   },
   {
-    // Zero-cloud local neural spark
     d: "M50 14 C53 40 60 47 86 50 C60 53 53 60 50 86 C47 60 40 53 14 50 C40 47 47 40 50 14 Z",
     label: "ZERO CLOUD",
   },
 ];
 
-// Hero cut-through mark: bold geometric LitGraph 3-node graph emblem
 const LITGRAPH_MARK: OnyxGlyph = {
   d: "M50 20 L22 72 H78 Z M50 38 V72",
   stroke: 12,
@@ -98,14 +88,8 @@ const DUST = [
 ];
 
 const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
-
-function ogpLit(p: number, i: number, n: number) {
-  return clamp01(clamp01(p) * n - i);
-}
-
-function ogpCount(p: number, n: number) {
-  return Math.min(n, Math.floor(clamp01(p) * n + 1e-9));
-}
+const ogpLit = (p: number, i: number, n: number) => clamp01(clamp01(p) * n - i);
+const ogpCount = (p: number, n: number) => Math.min(n, Math.floor(clamp01(p) * n + 1e-9));
 
 function ogpSlot(i: number, n: number) {
   const a = ((-90 + (360 / n) * i) * Math.PI) / 180;
@@ -221,13 +205,13 @@ function paintFace(
   g.fillRect(0, 0, n, n);
 
   const bloom = g.createRadialGradient(n * 0.26, n * 0.2, 0, n * 0.26, n * 0.2, n * 0.85);
-  bloom.addColorStop(0, "rgba(255,255,255,0.12)");
+  bloom.addColorStop(0, "rgba(148,156,254,0.16)");
   bloom.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = bloom;
   g.fillRect(0, 0, n, n);
 
-  sprinkle(g, rnd, n, 8500, "#000", 0.5);
-  sprinkle(g, rnd, n, 9500, pal.glitter, 0.9);
+  sprinkle(g, rnd, n, 8000, "#000", 0.5);
+  sprinkle(g, rnd, n, 9000, pal.glitter, 0.85);
 
   if (glyph) {
     const mask = glyphMask(glyph);
@@ -243,18 +227,19 @@ function paintFace(
     w.drawImage(mask, 0, 0);
     w.globalCompositeOperation = "source-in";
     if (mode === "cut") {
-      // Subtle thermal gradient visible inside the hero cut-through mark
+      // Louis Studios Thermal Spectrum inside the hero cut-through mark
       const cutGrad = w.createLinearGradient(0, n, n, 0);
-      cutGrad.addColorStop(0, "#121338");
-      cutGrad.addColorStop(0.42, "#22d3ee");
-      cutGrad.addColorStop(0.75, "#e11d74");
-      cutGrad.addColorStop(1, "#f97316");
+      cutGrad.addColorStop(0, "#4949fe");
+      cutGrad.addColorStop(0.36, "#949cfe");
+      cutGrad.addColorStop(0.62, "#e11802");
+      cutGrad.addColorStop(0.84, "#fe5f14");
+      cutGrad.addColorStop(1, "#fffe71");
       w.fillStyle = cutGrad;
       w.fillRect(0, 0, n, n);
     } else {
       const floor = w.createLinearGradient(0, 0, n, n);
-      floor.addColorStop(0, "#030305");
-      floor.addColorStop(1, "#14151c");
+      floor.addColorStop(0, "#050410");
+      floor.addColorStop(1, "#161430");
       w.fillStyle = floor;
       w.fillRect(0, 0, n, n);
       w.globalCompositeOperation = "source-atop";
@@ -269,20 +254,20 @@ function paintFace(
       w.drawImage(inv, -n * 3, 0);
     };
     if (mode === "cut") {
-      shade("rgba(0,0,0,0.92)", 5, 0, 5);
+      shade("rgba(0,0,0,0.9)", 5, 0, 5);
       shade("rgba(255,255,255,0.38)", 1, -1, -2);
     } else {
       shade("rgba(0,0,0,0.95)", 8, 6, 8);
-      shade("rgba(255,255,255,0.24)", 2, -2, -2);
+      shade("rgba(148,156,254,0.28)", 2, -2, -2);
     }
     w.shadowColor = "transparent";
     g.drawImage(well, 0, 0);
   }
 
   const bevel = g.createLinearGradient(0, 0, n, n);
-  bevel.addColorStop(0, "rgba(255,255,255,0.34)");
-  bevel.addColorStop(0.45, "rgba(34,211,238,0.08)");
-  bevel.addColorStop(1, "rgba(249,115,22,0.22)");
+  bevel.addColorStop(0, "rgba(206,223,252,0.38)");
+  bevel.addColorStop(0.45, "rgba(73,73,254,0.14)");
+  bevel.addColorStop(1, "rgba(254,95,20,0.28)");
   g.lineWidth = n * 0.026;
   g.strokeStyle = bevel;
   roundRect(g, n, n * 0.2);
@@ -301,8 +286,8 @@ function paintSparkle(seed: number, count: number) {
     const b = rnd();
     const r = 0.35 + b * 0.7;
     const dot = g.createRadialGradient(x, y, 0, x, y, r * 2);
-    dot.addColorStop(0, `rgba(255,255,255,${(0.5 + b * 0.45).toFixed(2)})`);
-    dot.addColorStop(1, "rgba(255,255,255,0)");
+    dot.addColorStop(0, `rgba(241,240,255,${(0.5 + b * 0.45).toFixed(2)})`);
+    dot.addColorStop(1, "rgba(241,240,255,0)");
     g.fillStyle = dot;
     g.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
   }
@@ -320,7 +305,7 @@ function paintGrain() {
     img.data[i] = v;
     img.data[i + 1] = v;
     img.data[i + 2] = v;
-    img.data[i + 3] = 28;
+    img.data[i + 3] = 24;
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -347,14 +332,17 @@ const OGP_CSS = `
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: var(--ogp-stage);
+  background-color: #050410;
+  background-image:
+    radial-gradient(50% 60% at 22% 48%, rgba(60, 54, 190, 0.24), rgba(60, 54, 190, 0) 70%),
+    radial-gradient(42% 52% at 98% 98%, rgba(150, 40, 20, 0.16), rgba(150, 40, 20, 0) 70%);
   color: var(--ogp-ink);
   --ogp-t: calc(var(--ogp-u) * 0.165);
   --ogp-r: calc(var(--ogp-u) * 0.235);
-  --ogp-h: calc(var(--ogp-u) * 0.295);
+  --ogp-h: calc(var(--ogp-u) * 0.29);
   cursor: pointer;
   user-select: none;
-  transition: opacity 420ms cubic-bezier(0.7, 0, 0.3, 1) 80ms;
+  transition: opacity 620ms cubic-bezier(0.22, 1, 0.36, 1) 120ms;
 }
 .ogp-fixed[data-phase="lift"] { opacity: 0; pointer-events: none; }
 .ogp-fixed *, .ogp-fixed *::before, .ogp-fixed *::after { box-sizing: border-box; }
@@ -364,39 +352,42 @@ const OGP_CSS = `
   inset: -20%;
   pointer-events: none;
   background: radial-gradient(
-    closest-side at calc(50% + var(--ogp-mx) * 5%) calc(46% + var(--ogp-my) * 5%),
-    rgba(34, 211, 238, 0.08),
-    rgba(225, 29, 116, 0.03) 45%,
+    closest-side at calc(50% + var(--ogp-mx) * 5%) calc(47% + var(--ogp-my) * 5%),
+    rgba(73, 73, 254, 0.14),
+    rgba(254, 95, 20, 0.05) 48%,
     transparent 100%
   );
 }
-.ogp-cone {
+.ogp-orb-handoff {
   position: absolute;
   left: 50%;
-  top: -10%;
-  width: calc(var(--ogp-u) * 1.05);
-  height: 75%;
-  transform: translateX(-50%);
-  pointer-events: none;
-  background: conic-gradient(from 180deg at 50% 0%, transparent 162deg, rgba(249, 115, 22, 0.07) 180deg, transparent 198deg);
-  filter: blur(20px);
+  top: 47%;
+  transform: translate(-50%, -50%) scale(0.5);
   opacity: 0;
-  transition: opacity 550ms ease;
+  pointer-events: none;
+  transition: opacity 680ms ease, transform 880ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.ogp-fixed[data-phase="forge"] .ogp-cone,
-.ogp-fixed[data-phase="reveal"] .ogp-cone { opacity: 1; }
+.ogp-fixed[data-phase="forge"] .ogp-orb-handoff {
+  opacity: 0.5;
+  transform: translate(-50%, -50%) scale(0.85);
+}
+.ogp-fixed[data-phase="reveal"] .ogp-orb-handoff,
+.ogp-fixed[data-phase="lift"] .ogp-orb-handoff {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
 
 .ogp-vignette {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 46%, transparent 35%, rgba(0, 0, 0, 0.78) 100%);
+  background: radial-gradient(ellipse at 50% 47%, transparent 36%, rgba(5, 4, 16, 0.78) 100%);
 }
 .ogp-grain {
   position: absolute;
   inset: -40%;
   pointer-events: none;
-  opacity: 0.45;
+  opacity: 0.4;
   mix-blend-mode: overlay;
   background-image: var(--ogp-grain);
   background-size: 140px 140px;
@@ -405,8 +396,8 @@ const OGP_CSS = `
 .ogp-mote {
   position: absolute;
   border-radius: 50%;
-  background: var(--ogp-glitter);
-  box-shadow: 0 0 6px rgba(34, 211, 238, 0.45);
+  background: #cedffc;
+  box-shadow: 0 0 6px rgba(148, 156, 254, 0.55);
   opacity: 0;
   animation: ogp-drift linear infinite;
 }
@@ -440,12 +431,12 @@ const OGP_CSS = `
   transform-style: preserve-3d;
   transform: translate3d(calc(var(--x) * var(--ogp-r)), calc(var(--y) * var(--ogp-r)), 0);
   transition: transform 880ms cubic-bezier(0.65, 0, 0.25, 1);
-  transition-delay: calc(var(--i) * 32ms);
+  transition-delay: calc(var(--i) * 38ms);
 }
 .ogp-fixed[data-phase="forge"] .ogp-slot,
 .ogp-fixed[data-phase="reveal"] .ogp-slot,
 .ogp-fixed[data-phase="lift"] .ogp-slot {
-  transform: translate3d(0, 0, calc(var(--ogp-u) * -0.12)) rotateZ(150deg) scale(0.5);
+  transform: translate3d(0, 0, calc(var(--ogp-u) * -0.12)) rotateZ(150deg) scale(0.48);
 }
 .ogp-counter, .ogp-bob, .ogp-tile, .ogp-hero, .ogp-hero-turn, .ogp-hero-bob {
   position: absolute;
@@ -454,27 +445,19 @@ const OGP_CSS = `
 }
 .ogp-counter { animation: ogp-spin 24s linear infinite reverse; }
 .ogp-bob { animation: ogp-bob 4.5s ease-in-out infinite alternate; }
-.ogp-tile {
-  transform: rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz));
-}
-.ogp-layer, .ogp-face {
-  position: absolute;
-  inset: 0;
-  border-radius: 20%;
-}
+.ogp-tile { transform: rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz)); }
+.ogp-layer, .ogp-face { position: absolute; inset: 0; border-radius: 20%; }
 .ogp-layer {
   transform: translateZ(calc(var(--ogp-t) * 0.12 * var(--k) * -1));
-  background: linear-gradient(215deg, #272936 0%, #090a10 46%, #131520 70%, var(--ogp-rim) 100%);
+  background: linear-gradient(215deg, #272546 0%, #09081a 46%, #14122e 70%, var(--ogp-rim) 100%);
 }
-.ogp-hero .ogp-layer {
-  transform: translateZ(calc(var(--ogp-h) * 0.12 * var(--k) * -1));
-}
+.ogp-hero .ogp-layer { transform: translateZ(calc(var(--ogp-h) * 0.12 * var(--k) * -1)); }
 .ogp-face {
   overflow: hidden;
   background-color: var(--ogp-shade);
   background-size: 100% 100%;
   filter: brightness(calc(0.32 + var(--ogp-lit) * 0.72));
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(190, 185, 255, 0.08);
 }
 .ogp-glit {
   position: absolute;
@@ -500,7 +483,7 @@ const OGP_CSS = `
   background: radial-gradient(
     circle at calc(30% - var(--ogp-mx) * 28%) calc(24% - var(--ogp-my) * 28%),
     rgba(255, 255, 255, 0.22),
-    rgba(34, 211, 238, 0.06) 40%,
+    rgba(148, 156, 254, 0.08) 40%,
     transparent 65%
   );
   opacity: calc(0.35 + var(--ogp-lit) * 0.55);
@@ -518,8 +501,11 @@ const OGP_CSS = `
   animation: ogp-sweep 580ms cubic-bezier(0.3, 0, 0.2, 1) forwards;
 }
 
-.ogp-slot .ogp-leaf { animation: ogp-rack 0.85s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; animation-delay: calc(80ms + var(--i) * 110ms); transition: opacity 420ms ease; }
-@keyframes ogp-rack { from { opacity: 0; filter: blur(12px) brightness(0.25); } }
+.ogp-slot .ogp-leaf {
+  animation: ogp-rack 0.85s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  animation-delay: calc(80ms + var(--i) * 110ms);
+  transition: opacity 420ms ease;
+}
 .ogp-fixed[data-phase="forge"] .ogp-slot .ogp-leaf,
 .ogp-fixed[data-phase="reveal"] .ogp-slot .ogp-leaf,
 .ogp-fixed[data-phase="lift"] .ogp-slot .ogp-leaf {
@@ -533,13 +519,13 @@ const OGP_CSS = `
   width: var(--ogp-h);
   height: var(--ogp-h);
   transform: translateZ(calc(var(--ogp-u) * -0.45)) scale(0.42);
-  transition: transform 980ms cubic-bezier(0.16, 1, 0.3, 1) 240ms;
+  transition: transform 920ms cubic-bezier(0.16, 1, 0.3, 1) 220ms;
   pointer-events: none;
 }
-.ogp-hero .ogp-leaf { opacity: 0; transition: opacity 280ms ease 200ms; }
+.ogp-hero .ogp-leaf { opacity: 0; transition: opacity 320ms ease 200ms; }
 .ogp-hero-turn {
   transform: rotateY(-180deg) rotateZ(-26deg);
-  transition: transform 1050ms cubic-bezier(0.22, 1, 0.36, 1) 260ms;
+  transition: transform 980ms cubic-bezier(0.22, 1, 0.36, 1) 240ms;
 }
 .ogp-fixed[data-phase="forge"] .ogp-hero,
 .ogp-fixed[data-phase="reveal"] .ogp-hero {
@@ -550,12 +536,12 @@ const OGP_CSS = `
   transform: rotateX(13deg) rotateY(-18deg) rotateZ(-4deg);
 }
 .ogp-fixed[data-phase="forge"] .ogp-hero .ogp-leaf,
-.ogp-fixed[data-phase="reveal"] .ogp-hero .ogp-leaf,
-.ogp-fixed[data-phase="lift"] .ogp-hero .ogp-leaf { opacity: 1; }
+.ogp-fixed[data-phase="reveal"] .ogp-hero .ogp-leaf { opacity: 1; }
 .ogp-fixed[data-phase="lift"] .ogp-hero {
-  transform: translateZ(calc(var(--ogp-u) * 1.5)) scale(1.32);
-  transition: transform 420ms cubic-bezier(0.7, 0, 0.84, 0);
+  transform: translateZ(calc(var(--ogp-u) * 1.55)) scale(1.38);
+  transition: transform 540ms cubic-bezier(0.7, 0, 0.84, 0);
 }
+.ogp-fixed[data-phase="lift"] .ogp-hero .ogp-leaf { opacity: 0; transition: opacity 380ms ease; }
 .ogp-fixed[data-phase="lift"] .ogp-hero-turn {
   transform: rotateX(13deg) rotateY(-18deg) rotateZ(-4deg);
   transition: none;
@@ -564,29 +550,6 @@ const OGP_CSS = `
 .ogp-face-back {
   transform: translateZ(calc(var(--ogp-h) * -0.12 - 0.5px)) rotateY(180deg);
   backface-visibility: hidden;
-}
-
-.ogp-flash {
-  position: absolute;
-  left: 50%;
-  top: 47%;
-  width: calc(var(--ogp-u) * 0.85);
-  height: calc(var(--ogp-u) * 0.85);
-  margin: calc(var(--ogp-u) * -0.425) 0 0 calc(var(--ogp-u) * -0.425);
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(
-    closest-side,
-    rgba(253, 224, 71, 0.22),
-    rgba(249, 115, 22, 0.1) 35%,
-    rgba(34, 211, 238, 0.07) 62%,
-    transparent
-  );
-  opacity: 0;
-  transform: scale(0.3);
-}
-.ogp-fixed[data-phase="forge"] .ogp-flash {
-  animation: ogp-flash 680ms cubic-bezier(0.2, 0.7, 0.2, 1) 240ms both;
 }
 
 .ogp-orbit-feature {
@@ -600,20 +563,18 @@ const OGP_CSS = `
   font-size: 11px;
   letter-spacing: 0.34em;
   text-transform: uppercase;
-  color: rgba(244, 244, 246, 0.62);
-  transition: opacity 240ms ease;
+  color: rgba(222, 220, 255, 0.65);
+  transition: opacity 260ms ease;
 }
 .ogp-fixed[data-phase="forge"] .ogp-orbit-feature,
 .ogp-fixed[data-phase="reveal"] .ogp-orbit-feature,
-.ogp-fixed[data-phase="lift"] .ogp-orbit-feature {
-  opacity: 0;
-}
+.ogp-fixed[data-phase="lift"] .ogp-orbit-feature { opacity: 0; }
 
 .ogp-title {
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(47% + var(--ogp-h) * 0.5 + 32px);
+  top: calc(47% + var(--ogp-h) * 0.5 + 30px);
   text-align: center;
   pointer-events: none;
 }
@@ -631,7 +592,7 @@ const OGP_CSS = `
 .ogp-letter {
   display: inline-block;
   color: transparent;
-  background: linear-gradient(180deg, #fffdf5 8%, #cbd5e1 62%, #64748b 100%);
+  background: linear-gradient(180deg, #ffffff 10%, #cedffc 60%, #949cfe 100%);
   -webkit-background-clip: text;
   background-clip: text;
   opacity: 0;
@@ -640,7 +601,7 @@ const OGP_CSS = `
 }
 .ogp-fixed[data-phase="reveal"] .ogp-letter,
 .ogp-fixed[data-phase="lift"] .ogp-letter {
-  animation: ogp-letter 420ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+  animation: ogp-letter 440ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
 }
 .ogp-caption {
   margin: 14px 0 0;
@@ -648,14 +609,11 @@ const OGP_CSS = `
   font-size: 10px;
   letter-spacing: 0.32em;
   text-transform: uppercase;
-  color: rgba(161, 166, 181, 0.72);
+  color: rgba(186, 182, 240, 0.7);
   opacity: 0;
-  transition: opacity 360ms ease 180ms, letter-spacing 520ms cubic-bezier(0.2, 0.7, 0.2, 1) 180ms;
+  transition: opacity 380ms ease 180ms, letter-spacing 540ms cubic-bezier(0.2, 0.7, 0.2, 1) 180ms;
 }
-.ogp-fixed[data-phase="reveal"] .ogp-caption {
-  opacity: 1;
-  letter-spacing: 0.4em;
-}
+.ogp-fixed[data-phase="reveal"] .ogp-caption { opacity: 1; letter-spacing: 0.4em; }
 
 .ogp-skip-hint {
   position: absolute;
@@ -666,7 +624,7 @@ const OGP_CSS = `
   font-size: 10px;
   letter-spacing: 0.24em;
   text-transform: uppercase;
-  color: rgba(161, 166, 181, 0.42);
+  color: rgba(186, 182, 240, 0.42);
   pointer-events: none;
 }
 
@@ -675,14 +633,10 @@ const OGP_CSS = `
   from { transform: translate3d(0, -4px, -6px); }
   to { transform: translate3d(0, 4px, 10px); }
 }
+@keyframes ogp-rack { from { opacity: 0; filter: blur(12px) brightness(0.25); } }
 @keyframes ogp-sweep {
   0% { transform: translateX(-70%); opacity: 1; }
   100% { transform: translateX(70%); opacity: 1; }
-}
-@keyframes ogp-flash {
-  0% { opacity: 0; transform: scale(0.3); }
-  38% { opacity: 1; }
-  100% { opacity: 0; transform: scale(1.42); }
 }
 @keyframes ogp-letter { to { opacity: 1; filter: blur(0); transform: none; } }
 @keyframes ogp-drift {
@@ -695,9 +649,9 @@ const OGP_CSS = `
 
 type Phase = "load" | "forge" | "reveal" | "lift" | "done";
 
-const FORGE_MS = 920;
-const HOLD_MS = 1050;
-const LIFT_MS = 600;
+const FORGE_MS = 900;
+const HOLD_MS = 1020;
+const LIFT_MS = 620;
 const LAYERS = 7;
 const HERO_LAYERS = 11;
 
@@ -733,7 +687,7 @@ export function OnyxLitgraphPreloader({
   progress,
   forceOpen = false,
   onComplete,
-  minOrbitMs = 2150,
+  minOrbitMs = 2050,
   className = "",
 }: OnyxLitgraphPreloaderProps) {
   const [phase, setPhase] = React.useState<Phase>("load");
@@ -766,7 +720,7 @@ export function OnyxLitgraphPreloader({
     try {
       setTex(paintAll(LITGRAPH_PALETTE));
     } catch {
-      /* CSS gradient fallback */
+      /* fallback */
     }
   }, []);
 
@@ -831,7 +785,6 @@ export function OnyxLitgraphPreloader({
       const timeFrac = clamp01((now - start) / Math.max(450, minOrbitMs));
       const easedTime = 1 - Math.pow(1 - timeFrac, 2.2);
       const ext = progressRef.current;
-      // Never finish before minOrbitMs unless user clicked to skip
       const target = rushRef.current
         ? 1
         : ext !== undefined
@@ -936,7 +889,12 @@ export function OnyxLitgraphPreloader({
     >
       <style>{OGP_CSS}</style>
       <div className="ogp-spot" />
-      <div className="ogp-cone" />
+
+      {/* Living Louis Studios Orb ignites behind the converging hero tile and stays centered into the workbench */}
+      <div className="ogp-orb-handoff" aria-hidden="true">
+        <OrbLoader size={144} speed={1.1} label="LitGraph awakening" />
+      </div>
+
       <div className="ogp-dust" aria-hidden="true">
         {DUST.map(([left, top, size, dur, delay], i) => (
           <span
@@ -953,12 +911,11 @@ export function OnyxLitgraphPreloader({
           />
         ))}
       </div>
-      <div className="ogp-flash" />
 
       <div className="ogp-cam" aria-hidden="true">
         <div className="ogp-rig">
           <div className="ogp-ring">
-            {LITGRAPH_GLYPHS.map((g, i) => {
+            {LITGRAPH_GLYPHS.map((_, i) => {
               const { x, y } = ogpSlot(i, n);
               const [rx, ry, rz] = TILTS[i % TILTS.length];
               return (
@@ -1019,7 +976,6 @@ export function OnyxLitgraphPreloader({
         </div>
       </div>
 
-      {/* Abstract feature sequence while orbiting — LITGRAPH only reveals at convergence */}
       <div className="ogp-orbit-feature" aria-hidden="true">
         {activeFeature}
       </div>
