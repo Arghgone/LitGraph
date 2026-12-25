@@ -4,7 +4,7 @@
 :root {
   color-scheme: light;
   --bg-canvas: #f5f5fc;
-  --bg-surface: rgba(255, 255, 255, 0.86);
+  --bg-surface: rgba(255, 255, 255, 0.88);
   --bg-elevated: #ffffff;
   --bg-subtle: rgba(73, 73, 254, 0.045);
   --border-subtle: rgba(73, 73, 254, 0.12);
@@ -12,38 +12,19 @@
   --text-primary: #0b0a1c;
   --text-secondary: #434168;
   --text-muted: #78769c;
-
-  /* Authentic Louis Studios Thermal Spectrum */
-  --thermal-cobalt: #4949fe;
-  --thermal-lavender: #949cfe;
-  --thermal-ice: #cedffc;
-  --thermal-ink: #170816;
-  --thermal-crimson: #e11802;
-  --thermal-orange: #fe5f14;
-  --thermal-yellow: #fffe71;
-  --thermal-white: #ffffff;
 }
 
 .dark {
   color-scheme: dark;
   --bg-canvas: #050410;
-  --bg-surface: rgba(11, 10, 26, 0.76);
+  --bg-surface: rgba(11, 10, 26, 0.78);
   --bg-elevated: #0b0a1b;
   --bg-subtle: rgba(140, 130, 255, 0.055);
   --border-subtle: rgba(170, 160, 255, 0.11);
-  --border-strong: rgba(190, 185, 255, 0.19);
+  --border-strong: rgba(190, 185, 255, 0.20);
   --text-primary: #f1f0ff;
   --text-secondary: rgba(222, 220, 255, 0.66);
-  --text-muted: rgba(186, 182, 240, 0.44);
-
-  --thermal-cobalt: #4949fe;
-  --thermal-lavender: #949cfe;
-  --thermal-ice: #cedffc;
-  --thermal-ink: #170816;
-  --thermal-crimson: #e11802;
-  --thermal-orange: #fe5f14;
-  --thermal-yellow: #fffe71;
-  --thermal-white: #ffffff;
+  --text-muted: rgba(186, 182, 240, 0.45);
 }
 
 @layer base {
@@ -60,21 +41,20 @@
   }
 }
 
-/* Authentic Louis Studios radial indigo + warm ember corner atmosphere */
+/* Authentic Louis Studios cosmic indigo atmosphere (zero harsh red wash) */
 .thermal-canvas {
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(50% 60% at 22% 48%, rgba(60, 54, 190, 0.22), rgba(60, 54, 190, 0) 70%),
-    radial-gradient(42% 52% at 98% 98%, rgba(150, 40, 20, 0.15), rgba(150, 40, 20, 0) 70%);
+    radial-gradient(52% 62% at 22% 48%, rgba(60, 54, 190, 0.22), rgba(60, 54, 190, 0) 70%),
+    radial-gradient(44% 52% at 96% 96%, rgba(120, 88, 220, 0.12), rgba(120, 88, 220, 0) 70%);
 }
 
 :root:not(.dark) .thermal-canvas {
   background-image:
     radial-gradient(50% 60% at 22% 48%, rgba(73, 73, 254, 0.06), transparent 70%),
-    radial-gradient(42% 52% at 98% 98%, rgba(254, 95, 20, 0.05), transparent 70%);
+    radial-gradient(42% 52% at 98% 98%, rgba(148, 156, 254, 0.06), transparent 70%);
 }
 
-/* Seamless constant-velocity SVG perimeter Border Beam */
 @keyframes svg-perimeter-beam {
   from {
     stroke-dashoffset: 0;
@@ -114,13 +94,14 @@
   }
 }
 
+/* Calm Frosted Silver-Indigo Guardrail Rim (zero harsh red) */
 .guardrail-abstain-rim {
   position: relative;
-  border: 1px solid rgba(254, 95, 20, 0.38);
+  border: 1px solid rgba(148, 156, 254, 0.32);
   background: linear-gradient(
     180deg,
-    rgba(225, 24, 2, 0.09) 0%,
-    rgba(254, 95, 20, 0.04) 45%,
+    rgba(148, 156, 254, 0.09) 0%,
+    rgba(73, 73, 254, 0.03) 48%,
     transparent 100%
   );
 }
@@ -163,7 +144,7 @@
   border-radius: 9999px;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(254, 95, 20, 0.55);
+  background: rgba(148, 156, 254, 0.52);
 }
 
 ::view-transition-old(root),

@@ -10,6 +10,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Square } from "lucide-react";
 
 import { exportAudit, type EvidenceRecord } from "@/lib/api";
+import { soundFX } from "@/lib/sound";
 import type { ChatMessage } from "@/lib/ui-types";
 import { ThermalOrb } from "@/components/thermal-orb";
 import {
@@ -88,6 +89,8 @@ export function ChatPanel({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const vanishCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const voiceBaseRef = useRef("");
+  const inputRef = useRef("");
+  inputRef.current = input;
 
   const composerDisabled = isStreaming || !composerDocked || composerAirborne || composerStandby;
   const voice = useGlyphVoiceDictation(input, setInput, composerDisabled);
@@ -162,13 +165,37 @@ export function ChatPanel({
   }, []);
 
   const submitQuery = useCallback(() => {
-    const q = input.trim();
+    const q = inputRef.current.trim();
     if (!q || composerDisabled) return;
-    if (voice.listening) voice.stop();
-    fireVanishBurst();
+    if (voice.listening) voice.stop(true);
+    voiceBaseRef.current = "";
+    inputRef.current = "";
     setInput("");
+    if (textareaRef.current) {
+      textareaRef.current.value = "";
+      textareaRef.current.style.height = "24px";
+    }
+    soundFX.playPromptSend();
+    fireVanishBurst();
     onSend(q);
-  }, [input, composerDisabled, voice, fireVanishBurst, onSend]);
+  }, [composerDisabled, voice, fireVanishBurst, onSend]);
+
+  // Pressing Enter while dictating sends immediately instead of toggling the mic button!
+  useEffect(() => {
+    if (!voice.listening) return;
+    const onWinKey = (e: KeyboardEvent) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        submitQuery();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        voice.stop(false);
+      }
+    };
+    window.addEventListener("keydown", onWinKey, true);
+    return () => window.removeEventListener("keydown", onWinKey, true);
+  }, [voice.listening, voice.stop, submitQuery]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -288,7 +315,7 @@ export function ChatPanel({
           hideEmptyState ? null : (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-3 text-center">
               {/* Living Louis Studios Orb is the sole calm centerpiece */}
-              <ThermalOrb size={144} active={isStreaming} />
+              <div data-workbench-hero-orb="true"><ThermalOrb size={144} active={isStreaming} /></div>
               <div className="space-y-1.5">
                 <h1 className="text-lg font-medium tracking-tight text-[var(--text-primary)]">
                   LitGraph Workbench
@@ -595,10 +622,16 @@ export function ChatPanel({
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
+                  tabIndex={-1}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!voice.listening) voiceBaseRef.current = input.trim();
+                    e.currentTarget.blur();
+                    if (!voice.listening) voiceBaseRef.current = inputRef.current.trim();
                     voice.toggle();
+                    if (voice.listening) {
+                      setTimeout(() => textareaRef.current?.focus(), 20);
+                    }
                   }}
                   disabled={composerDisabled || !voice.supported}
                   title={
@@ -610,7 +643,7 @@ export function ChatPanel({
                   }
                   className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
                     voice.listening
-                      ? "border-[#fe5f14]/65 bg-[#fe5f14]/18 text-[#fffe71]"
+                      ? "border-[#949cfe]/75 bg-[#4949fe]/24 text-[#cedffc]"
                       : "border-transparent text-[var(--text-secondary)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -625,7 +658,7 @@ export function ChatPanel({
                   <button
                     type="button"
                     onClick={onStop}
-                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#fe5f14]/45 bg-[#fe5f14]/16 px-3 font-mono text-[11px] text-[#fffe71] transition-colors hover:bg-[#fe5f14]/26"
+                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/45 bg-[#4949fe]/18 px-3 font-mono text-[11px] text-[#cedffc] transition-colors hover:bg-[#4949fe]/30"
                   >
                     <Square className="h-3 w-3 fill-current" /> Stop
                   </button>

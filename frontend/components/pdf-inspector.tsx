@@ -16,6 +16,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { pdfUrl } from "@/lib/api";
+import { soundFX } from "@/lib/sound";
 import type { ActivePdfTarget } from "@/lib/ui-types";
 
 export interface PdfInspectorProps {
@@ -34,12 +35,17 @@ interface NormRect {
   y1: number;
 }
 
+interface RenderTaskLike {
+  promise: Promise<void>;
+  cancel: () => void;
+}
+
 interface PdfPageLike {
   getViewport: (opts: { scale: number }) => { width: number; height: number };
   render: (opts: {
     canvasContext: CanvasRenderingContext2D;
     viewport: { width: number; height: number };
-  }) => { promise: Promise<void>; cancel: () => void };
+  }) => RenderTaskLike;
 }
 
 interface PdfDocLike {
@@ -83,12 +89,19 @@ export function PdfInspector({
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<PdfDocLike | null>(null);
 
+  // Per-canvas serialized render task cancellation (prevents pdfjs "same canvas" crash on rapid zoom!)
+  const topTaskRef = useRef<RenderTaskLike | null>(null);
+  const underTaskRef = useRef<RenderTaskLike | null>(null);
+  const topSeqRef = useRef(0);
+  const underSeqRef = useRef(0);
+
   const [numPages, setNumPages] = useState(0);
   const [zoom, setZoom] = useState(1.1);
+  const [debouncedZoom, setDebouncedZoom] = useState(1.1);
+  const [renderedZoom, setRenderedZoom] = useState(1.1);
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Auto-fading 2.4s Spotlight pulse (triggered on spark landing) + optional manual pin
   const [spotlightPulse, setSpotlightPulse] = useState(false);
   const [spotlightPinned, setSpotlightPinned] = useState(false);
 
@@ -122,15 +135,40 @@ export function PdfInspector({
   const paperId = target?.paperId ?? null;
   const page = target?.page ?? 1;
 
+  // Debounce HiDPI pdfjs redraw by 130ms while CSS scales smoothly at 144Hz in real time
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedZoom(zoom), 130);
+    return () => clearTimeout(t);
+  }, [zoom]);
+
   const renderPageToCanvas = useCallback(
     async (
       doc: PdfDocLike,
       pageNo: number,
       canvas: HTMLCanvasElement,
-      scale: number
+      scale: number,
+      slot: "top" | "under"
     ): Promise<{ w: number; h: number; ptW: number; ptH: number } | null> => {
+      const taskRef = slot === "top" ? topTaskRef : underTaskRef;
+      const seqRef = slot === "top" ? topSeqRef : underSeqRef;
+      const mySeq = ++seqRef.current;
+
+      // Cancel and await previous render on this exact canvas before starting a new one
+      if (taskRef.current) {
+        try {
+          taskRef.current.cancel();
+          await taskRef.current.promise.catch(() => {});
+        } catch {
+          /* ignore */
+        }
+        taskRef.current = null;
+      }
+      if (mySeq !== seqRef.current) return null;
+
       const safe = Math.max(1, Math.min(doc.numPages, pageNo));
       const pdfPage = await doc.getPage(safe);
+      if (mySeq !== seqRef.current) return null;
+
       const ptVp = pdfPage.getViewport({ scale: 1 });
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const cssVp = pdfPage.getViewport({ scale });
@@ -140,8 +178,22 @@ export function PdfInspector({
       canvas.height = Math.floor(hiVp.height);
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
+
       const task = pdfPage.render({ canvasContext: ctx, viewport: hiVp });
-      await task.promise;
+      taskRef.current = task;
+      try {
+        await task.promise;
+      } catch (err) {
+        const msg = String(err ?? "");
+        if (msg.includes("RenderingCancelled") || msg.includes("same canvas")) {
+          return null;
+        }
+        throw err;
+      } finally {
+        if (taskRef.current === task) taskRef.current = null;
+      }
+
+      if (mySeq !== seqRef.current) return null;
       return {
         w: Math.floor(cssVp.width),
         h: Math.floor(cssVp.height),
@@ -166,6 +218,7 @@ export function PdfInspector({
     return () => el.removeEventListener("wheel", onWheel);
   }, [paperId]);
 
+  // Load PDF document
   useEffect(() => {
     if (!paperId) {
       pdfDocRef.current = null;
@@ -203,6 +256,7 @@ export function PdfInspector({
     };
   }, [paperId]);
 
+  // Crisp HiDPI render whenever page or debouncedZoom settles
   useEffect(() => {
     const doc = pdfDocRef.current;
     const canvas = canvasRef.current;
@@ -211,18 +265,20 @@ export function PdfInspector({
     let cancelled = false;
     (async () => {
       try {
-        const dims = await renderPageToCanvas(doc, page, canvas, zoom);
+        const dims = await renderPageToCanvas(doc, page, canvas, debouncedZoom, "top");
         if (cancelled || !dims) return;
+        setError(null);
         setPageDims({ w: dims.w, h: dims.h });
         setPagePtSize({ w: dims.ptW, h: dims.ptH });
+        setRenderedZoom(debouncedZoom);
 
         const under = underCanvasRef.current;
         if (under && page < numPages) {
-          renderPageToCanvas(doc, page + 1, under, zoom).catch(() => {});
+          renderPageToCanvas(doc, page + 1, under, debouncedZoom, "under").catch(() => {});
         }
       } catch (err) {
         const msg = String(err ?? "");
-        if (!cancelled && !msg.includes("RenderingCancelled")) {
+        if (!cancelled && !msg.includes("RenderingCancelled") && !msg.includes("same canvas")) {
           setError("Could not render PDF page");
         }
       }
@@ -231,7 +287,7 @@ export function PdfInspector({
     return () => {
       cancelled = true;
     };
-  }, [paperId, page, zoom, numPages, renderPageToCanvas]);
+  }, [paperId, page, debouncedZoom, numPages, renderPageToCanvas]);
 
   const finalizeTurn = useCallback(
     (nextPage: number) => {
@@ -264,18 +320,19 @@ export function PdfInspector({
       if (next === page) return;
 
       setAnimatingTurn(true);
+      soundFX.playPageTurn();
       const under = underCanvasRef.current;
       const startFlip = () => {
         setCurlProgress(delta > 0 ? -1 : 1);
         setTimeout(() => finalizeTurn(next), 270);
       };
       if (under) {
-        renderPageToCanvas(doc, next, under, zoom).then(startFlip).catch(startFlip);
+        renderPageToCanvas(doc, next, under, debouncedZoom, "under").then(startFlip).catch(startFlip);
       } else {
         startFlip();
       }
     },
-    [numPages, page, zoom, animatingTurn, renderPageToCanvas, finalizeTurn]
+    [numPages, page, debouncedZoom, animatingTurn, renderPageToCanvas, finalizeTurn]
   );
 
   const fitWidth = useCallback(() => {
@@ -325,7 +382,9 @@ export function PdfInspector({
       const valid = wantPage >= 1 && wantPage <= numPages;
       if (valid && d.previewedPage !== wantPage && pdfDocRef.current && underCanvasRef.current) {
         d.previewedPage = wantPage;
-        renderPageToCanvas(pdfDocRef.current, wantPage, underCanvasRef.current, zoom).catch(() => {});
+        renderPageToCanvas(pdfDocRef.current, wantPage, underCanvasRef.current, debouncedZoom, "under").catch(
+          () => {}
+        );
       }
       const span = Math.max(220, pageDims.w * 0.65);
       const norm = valid
@@ -352,10 +411,12 @@ export function PdfInspector({
 
     if ((dx < -55 || (dx < -25 && vel > 0.45)) && page < numPages) {
       setAnimatingTurn(true);
+      soundFX.playPageTurn();
       setCurlProgress(-1);
       setTimeout(() => finalizeTurn(page + 1), 230);
     } else if ((dx > 55 || (dx > 25 && vel > 0.45)) && page > 1) {
       setAnimatingTurn(true);
+      soundFX.playPageTurn();
       setCurlProgress(1);
       setTimeout(() => finalizeTurn(page - 1), 230);
     } else {
@@ -363,7 +424,12 @@ export function PdfInspector({
     }
   };
 
+  // Preserve BBox strictly on target.highlightPage so flipping away & back ALWAYS restores it!
+  const onHighlightedPage =
+    target?.highlightPage === undefined || target.highlightPage === page;
+
   const spotlightRects = useMemo(() => {
+    if (!onHighlightedPage) return [];
     const normalizeBox = (b: number[]): NormRect | null => {
       if (!b || b.length !== 4) return null;
       let [x0, y0, x1, y1] = b;
@@ -396,21 +462,17 @@ export function PdfInspector({
       if (r) raw.push(r);
     }
     return mergeContiguousRects(raw);
-  }, [target?.subBboxesNorm, target?.bbox, pagePtSize.w, pagePtSize.h]);
+  }, [onHighlightedPage, target?.subBboxesNorm, target?.bbox, pagePtSize.w, pagePtSize.h]);
 
   const hasBbox = spotlightRects.length > 0 && pageDims.w > 0;
 
-  // Trigger 2.4s Spotlight pulse on Spark landing (then fade smoothly into clean non-thermal BBox)
   useEffect(() => {
     if (!hasBbox || (!sparkLandedId && !target?.spotlightTriggerId)) return;
     setSpotlightPulse(true);
-    const timer = setTimeout(() => {
-      setSpotlightPulse(false);
-    }, 2400);
+    const timer = setTimeout(() => setSpotlightPulse(false), 2400);
     return () => clearTimeout(timer);
   }, [sparkLandedId, target?.spotlightTriggerId, hasBbox]);
 
-  // Auto-scroll smoothly to highlighted BBox
   useEffect(() => {
     const wrap = scrollWrapRef.current;
     if (!wrap || !spotlightRects.length || !pageDims.h) return;
@@ -427,6 +489,11 @@ export function PdfInspector({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded, onToggleExpand]);
+
+  // Smooth live CSS scale ratio while debounced HiDPI re-render catches up
+  const liveScale = renderedZoom > 0 ? zoom / renderedZoom : 1;
+  const displayW = pageDims.w ? Math.round(pageDims.w * liveScale) : undefined;
+  const displayH = pageDims.h ? Math.round(pageDims.h * liveScale) : undefined;
 
   const showScrim = hasBbox && (spotlightPulse || spotlightPinned);
   const absCurl = Math.abs(curlProgress);
@@ -446,7 +513,7 @@ export function PdfInspector({
           <span className="truncate font-mono text-xs text-[var(--text-primary)]">
             {paperId ? paperId.replace(/\.pdf$/i, "") : "PDF Reader"}
           </span>
-          {target?.matchScore !== undefined && target.matchScore > 0 && (
+          {onHighlightedPage && target?.matchScore !== undefined && target.matchScore > 0 && (
             <span className="hidden shrink-0 items-center gap-1 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] text-blue-200 xl:inline-flex">
               <Sparkles className="h-2.5 w-2.5" />
               Exact · {Math.round(target.matchScore * 100)}%
@@ -572,22 +639,22 @@ export function PdfInspector({
             </p>
           </div>
         ) : error ? (
-          <div className="my-auto rounded-xl border border-[#e11802]/40 bg-[#e11802]/12 px-4 py-3 text-xs text-[#fffe71]">
+          <div className="my-auto rounded-xl border border-[#949cfe]/35 bg-[#4949fe]/12 px-4 py-3 text-xs text-[#cedffc]">
             {error}
           </div>
         ) : (
           <div
             style={{
-              width: pageDims.w || undefined,
-              height: pageDims.h || undefined,
+              width: displayW,
+              height: displayH,
             }}
             className="relative shrink-0"
           >
             <canvas
               ref={underCanvasRef}
               style={{
-                width: pageDims.w || "auto",
-                height: pageDims.h || "auto",
+                width: displayW ?? "auto",
+                height: displayH ?? "auto",
                 opacity: absCurl > 0.01 ? 1 : 0,
               }}
               className="pointer-events-none absolute inset-0 block rounded-lg bg-white shadow-xl"
@@ -595,8 +662,8 @@ export function PdfInspector({
 
             <div
               style={{
-                width: pageDims.w || undefined,
-                height: pageDims.h || undefined,
+                width: displayW,
+                height: displayH,
                 transformOrigin: peelingForward ? "left center" : "right center",
                 transform: `rotateY(${rotateYDeg}deg) skewY(${skewYDeg}deg)`,
                 transition:
@@ -610,8 +677,8 @@ export function PdfInspector({
               <canvas
                 ref={canvasRef}
                 style={{
-                  width: pageDims.w || "auto",
-                  height: pageDims.h || "auto",
+                  width: displayW ?? "auto",
+                  height: displayH ?? "auto",
                 }}
                 className={`block bg-white transition-opacity duration-150 ${
                   loadingDoc ? "opacity-55" : "opacity-100"
@@ -693,7 +760,6 @@ export function PdfInspector({
                 </svg>
               )}
 
-              {/* Spark landing target coordinate */}
               {hasBbox && spotlightRects[0] && (
                 <div
                   data-pdf-spark-target="active"
@@ -714,7 +780,7 @@ export function PdfInspector({
       {paperId && numPages > 0 && (
         <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]">
           <span>Wheel to zoom · Drag up/down to pan · Drag sideways to turn page</span>
-          {target?.matchedText && (
+          {onHighlightedPage && target?.matchedText && (
             <span className="max-w-[240px] truncate text-[var(--text-secondary)]">
               “{target.matchedText}”
             </span>

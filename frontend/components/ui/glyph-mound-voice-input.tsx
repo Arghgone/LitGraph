@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { soundFX } from "@/lib/sound";
 
 const GLYPHS = ["·", ":", "-", "+", "*", "#", "%", "@"];
 
@@ -22,7 +23,21 @@ export interface GlyphVoiceState {
     Array<{ x: number; y: number; vx: number; vy: number; ch: string; life: number; color: string }>
   >;
   toggle: () => void;
+  stop: (silent?: boolean) => void;
+}
+
+interface SpeechRecLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult:
+    | ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void)
+    | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
   stop: () => void;
+  abort?: () => void;
 }
 
 export function useGlyphVoiceDictation(
@@ -34,7 +49,8 @@ export function useGlyphVoiceDictation(
   const [supported, setSupported] = useState(true);
   const [spokenWords, setSpokenWords] = useState<SpokenMorphWord[]>([]);
 
-  const recRef = useRef<{ stop: () => void } | null>(null);
+  const recRef = useRef<SpeechRecLike | null>(null);
+  const stoppedRef = useRef(true);
   const baseTextRef = useRef("");
   const prevWordCountRef = useRef(0);
   const currentValueRef = useRef(currentValue);
@@ -50,20 +66,43 @@ export function useGlyphVoiceDictation(
   >([]);
   const audioCleanupRef = useRef<(() => void) | null>(null);
 
+  const stop = useCallback((silent = false) => {
+    const wasListening = !stoppedRef.current;
+    stoppedRef.current = true;
+    const rec = recRef.current;
+    recRef.current = null;
+    if (rec) {
+      // Detach handlers BEFORE stopping so no late onresult callback can refill cleared input!
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        if (rec.abort) rec.abort();
+        else rec.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    audioCleanupRef.current?.();
+    audioCleanupRef.current = null;
+    setListening(false);
+    setSpokenWords([]);
+    prevWordCountRef.current = 0;
+    if (wasListening && !silent) soundFX.playMicStop();
+  }, []);
+
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     if (!w.SpeechRecognition && !w.webkitSpeechRecognition) {
       setSupported(false);
     }
-    return () => {
-      recRef.current?.stop();
-      audioCleanupRef.current?.();
-    };
-  }, []);
+    return () => stop(true);
+  }, [stop]);
 
   const triggerWordLaunch = useCallback((count: number) => {
     const colors = ["#4949fe", "#949cfe", "#fe5f14", "#fffe71", "#ffffff"];
     const originX = 16 + caretRatioRef.current * (680 - 32);
+    soundFX.playGlyphTick();
     for (let k = 0; k < Math.min(18, count * 7); k++) {
       launchSparksRef.current.push({
         x: originX + (Math.random() - 0.5) * 46,
@@ -77,55 +116,34 @@ export function useGlyphVoiceDictation(
     }
   }, []);
 
-  const stop = useCallback(() => {
-    try {
-      recRef.current?.stop();
-    } catch {
-      /* ignore */
-    }
-    recRef.current = null;
-    audioCleanupRef.current?.();
-    audioCleanupRef.current = null;
-    setListening(false);
-    setSpokenWords([]);
-    prevWordCountRef.current = 0;
-  }, []);
-
   const toggle = useCallback(async () => {
     if (disabled || !supported) return;
-    if (listening) {
-      stop();
+    if (!stoppedRef.current) {
+      stop(false);
       return;
     }
 
     const w = window as unknown as Record<string, unknown>;
     const SpeechRec = (w.SpeechRecognition || w.webkitSpeechRecognition) as
-      | (new () => {
-          continuous: boolean;
-          interimResults: boolean;
-          lang: string;
-          onresult:
-            | ((ev: {
-                results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
-              }) => void)
-            | null;
-          onerror: (() => void) | null;
-          onend: (() => void) | null;
-          start: () => void;
-          stop: () => void;
-        })
+      | (new () => SpeechRecLike)
       | undefined;
 
     if (!SpeechRec) return;
 
+    stoppedRef.current = false;
     baseTextRef.current = currentValueRef.current.trim();
     setSpokenWords([]);
     prevWordCountRef.current = 0;
     caretRatioRef.current = baseTextRef.current ? 0.35 : 0.14;
+    soundFX.playMicStart();
 
     if (navigator.mediaDevices?.getUserMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (stoppedRef.current) {
+          stream.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
         const ac = new AudioContext();
         const src = ac.createMediaStreamSource(stream);
         const analyser = ac.createAnalyser();
@@ -160,11 +178,14 @@ export function useGlyphVoiceDictation(
       }
     }
 
+    if (stoppedRef.current) return;
+
     const rec = new SpeechRec();
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = "en-US";
     rec.onresult = (ev) => {
+      if (stoppedRef.current) return;
       let finalStr = "";
       let interimStr = "";
       for (let i = 0; i < ev.results.length; i++) {
@@ -193,16 +214,16 @@ export function useGlyphVoiceDictation(
       const nextFull = baseTextRef.current ? `${baseTextRef.current} ${spoken}` : spoken;
       onValueChangeRef.current(nextFull.trim());
     };
-    rec.onerror = () => stop();
-    rec.onend = () => stop();
+    rec.onerror = () => stop(true);
+    rec.onend = () => stop(true);
     recRef.current = rec;
     setListening(true);
     try {
       rec.start();
     } catch {
-      stop();
+      stop(true);
     }
-  }, [disabled, supported, listening, stop, triggerWordLaunch]);
+  }, [disabled, supported, stop, triggerWordLaunch]);
 
   return {
     listening,
@@ -253,10 +274,6 @@ function CrystallizingWord({ word, bornAt }: { word: string; bornAt: number }) {
   );
 }
 
-/**
- * Top text area overlay while dictating: tracks the live horizontal caret
- * position so the ASCII mound below shifts right beneath the newest word!
- */
 export function CrystallizingWordOverlay({
   baseText,
   words,
@@ -289,24 +306,19 @@ export function CrystallizingWordOverlay({
       {baseText && <span className="text-[var(--text-secondary)]">{baseText}</span>}
       {words.length === 0 ? (
         <span className="font-mono text-xs text-[var(--text-muted)]">
-          Speak — glyphs rise directly under your words…
+          Speak — glyphs rise directly under your words · press Enter to send…
         </span>
       ) : (
         words.map((w) => <CrystallizingWord key={w.id} word={w.word} bornAt={w.bornAt} />)
       )}
       <span
         ref={caretRef}
-        className="inline-block h-3.5 w-[2px] translate-y-0.5 rounded-full bg-[#fe5f14] animate-pulse"
+        className="inline-block h-3.5 w-[2px] translate-y-0.5 rounded-full bg-[#949cfe] animate-pulse"
       />
     </div>
   );
 }
 
-/**
- * Seamless borderless ASCII Glyph Mound directly below the text field.
- * The crest tracks horizontally beneath the live text caret and fires
- * glowing glyphs straight upward into each incoming word.
- */
 export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -341,7 +353,6 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
-      // Smoothly glide active mound peak directly under the live caret
       smoothCrestU += (voice.caretRatioRef.current - smoothCrestU) * Math.min(1, dt * 8);
 
       const bands = voice.bandsRef.current;
@@ -349,7 +360,6 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
 
       for (let c = 0; c < cols; c++) {
         const u = c / (cols - 1);
-        // Primary crest centered at live caret + gentle broad base swell
         const caretPeak = Math.exp(-Math.pow((u - smoothCrestU) * 4.4, 2));
         const baseSwell = 0.28 * Math.exp(-Math.pow((u - 0.5) * 2.4, 2));
         const env = Math.min(1, caretPeak * 0.86 + baseSwell);
@@ -378,10 +388,9 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
           const ch = GLYPHS[glyphIdx];
 
           if (heat > 0.8) ctx.fillStyle = "#ffffff";
-          else if (heat > 0.62) ctx.fillStyle = "#fffe71";
-          else if (heat > 0.44) ctx.fillStyle = "#fe5f14";
-          else if (heat > 0.26) ctx.fillStyle = "#e11802";
-          else if (heat > 0.12) ctx.fillStyle = "#949cfe";
+          else if (heat > 0.6) ctx.fillStyle = "#fffe71";
+          else if (heat > 0.4) ctx.fillStyle = "#fe5f14";
+          else if (heat > 0.2) ctx.fillStyle = "#949cfe";
           else ctx.fillStyle = "#4949fe";
 
           ctx.globalAlpha = 0.24 + env * 0.76;
@@ -389,7 +398,6 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
         }
       }
 
-      // Rising ASCII particles launching UPWARD from the caret crest straight into the text
       const sparks = voice.launchSparksRef.current;
       for (let i = sparks.length - 1; i >= 0; i--) {
         const sp = sparks[i];
@@ -423,7 +431,6 @@ export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
           className="overflow-hidden"
         >
-          {/* Borderless shared cavity melting smoothly under the text field */}
           <div className="px-3 pb-1.5 pt-0">
             <canvas
               ref={canvasRef}

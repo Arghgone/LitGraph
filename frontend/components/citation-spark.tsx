@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { soundFX } from "@/lib/sound";
 import type { CitationSparkFlight } from "@/lib/ui-types";
 
 interface CitationSparkProps {
@@ -48,6 +49,7 @@ export function CitationSpark({ flight, onLand, onDone }: CitationSparkProps) {
       return { x: W * 0.74, y: H * 0.44 };
     };
 
+    soundFX.playSparkLaunch();
     const startX = flight.fromX;
     const startY = flight.fromY;
     const trail: Array<{ x: number; y: number }> = [];
@@ -114,6 +116,7 @@ export function CitationSpark({ flight, onLand, onDone }: CitationSparkProps) {
           landed = true;
           impactX = tgt.x;
           impactY = tgt.y;
+          soundFX.playSparkLand();
           onLandRef.current(flight.id);
           for (let k = 0; k < 12; k++) {
             const ang = (Math.PI * 2 * k) / 12 + Math.random() * 0.3;

@@ -73,6 +73,7 @@ export interface CitationSparkFlight {
 export interface ActivePdfTarget {
   paperId: string;
   page: number;
+  highlightPage?: number;
   bbox?: number[] | null;
   subBboxesNorm?: number[][];
   matchedText?: string;

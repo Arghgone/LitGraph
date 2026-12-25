@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { ShieldAlert, Info } from "lucide-react";
+import { ShieldCheck, Info } from "lucide-react";
 import type { AbstainEvent, LowConfidenceEvent } from "@/lib/api";
 
 export const CITATION_REGEX =
@@ -30,7 +30,7 @@ export function CitationPill({ paperId, page, onClick }: CitationPillProps) {
         e.stopPropagation();
         onClick?.(cleanId, page, e.currentTarget.getBoundingClientRect());
       }}
-      className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-[#949cfe]/75 hover:bg-[#4949fe]/15 hover:text-[#cedffc]"
+      className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-none text-[var(--text-primary)] transition-colors duration-150 hover:border-[#949cfe]/80 hover:bg-[#4949fe]/15 hover:text-[#cedffc]"
       title={`Jump to ${cleanId}, Page ${page}`}
     >
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#949cfe]" />
@@ -103,7 +103,7 @@ export function StreamingInkProse({ text, onCitationClick }: StreamingInkProsePr
           </span>
         );
       })}
-      <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-gradient-to-t from-[#4949fe] via-[#fe5f14] to-[#fffe71] animate-pulse align-baseline" />
+      <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-gradient-to-t from-[#4949fe] via-[#949cfe] to-[#cedffc] animate-pulse align-baseline" />
     </div>
   );
 }
@@ -117,20 +117,20 @@ export function GuardrailBanner({
 }) {
   if (abstain) {
     return (
-      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#fe5f14]/40 bg-gradient-to-r from-[#e11802]/12 via-[#fe5f14]/8 to-transparent px-3.5 py-2">
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#949cfe]/35 bg-gradient-to-r from-[#4949fe]/12 via-[#949cfe]/8 to-transparent px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-[#fe5f14]" />
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#cedffc]" />
           <div className="min-w-0">
-            <div className="text-xs font-medium tracking-wide text-[#fffe71]">
+            <div className="text-xs font-medium tracking-wide text-[#f1f0ff]">
               Unverified in Corpus
             </div>
             <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-              Hard guardrail active · {abstain.reason}
+              Evidence guardrail · {abstain.reason}
             </div>
           </div>
         </div>
         {abstain.top1_logit !== null && abstain.top1_logit !== undefined && (
-          <span className="shrink-0 rounded-md border border-[#fe5f14]/30 bg-black/25 px-2 py-0.5 font-mono text-[10px] text-[#fffe71]">
+          <span className="shrink-0 rounded-md border border-[#949cfe]/25 bg-black/25 px-2 py-0.5 font-mono text-[10px] text-[#cedffc]">
             logit {abstain.top1_logit.toFixed(2)}
           </span>
         )}

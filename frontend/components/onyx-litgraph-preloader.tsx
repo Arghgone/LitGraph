@@ -2,20 +2,12 @@
 
 import * as React from "react";
 import { OrbLoader } from "@/components/ui/orb-loader";
+import { soundFX } from "@/lib/sound";
 
 export interface OnyxGlyph {
   d: string;
   stroke?: number;
   label?: string;
-}
-
-export interface OnyxPalette {
-  stage: string;
-  metal: string;
-  shade: string;
-  rim: string;
-  glitter: string;
-  ink: string;
 }
 
 export interface OnyxLitgraphPreloaderProps {
@@ -25,15 +17,6 @@ export interface OnyxLitgraphPreloaderProps {
   minOrbitMs?: number;
   className?: string;
 }
-
-const LITGRAPH_PALETTE: OnyxPalette = {
-  stage: "#050410",
-  metal: "#252344",
-  shade: "#09081a",
-  rim: "#949cfe",
-  glitter: "#f1f0ff",
-  ink: "#f1f0ff",
-};
 
 const LITGRAPH_GLYPHS: OnyxGlyph[] = [
   {
@@ -61,12 +44,6 @@ const LITGRAPH_GLYPHS: OnyxGlyph[] = [
     label: "ZERO CLOUD",
   },
 ];
-
-const LITGRAPH_MARK: OnyxGlyph = {
-  d: "M50 20 L22 72 H78 Z M50 38 V72",
-  stroke: 12,
-  label: "LitGraph",
-};
 
 const TILTS = [
   [18, -24, -12],
@@ -111,15 +88,6 @@ function ogpRng(seed: number) {
 }
 
 const FACE = 384;
-
-interface OgpTextures {
-  faces: string[];
-  hero: string;
-  back: string;
-  glitA: string;
-  glitB: string;
-  grain: string;
-}
 
 function mkCanvas(n: number) {
   const c = document.createElement("canvas");
@@ -184,93 +152,68 @@ function glyphMask(glyph: OnyxGlyph) {
   return c;
 }
 
-function paintFace(
-  glyph: OnyxGlyph | null,
-  mode: "cut" | "deboss",
-  pal: OnyxPalette,
-  seed: number
-) {
+function paintDebossedFace(glyph: OnyxGlyph, seed: number) {
   const rnd = ogpRng(seed);
   const n = FACE;
   const c = mkCanvas(n);
   const g = mkCtx(c);
-  roundRect(g, n, n * 0.2);
+  roundRect(g, n, n * 0.22);
   g.clip();
 
   const base = g.createLinearGradient(0, 0, n, n);
-  base.addColorStop(0, pal.metal);
-  base.addColorStop(0.62, pal.shade);
-  base.addColorStop(1, pal.shade);
+  base.addColorStop(0, "#242246");
+  base.addColorStop(0.62, "#09081b");
+  base.addColorStop(1, "#070616");
   g.fillStyle = base;
   g.fillRect(0, 0, n, n);
 
   const bloom = g.createRadialGradient(n * 0.26, n * 0.2, 0, n * 0.26, n * 0.2, n * 0.85);
-  bloom.addColorStop(0, "rgba(148,156,254,0.16)");
+  bloom.addColorStop(0, "rgba(148,156,254,0.2)");
   bloom.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = bloom;
   g.fillRect(0, 0, n, n);
 
-  sprinkle(g, rnd, n, 8000, "#000", 0.5);
-  sprinkle(g, rnd, n, 9000, pal.glitter, 0.85);
+  sprinkle(g, rnd, n, 7000, "#000", 0.5);
+  sprinkle(g, rnd, n, 8500, "#f1f0ff", 0.85);
 
-  if (glyph) {
-    const mask = glyphMask(glyph);
-    const inv = mkCanvas(n);
-    const ig = mkCtx(inv);
-    ig.fillStyle = "#fff";
-    ig.fillRect(0, 0, n, n);
-    ig.globalCompositeOperation = "destination-out";
-    ig.drawImage(mask, 0, 0);
+  const mask = glyphMask(glyph);
+  const inv = mkCanvas(n);
+  const ig = mkCtx(inv);
+  ig.fillStyle = "#fff";
+  ig.fillRect(0, 0, n, n);
+  ig.globalCompositeOperation = "destination-out";
+  ig.drawImage(mask, 0, 0);
 
-    const well = mkCanvas(n);
-    const w = mkCtx(well);
-    w.drawImage(mask, 0, 0);
-    w.globalCompositeOperation = "source-in";
-    if (mode === "cut") {
-      // Louis Studios Thermal Spectrum inside the hero cut-through mark
-      const cutGrad = w.createLinearGradient(0, n, n, 0);
-      cutGrad.addColorStop(0, "#4949fe");
-      cutGrad.addColorStop(0.36, "#949cfe");
-      cutGrad.addColorStop(0.62, "#e11802");
-      cutGrad.addColorStop(0.84, "#fe5f14");
-      cutGrad.addColorStop(1, "#fffe71");
-      w.fillStyle = cutGrad;
-      w.fillRect(0, 0, n, n);
-    } else {
-      const floor = w.createLinearGradient(0, 0, n, n);
-      floor.addColorStop(0, "#050410");
-      floor.addColorStop(1, "#161430");
-      w.fillStyle = floor;
-      w.fillRect(0, 0, n, n);
-      w.globalCompositeOperation = "source-atop";
-      sprinkle(w, rnd, n, 1400, pal.glitter, 0.35);
-    }
-    w.globalCompositeOperation = "source-atop";
-    const shade = (color: string, blur: number, dx: number, dy: number) => {
-      w.shadowColor = color;
-      w.shadowBlur = blur;
-      w.shadowOffsetX = dx + n * 3;
-      w.shadowOffsetY = dy;
-      w.drawImage(inv, -n * 3, 0);
-    };
-    if (mode === "cut") {
-      shade("rgba(0,0,0,0.9)", 5, 0, 5);
-      shade("rgba(255,255,255,0.38)", 1, -1, -2);
-    } else {
-      shade("rgba(0,0,0,0.95)", 8, 6, 8);
-      shade("rgba(148,156,254,0.28)", 2, -2, -2);
-    }
-    w.shadowColor = "transparent";
-    g.drawImage(well, 0, 0);
-  }
+  const well = mkCanvas(n);
+  const w = mkCtx(well);
+  w.drawImage(mask, 0, 0);
+  w.globalCompositeOperation = "source-in";
+  const floor = w.createLinearGradient(0, 0, n, n);
+  floor.addColorStop(0, "#050410");
+  floor.addColorStop(1, "#18163a");
+  w.fillStyle = floor;
+  w.fillRect(0, 0, n, n);
+  w.globalCompositeOperation = "source-atop";
+  w.shadowColor = "rgba(0,0,0,0.95)";
+  w.shadowBlur = 8;
+  w.shadowOffsetX = 6 + n * 3;
+  w.shadowOffsetY = 8;
+  w.drawImage(inv, -n * 3, 0);
+  w.shadowColor = "rgba(148,156,254,0.3)";
+  w.shadowBlur = 2;
+  w.shadowOffsetX = -2 + n * 3;
+  w.shadowOffsetY = -2;
+  w.drawImage(inv, -n * 3, 0);
+  w.shadowColor = "transparent";
+  g.drawImage(well, 0, 0);
 
   const bevel = g.createLinearGradient(0, 0, n, n);
   bevel.addColorStop(0, "rgba(206,223,252,0.38)");
-  bevel.addColorStop(0.45, "rgba(73,73,254,0.14)");
-  bevel.addColorStop(1, "rgba(254,95,20,0.28)");
+  bevel.addColorStop(0.5, "rgba(73,73,254,0.18)");
+  bevel.addColorStop(1, "rgba(148,156,254,0.24)");
   g.lineWidth = n * 0.026;
   g.strokeStyle = bevel;
-  roundRect(g, n, n * 0.2);
+  roundRect(g, n, n * 0.22);
   g.stroke();
   return c;
 }
@@ -294,35 +237,7 @@ function paintSparkle(seed: number, count: number) {
   return c;
 }
 
-function paintGrain() {
-  const n = 140;
-  const c = mkCanvas(n);
-  const g = mkCtx(c);
-  const img = g.createImageData(n, n);
-  const rnd = ogpRng(7);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = Math.round(rnd() * 255);
-    img.data[i] = v;
-    img.data[i + 1] = v;
-    img.data[i + 2] = v;
-    img.data[i + 3] = 24;
-  }
-  g.putImageData(img, 0, 0);
-  return c;
-}
-
 const toUrl = (c: HTMLCanvasElement) => `url("${c.toDataURL("image/webp", 0.9)}")`;
-
-function paintAll(pal: OnyxPalette): OgpTextures {
-  return {
-    faces: LITGRAPH_GLYPHS.map((gl, i) => toUrl(paintFace(gl, "deboss", pal, 101 + i * 17))),
-    hero: toUrl(paintFace(LITGRAPH_MARK, "cut", pal, 977)),
-    back: toUrl(paintFace(null, "deboss", pal, 1301)),
-    glitA: toUrl(paintSparkle(11, 90)),
-    glitB: toUrl(paintSparkle(29, 90)),
-    grain: toUrl(paintGrain()),
-  };
-}
 
 const OGP_CSS = `
 .ogp-fixed {
@@ -332,20 +247,30 @@ const OGP_CSS = `
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background-color: #050410;
-  background-image:
-    radial-gradient(50% 60% at 22% 48%, rgba(60, 54, 190, 0.24), rgba(60, 54, 190, 0) 70%),
-    radial-gradient(42% 52% at 98% 98%, rgba(150, 40, 20, 0.16), rgba(150, 40, 20, 0) 70%);
-  color: var(--ogp-ink);
-  --ogp-t: calc(var(--ogp-u) * 0.165);
-  --ogp-r: calc(var(--ogp-u) * 0.235);
-  --ogp-h: calc(var(--ogp-u) * 0.29);
   cursor: pointer;
   user-select: none;
-  transition: opacity 620ms cubic-bezier(0.22, 1, 0.36, 1) 120ms;
+  --ogp-t: calc(var(--ogp-u) * 0.16);
+  --ogp-r: calc(var(--ogp-u) * 0.235);
 }
-.ogp-fixed[data-phase="lift"] { opacity: 0; pointer-events: none; }
 .ogp-fixed *, .ogp-fixed *::before, .ogp-fixed *::after { box-sizing: border-box; }
+
+/* Backdrop dissolves cleanly during handoff while the unified OrbLoader stays solid & glides into place */
+.ogp-backdrop {
+  position: absolute;
+  inset: 0;
+  background-color: #050410;
+  background-image:
+    radial-gradient(52% 62% at 22% 48%, rgba(60, 54, 190, 0.24), rgba(60, 54, 190, 0) 70%),
+    radial-gradient(44% 52% at 96% 96%, rgba(120, 88, 220, 0.14), rgba(120, 88, 220, 0) 70%);
+  transition: opacity 640ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ogp-fixed[data-phase="handoff"] .ogp-backdrop,
+.ogp-fixed[data-phase="handoff"] .ogp-title,
+.ogp-fixed[data-phase="handoff"] .ogp-skip-hint,
+.ogp-fixed[data-phase="handoff"] .ogp-dust {
+  opacity: 0;
+  pointer-events: none;
+}
 
 .ogp-spot {
   position: absolute;
@@ -353,46 +278,18 @@ const OGP_CSS = `
   pointer-events: none;
   background: radial-gradient(
     closest-side at calc(50% + var(--ogp-mx) * 5%) calc(47% + var(--ogp-my) * 5%),
-    rgba(73, 73, 254, 0.14),
-    rgba(254, 95, 20, 0.05) 48%,
+    rgba(73, 73, 254, 0.15),
+    rgba(148, 156, 254, 0.04) 48%,
     transparent 100%
   );
 }
-.ogp-orb-handoff {
-  position: absolute;
-  left: 50%;
-  top: 47%;
-  transform: translate(-50%, -50%) scale(0.5);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 680ms ease, transform 880ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.ogp-fixed[data-phase="forge"] .ogp-orb-handoff {
-  opacity: 0.5;
-  transform: translate(-50%, -50%) scale(0.85);
-}
-.ogp-fixed[data-phase="reveal"] .ogp-orb-handoff,
-.ogp-fixed[data-phase="lift"] .ogp-orb-handoff {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
-}
 
-.ogp-vignette {
+.ogp-dust {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 47%, transparent 36%, rgba(5, 4, 16, 0.78) 100%);
+  transition: opacity 420ms ease;
 }
-.ogp-grain {
-  position: absolute;
-  inset: -40%;
-  pointer-events: none;
-  opacity: 0.4;
-  mix-blend-mode: overlay;
-  background-image: var(--ogp-grain);
-  background-size: 140px 140px;
-}
-.ogp-dust { position: absolute; inset: 0; pointer-events: none; }
 .ogp-mote {
   position: absolute;
   border-radius: 50%;
@@ -402,9 +299,24 @@ const OGP_CSS = `
   animation: ogp-drift linear infinite;
 }
 
+/* Living Louis Studios Orb forged directly by the 5 converging tiles */
+.ogp-unified-orb {
+  position: fixed;
+  left: 50%;
+  top: 47%;
+  z-index: 6;
+  pointer-events: none;
+  transform: translate(calc(-50% + var(--orb-dx)), calc(-50% + var(--orb-dy))) scale(var(--orb-scale));
+  opacity: var(--orb-opacity);
+  transition:
+    transform 820ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 520ms ease;
+}
+
 .ogp-cam {
   position: absolute;
   inset: 0;
+  z-index: 4;
   perspective: calc(var(--ogp-u) * 2.2);
   perspective-origin: 50% 47%;
 }
@@ -420,7 +332,7 @@ const OGP_CSS = `
 .ogp-ring {
   position: absolute;
   transform-style: preserve-3d;
-  animation: ogp-spin 24s linear infinite;
+  animation: ogp-spin 22s linear infinite;
 }
 .ogp-slot {
   position: absolute;
@@ -430,34 +342,41 @@ const OGP_CSS = `
   height: var(--ogp-t);
   transform-style: preserve-3d;
   transform: translate3d(calc(var(--x) * var(--ogp-r)), calc(var(--y) * var(--ogp-r)), 0);
-  transition: transform 880ms cubic-bezier(0.65, 0, 0.25, 1);
-  transition-delay: calc(var(--i) * 38ms);
+  transition:
+    transform 820ms cubic-bezier(0.65, 0, 0.2, 1),
+    opacity 540ms ease,
+    filter 620ms ease;
+  transition-delay: calc(var(--i) * 45ms);
 }
-.ogp-fixed[data-phase="forge"] .ogp-slot,
+
+/* Direct Unification: all 5 tiles spiral straight into the center OrbLoader and melt into it */
+.ogp-fixed[data-phase="unify"] .ogp-slot,
 .ogp-fixed[data-phase="reveal"] .ogp-slot,
-.ogp-fixed[data-phase="lift"] .ogp-slot {
-  transform: translate3d(0, 0, calc(var(--ogp-u) * -0.12)) rotateZ(150deg) scale(0.48);
+.ogp-fixed[data-phase="handoff"] .ogp-slot {
+  transform: translate3d(0, 0, 0) rotateZ(210deg) scale(0.18);
+  opacity: 0;
+  filter: blur(10px);
 }
-.ogp-counter, .ogp-bob, .ogp-tile, .ogp-hero, .ogp-hero-turn, .ogp-hero-bob {
+
+.ogp-counter, .ogp-bob, .ogp-tile {
   position: absolute;
   inset: 0;
   transform-style: preserve-3d;
 }
-.ogp-counter { animation: ogp-spin 24s linear infinite reverse; }
+.ogp-counter { animation: ogp-spin 22s linear infinite reverse; }
 .ogp-bob { animation: ogp-bob 4.5s ease-in-out infinite alternate; }
 .ogp-tile { transform: rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz)); }
-.ogp-layer, .ogp-face { position: absolute; inset: 0; border-radius: 20%; }
+.ogp-layer, .ogp-face { position: absolute; inset: 0; border-radius: 22%; }
 .ogp-layer {
   transform: translateZ(calc(var(--ogp-t) * 0.12 * var(--k) * -1));
-  background: linear-gradient(215deg, #272546 0%, #09081a 46%, #14122e 70%, var(--ogp-rim) 100%);
+  background: linear-gradient(215deg, #272546 0%, #09081a 46%, #14122e 70%, #949cfe 100%);
 }
-.ogp-hero .ogp-layer { transform: translateZ(calc(var(--ogp-h) * 0.12 * var(--k) * -1)); }
 .ogp-face {
   overflow: hidden;
-  background-color: var(--ogp-shade);
+  background-color: #09081a;
   background-size: 100% 100%;
   filter: brightness(calc(0.32 + var(--ogp-lit) * 0.72));
-  box-shadow: inset 0 0 0 1px rgba(190, 185, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(190, 185, 255, 0.1);
 }
 .ogp-glit {
   position: absolute;
@@ -504,52 +423,6 @@ const OGP_CSS = `
 .ogp-slot .ogp-leaf {
   animation: ogp-rack 0.85s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   animation-delay: calc(80ms + var(--i) * 110ms);
-  transition: opacity 420ms ease;
-}
-.ogp-fixed[data-phase="forge"] .ogp-slot .ogp-leaf,
-.ogp-fixed[data-phase="reveal"] .ogp-slot .ogp-leaf,
-.ogp-fixed[data-phase="lift"] .ogp-slot .ogp-leaf {
-  opacity: 0;
-  transition-delay: calc(280ms + var(--i) * 24ms);
-}
-
-.ogp-hero {
-  left: calc(var(--ogp-h) * -0.5);
-  top: calc(var(--ogp-h) * -0.5);
-  width: var(--ogp-h);
-  height: var(--ogp-h);
-  transform: translateZ(calc(var(--ogp-u) * -0.45)) scale(0.42);
-  transition: transform 920ms cubic-bezier(0.16, 1, 0.3, 1) 220ms;
-  pointer-events: none;
-}
-.ogp-hero .ogp-leaf { opacity: 0; transition: opacity 320ms ease 200ms; }
-.ogp-hero-turn {
-  transform: rotateY(-180deg) rotateZ(-26deg);
-  transition: transform 980ms cubic-bezier(0.22, 1, 0.36, 1) 240ms;
-}
-.ogp-fixed[data-phase="forge"] .ogp-hero,
-.ogp-fixed[data-phase="reveal"] .ogp-hero {
-  transform: translateZ(0) scale(1);
-}
-.ogp-fixed[data-phase="forge"] .ogp-hero-turn,
-.ogp-fixed[data-phase="reveal"] .ogp-hero-turn {
-  transform: rotateX(13deg) rotateY(-18deg) rotateZ(-4deg);
-}
-.ogp-fixed[data-phase="forge"] .ogp-hero .ogp-leaf,
-.ogp-fixed[data-phase="reveal"] .ogp-hero .ogp-leaf { opacity: 1; }
-.ogp-fixed[data-phase="lift"] .ogp-hero {
-  transform: translateZ(calc(var(--ogp-u) * 1.55)) scale(1.38);
-  transition: transform 540ms cubic-bezier(0.7, 0, 0.84, 0);
-}
-.ogp-fixed[data-phase="lift"] .ogp-hero .ogp-leaf { opacity: 0; transition: opacity 380ms ease; }
-.ogp-fixed[data-phase="lift"] .ogp-hero-turn {
-  transform: rotateX(13deg) rotateY(-18deg) rotateZ(-4deg);
-  transition: none;
-}
-.ogp-face-front { transform: translateZ(0.5px); backface-visibility: hidden; }
-.ogp-face-back {
-  transform: translateZ(calc(var(--ogp-h) * -0.12 - 0.5px)) rotateY(180deg);
-  backface-visibility: hidden;
 }
 
 .ogp-orbit-feature {
@@ -557,6 +430,7 @@ const OGP_CSS = `
   left: 0;
   right: 0;
   top: calc(47% + var(--ogp-r) + var(--ogp-t) * 0.55 + 18px);
+  z-index: 6;
   text-align: center;
   pointer-events: none;
   font-family: var(--font-mono), ui-monospace, monospace;
@@ -564,24 +438,26 @@ const OGP_CSS = `
   letter-spacing: 0.34em;
   text-transform: uppercase;
   color: rgba(222, 220, 255, 0.65);
-  transition: opacity 260ms ease;
+  transition: opacity 280ms ease;
 }
-.ogp-fixed[data-phase="forge"] .ogp-orbit-feature,
+.ogp-fixed[data-phase="unify"] .ogp-orbit-feature,
 .ogp-fixed[data-phase="reveal"] .ogp-orbit-feature,
-.ogp-fixed[data-phase="lift"] .ogp-orbit-feature { opacity: 0; }
+.ogp-fixed[data-phase="handoff"] .ogp-orbit-feature { opacity: 0; }
 
 .ogp-title {
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(47% + var(--ogp-h) * 0.5 + 30px);
+  top: calc(47% + 92px);
+  z-index: 6;
   text-align: center;
   pointer-events: none;
+  transition: opacity 380ms ease;
 }
 .ogp-word {
   display: inline-block;
   margin: 0;
-  font-size: max(22px, calc(var(--ogp-u) * 0.056));
+  font-size: max(22px, calc(var(--ogp-u) * 0.05));
   font-weight: 600;
   letter-spacing: 0.44em;
   text-indent: 0.44em;
@@ -600,18 +476,18 @@ const OGP_CSS = `
   transform: translateY(0.22em);
 }
 .ogp-fixed[data-phase="reveal"] .ogp-letter,
-.ogp-fixed[data-phase="lift"] .ogp-letter {
+.ogp-fixed[data-phase="handoff"] .ogp-letter {
   animation: ogp-letter 440ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
 }
 .ogp-caption {
-  margin: 14px 0 0;
+  margin: 12px 0 0;
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 10px;
   letter-spacing: 0.32em;
   text-transform: uppercase;
   color: rgba(186, 182, 240, 0.7);
   opacity: 0;
-  transition: opacity 380ms ease 180ms, letter-spacing 540ms cubic-bezier(0.2, 0.7, 0.2, 1) 180ms;
+  transition: opacity 360ms ease 140ms, letter-spacing 520ms cubic-bezier(0.2, 0.7, 0.2, 1) 140ms;
 }
 .ogp-fixed[data-phase="reveal"] .ogp-caption { opacity: 1; letter-spacing: 0.4em; }
 
@@ -619,6 +495,7 @@ const OGP_CSS = `
   position: absolute;
   bottom: 22px;
   left: 50%;
+  z-index: 6;
   transform: translateX(-50%);
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 10px;
@@ -626,6 +503,7 @@ const OGP_CSS = `
   text-transform: uppercase;
   color: rgba(186, 182, 240, 0.42);
   pointer-events: none;
+  transition: opacity 300ms ease;
 }
 
 @keyframes ogp-spin { to { transform: rotateZ(360deg); } }
@@ -647,23 +525,20 @@ const OGP_CSS = `
 }
 `;
 
-type Phase = "load" | "forge" | "reveal" | "lift" | "done";
+type Phase = "load" | "unify" | "reveal" | "handoff" | "done";
 
-const FORGE_MS = 900;
-const HOLD_MS = 1020;
-const LIFT_MS = 620;
+const UNIFY_MS = 820;
+const REVEAL_MS = 920;
+const HANDOFF_MS = 680;
 const LAYERS = 7;
-const HERO_LAYERS = 11;
 
 function Slab({
   layers,
   faceStyle,
-  back,
   children,
 }: {
   layers: number;
   faceStyle: React.CSSProperties;
-  back?: React.CSSProperties;
   children?: React.ReactNode;
 }) {
   return (
@@ -675,8 +550,7 @@ function Slab({
           style={{ "--k": ((k + 1) / layers).toFixed(3) } as React.CSSProperties}
         />
       ))}
-      {back ? <span className="ogp-face ogp-face-back ogp-leaf" style={back} /> : null}
-      <span className={"ogp-face ogp-leaf" + (back ? " ogp-face-front" : "")} style={faceStyle}>
+      <span className="ogp-face ogp-leaf" style={faceStyle}>
         {children}
       </span>
     </>
@@ -687,40 +561,57 @@ export function OnyxLitgraphPreloader({
   progress,
   forceOpen = false,
   onComplete,
-  minOrbitMs = 2050,
+  minOrbitMs = 1950,
   className = "",
 }: OnyxLitgraphPreloaderProps) {
   const [phase, setPhase] = React.useState<Phase>("load");
   const [pct, setPct] = React.useState(0);
-  const [tex, setTex] = React.useState<OgpTextures | null>(null);
+  const [tex, setTex] = React.useState<{ faces: string[]; glitA: string; glitB: string } | null>(
+    null
+  );
   const [unit, setUnit] = React.useState(680);
+  const [handoffDelta, setHandoffDelta] = React.useState({ dx: 0, dy: 0, scale: 1 });
 
   const rootRef = React.useRef<HTMLDivElement>(null);
   const tileRefs = React.useRef<(HTMLDivElement | null)[]>([]);
   const pointerRef = React.useRef<{ x: number; y: number } | null>(null);
   const rushRef = React.useRef(false);
+  const lastLitCountRef = React.useRef(0);
   const progressRef = React.useRef(progress);
   progressRef.current = progress;
   const onCompleteRef = React.useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   const n = LITGRAPH_GLYPHS.length;
-  const litIdx = Math.min(n - 1, ogpCount(pct / 100, n));
-  const activeFeature = LITGRAPH_GLYPHS[litIdx]?.label ?? "READING LAYOUTS";
+  const litCount = ogpCount(pct / 100, n);
+  const activeFeature = LITGRAPH_GLYPHS[Math.min(n - 1, litCount)]?.label ?? "READING LAYOUTS";
 
   React.useEffect(() => {
     if (forceOpen) {
       rushRef.current = false;
+      lastLitCountRef.current = 0;
+      setHandoffDelta({ dx: 0, dy: 0, scale: 1 });
       setPct(0);
       setPhase("load");
     }
   }, [forceOpen]);
 
   React.useEffect(() => {
+    if (litCount > lastLitCountRef.current && phase === "load") {
+      soundFX.playTileTick(litCount - 1);
+      lastLitCountRef.current = litCount;
+    }
+  }, [litCount, phase]);
+
+  React.useEffect(() => {
     try {
-      setTex(paintAll(LITGRAPH_PALETTE));
+      setTex({
+        faces: LITGRAPH_GLYPHS.map((gl, i) => toUrl(paintDebossedFace(gl, 101 + i * 17))),
+        glitA: toUrl(paintSparkle(11, 90)),
+        glitB: toUrl(paintSparkle(29, 90)),
+      });
     } catch {
-      /* fallback */
+      /* CSS fallback */
     }
   }, []);
 
@@ -798,7 +689,8 @@ export function OnyxLitgraphPreloader({
 
       if (shown >= 0.996 && (rushRef.current || timeFrac >= 1)) {
         paint(1);
-        setPhase("forge");
+        soundFX.playOrbUnify();
+        setPhase("unify");
         return;
       }
       raf = requestAnimationFrame(tick);
@@ -808,45 +700,74 @@ export function OnyxLitgraphPreloader({
     return () => cancelAnimationFrame(raf);
   }, [phase, minOrbitMs, n]);
 
+  // Measure real workbench OrbLoader target right before handoff so the orb glides pixel-perfectly onto it!
+  const beginHandoff = React.useCallback(() => {
+    const heroOrb =
+      document.querySelector<HTMLElement>('[data-workbench-hero-orb="true"]') ??
+      document.querySelector<HTMLElement>('[data-workbench-brand-orb="true"]');
+    if (heroOrb) {
+      const r = heroOrb.getBoundingClientRect();
+      const targetCx = r.left + r.width * 0.5;
+      const targetCy = r.top + r.height * 0.5;
+      const startCx = window.innerWidth * 0.5;
+      const startCy = window.innerHeight * 0.47;
+      setHandoffDelta({
+        dx: Math.round(targetCx - startCx),
+        dy: Math.round(targetCy - startCy),
+        scale: r.width > 10 ? +(r.width / 144).toFixed(3) : 1,
+      });
+    }
+    setPhase("handoff");
+  }, []);
+
   React.useEffect(() => {
-    if (phase === "forge") {
-      const t = setTimeout(() => setPhase("reveal"), FORGE_MS);
+    if (phase === "unify") {
+      const t = setTimeout(() => setPhase("reveal"), UNIFY_MS);
       return () => clearTimeout(t);
     }
     if (phase === "reveal") {
-      const t = setTimeout(() => setPhase("lift"), HOLD_MS);
+      const t = setTimeout(() => beginHandoff(), REVEAL_MS);
       return () => clearTimeout(t);
     }
-    if (phase === "lift") {
+    if (phase === "handoff") {
       const t = setTimeout(() => {
         setPhase("done");
         onCompleteRef.current?.();
-      }, LIFT_MS);
+      }, HANDOFF_MS);
       return () => clearTimeout(t);
     }
-  }, [phase]);
+  }, [phase, beginHandoff]);
 
   React.useEffect(() => {
     if (phase === "done") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        setPhase("lift");
+        beginHandoff();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase]);
+  }, [phase, beginHandoff]);
 
   if (phase === "done") return null;
 
   const onActivate = () => {
     if (phase === "load") rushRef.current = true;
-    else if (phase === "forge") setPhase("reveal");
-    else if (phase === "reveal") setPhase("lift");
+    else if (phase === "unify") setPhase("reveal");
+    else if (phase === "reveal") beginHandoff();
   };
 
-  const bg = (url: string | undefined): React.CSSProperties => (url ? { backgroundImage: url } : {});
+  const orbScale =
+    phase === "load"
+      ? 0.16 + (pct / 100) * 0.22
+      : phase === "unify"
+        ? 1.08
+        : phase === "reveal"
+          ? 1.0
+          : handoffDelta.scale;
+  const orbOpacity = phase === "load" ? 0.25 + (pct / 100) * 0.45 : 1;
+  const orbSpeed = phase === "unify" ? 1.85 : phase === "handoff" ? 0.85 : 1.05;
 
   return (
     <div
@@ -859,15 +780,12 @@ export function OnyxLitgraphPreloader({
           "--ogp-mx": 0,
           "--ogp-my": 0,
           "--ogp-lit": 0,
-          "--ogp-stage": LITGRAPH_PALETTE.stage,
-          "--ogp-metal": LITGRAPH_PALETTE.metal,
-          "--ogp-shade": LITGRAPH_PALETTE.shade,
-          "--ogp-rim": LITGRAPH_PALETTE.rim,
-          "--ogp-glitter": LITGRAPH_PALETTE.glitter,
-          "--ogp-ink": LITGRAPH_PALETTE.ink,
           "--ogp-glit-a": tex?.glitA ?? "none",
           "--ogp-glit-b": tex?.glitB ?? "none",
-          "--ogp-grain": tex?.grain ?? "none",
+          "--orb-dx": `${phase === "handoff" ? handoffDelta.dx : 0}px`,
+          "--orb-dy": `${phase === "handoff" ? handoffDelta.dy : 0}px`,
+          "--orb-scale": orbScale,
+          "--orb-opacity": orbOpacity,
         } as React.CSSProperties
       }
       onClick={onActivate}
@@ -888,11 +806,9 @@ export function OnyxLitgraphPreloader({
       aria-valuenow={pct}
     >
       <style>{OGP_CSS}</style>
-      <div className="ogp-spot" />
 
-      {/* Living Louis Studios Orb ignites behind the converging hero tile and stays centered into the workbench */}
-      <div className="ogp-orb-handoff" aria-hidden="true">
-        <OrbLoader size={144} speed={1.1} label="LitGraph awakening" />
+      <div className="ogp-backdrop">
+        <div className="ogp-spot" />
       </div>
 
       <div className="ogp-dust" aria-hidden="true">
@@ -912,6 +828,7 @@ export function OnyxLitgraphPreloader({
         ))}
       </div>
 
+      {/* The 5 3D tiles orbit and directly spiral into the OrbLoader at center */}
       <div className="ogp-cam" aria-hidden="true">
         <div className="ogp-rig">
           <div className="ogp-ring">
@@ -945,7 +862,10 @@ export function OnyxLitgraphPreloader({
                           } as React.CSSProperties
                         }
                       >
-                        <Slab layers={LAYERS} faceStyle={bg(tex?.faces[i])}>
+                        <Slab
+                          layers={LAYERS}
+                          faceStyle={tex?.faces[i] ? { backgroundImage: tex.faces[i] } : {}}
+                        >
                           <i className="ogp-glit ogp-glit-a" />
                           <i className="ogp-glit ogp-glit-b" />
                           <i className="ogp-sheen" />
@@ -958,22 +878,12 @@ export function OnyxLitgraphPreloader({
               );
             })}
           </div>
-
-          <div className="ogp-hero">
-            <div className="ogp-hero-bob">
-              <div className="ogp-hero-turn">
-                <div className="ogp-tile" style={{ "--ogp-lit": 1 } as React.CSSProperties}>
-                  <Slab layers={HERO_LAYERS} faceStyle={bg(tex?.hero)} back={bg(tex?.back)}>
-                    <i className="ogp-glit ogp-glit-a" />
-                    <i className="ogp-glit ogp-glit-b" />
-                    <i className="ogp-sheen" />
-                    <i className="ogp-sweep" />
-                  </Slab>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
+      </div>
+
+      {/* Forged OrbLoader swells directly from the 5 absorbed tiles and glides into workbench */}
+      <div className="ogp-unified-orb" aria-hidden="true">
+        <OrbLoader size={144} speed={orbSpeed} label="LitGraph orb" />
       </div>
 
       <div className="ogp-orbit-feature" aria-hidden="true">
@@ -995,8 +905,6 @@ export function OnyxLitgraphPreloader({
         <p className="ogp-caption">LOCAL GRAPH-RAG WORKBENCH</p>
       </div>
 
-      <div className="ogp-vignette" />
-      <div className="ogp-grain" />
       <div className="ogp-skip-hint">Click or press Esc to skip</div>
     </div>
   );

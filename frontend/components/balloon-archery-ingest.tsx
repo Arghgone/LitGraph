@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { soundFX } from "@/lib/sound";
 import type { IngestTelemetryState } from "@/lib/ui-types";
 
 export interface BalloonArcheryIngestProps {
@@ -18,10 +19,10 @@ const BALLOON_COLORS = [
   "#4949fe",
   "#fe5f14",
   "#949cfe",
-  "#e11802",
+  "#6b6fff",
   "#fffe71",
   "#6b6fff",
-  "#ff3604",
+  "#38bdf8",
   "#cedffc",
   "#fe9826",
   "#b0b9fe",
@@ -52,7 +53,9 @@ interface ArcherUnit {
   y: number;
   hopDelay: number;
   hopT: number;
+  hopSoundPlayed: boolean;
   landSquash: number;
+  armedAt: number;
   // Organic staggered liquid & bow arming
   fill: number;
   targetFill: number;
@@ -322,13 +325,15 @@ export function BalloonArcheryIngest({
         homeY: home.y,
         x: originX,
         y: originY,
-        hopDelay: i * 0.09,
+        hopDelay: 0.06 + i * 0.11,
         hopT: 0,
+        hopSoundPlayed: false,
         landSquash: 0,
+        armedAt: 0,
         fill: 0.08,
-        targetFill: 0.16,
-        fillSpeed: 2.6 + (orderRank % 3) * 0.9,
-        armDelay: 0.18 + orderRank * 0.34,
+        targetFill: 0.18,
+        fillSpeed: 2.2 + (orderRank % 3) * 0.85,
+        armDelay: 0.55 + orderRank * 0.58 + Math.random() * 0.18,
         cached: false,
         blinkTimer: 1.2 + Math.random() * 2.4,
         tickleTimer: 0,
@@ -430,6 +435,7 @@ export function BalloonArcheryIngest({
         golden,
         targetArcherId: a.id,
       });
+      soundFX.playArrowRelease(golden);
       a.recoil = 1;
       a.drawCharge = 0;
     };
@@ -453,6 +459,8 @@ export function BalloonArcheryIngest({
     const popBalloon = (targetB: BalloonUnit, poppedByUser = false) => {
       if (targetB.popped) return;
       targetB.popped = true;
+      const poppedSoFar = balloons.filter((x) => x.popped).length;
+      soundFX.playBalloonPop(poppedSoFar);
       const owner = archers.find((u) => u.id === targetB.archerId);
       if (owner) {
         owner.popped = true;
@@ -497,6 +505,7 @@ export function BalloonArcheryIngest({
             // Tactile elastic feedback: still indexing
             b.wobble = 1.35;
             b.bounceY = -11;
+            soundFX.playBalloonBoing();
             rings.push({
               x: b.x,
               y: b.y,
@@ -515,6 +524,7 @@ export function BalloonArcheryIngest({
         if (Math.hypot(mx - a.x, my - a.y) < 42) {
           a.tickleTimer = 0.78;
           a.sloshAmp = 1.85;
+          soundFX.playTickle();
           if (a.drawCharge > 0.25 && !a.popped) fireSillyArrow(a);
           for (let k = 0; k < 8; k++) {
             particles.push({
@@ -889,8 +899,12 @@ export function BalloonArcheryIngest({
       // 1. Update Sidebar -> Platform Hop + Organic Staggered Liquid Fill
       for (const a of archers) {
         if (elapsedSinceStart > a.hopDelay && a.hopT < 1) {
+          if (!a.hopSoundPlayed) {
+            a.hopSoundPlayed = true;
+            soundFX.playFigurineHop(a.slot);
+          }
           const prev = a.hopT;
-          a.hopT = Math.min(1, a.hopT + dt * 2.15);
+          a.hopT = Math.min(1, a.hopT + dt * 1.95);
           if (prev < 1 && a.hopT >= 1) {
             a.landSquash = 1;
             a.sloshAmp = 1.4;
@@ -910,29 +924,31 @@ export function BalloonArcheryIngest({
           matched.length > 0 &&
           matched.every((m) => m.phase === "delta_skip");
 
-        const canTopOff =
-          ingestDoneAt !== null && elapsedSinceStart - ingestDoneAt >= a.armDelay;
+        if (allCached) a.cached = true;
 
-        if (allCached && a.hopT >= 0.85) {
-          a.cached = true;
+        // Strict individual stagger gate — even if 10/10 PDFs are delta-cached or finish embedding together,
+        // archers top off and materialize bows in an organic, rhythmic sequence instead of all at once!
+        const backendDoneForUnit =
+          allCached || ingestFinished || st.phase === "llm_restore" || st.phase === "embed_index";
+        const readyClock = ingestDoneAt !== null ? elapsedSinceStart - ingestDoneAt : elapsedSinceStart;
+        const canTopOff = backendDoneForUnit && a.hopT >= 1 && readyClock >= a.armDelay;
+
+        if (canTopOff) {
           a.targetFill = 1.0;
-        } else if (canTopOff || st.phase === "llm_restore") {
-          a.targetFill = 1.0;
-        } else if (ingestFinished || st.phase === "embed_index") {
-          // Hold slightly below 1.0 until this archer's staggered armDelay hits
-          a.targetFill = Math.max(a.targetFill, 0.86);
+        } else if (backendDoneForUnit) {
+          a.targetFill = Math.max(a.targetFill, 0.72 + (a.slot % 3) * 0.06);
         } else if (matched.length > 0) {
           const frac = matched.length / a.paperIds.length;
-          a.targetFill = Math.max(a.targetFill, 0.54 + frac * 0.3);
+          a.targetFill = Math.max(a.targetFill, 0.52 + frac * 0.24);
         } else if (st.phase === "odl_parse" || st.phase === "ast_build") {
           const weightRate = 0.085 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
-          a.targetFill = Math.min(0.54, a.targetFill + dt * weightRate);
+          a.targetFill = Math.min(0.52, a.targetFill + dt * weightRate);
         } else {
           a.targetFill = Math.max(a.targetFill, 0.16);
         }
 
         const prevFill = a.fill;
-        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * (a.cached ? 7.5 : a.fillSpeed));
+        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * a.fillSpeed);
         if (a.fill - prevFill > 0.008) a.sloshAmp = Math.min(1.5, a.sloshAmp + 0.25);
         a.sloshPhase += dt * 6.4;
         a.sloshAmp = Math.max(0.22, a.sloshAmp * Math.pow(0.25, dt));
@@ -952,9 +968,11 @@ export function BalloonArcheryIngest({
 
         if (a.hopT >= 1 && a.fill >= 0.96 && !a.armed) {
           a.armed = true;
-          a.drawCharge = 0.5;
+          a.armedAt = elapsedSinceStart;
+          a.drawCharge = 0.35;
+          soundFX.playSoftClick();
         } else if (a.armed && !a.popped) {
-          a.drawCharge = Math.min(1, a.drawCharge + dt * 1.4);
+          a.drawCharge = Math.min(1, a.drawCharge + dt * 1.15);
         }
       }
 
@@ -986,14 +1004,17 @@ export function BalloonArcheryIngest({
         nextAutoShotTimer -= dt;
         if (nextAutoShotTimer <= 0) {
           const candidates = archers.filter(
-            (a) => a.armed && !a.popped && !hasHomingInFlight(a.id)
+            (a) =>
+              a.armed &&
+              !a.popped &&
+              !hasHomingInFlight(a.id) &&
+              elapsedSinceStart - a.armedAt >= 0.36
           );
-          if (candidates.length > 0) {
+          if (candidates.length > 0 && inFlightHomingCount === 0) {
             const preferred = candidates.find((c) => c.side === preferSide) ?? candidates[0];
             fireHomingArrow(preferred, false);
             preferSide = preferred.side === "left" ? "right" : "left";
-            // Generous cadence gives user time to click-pop ready balloons themselves too!
-            nextAutoShotTimer = 0.52 + Math.random() * 0.34;
+            nextAutoShotTimer = 0.62 + Math.random() * 0.36;
           }
         }
       } else if (keystoneBalloon && keystoneArcher && keystoneArcher.armed) {
@@ -1026,6 +1047,7 @@ export function BalloonArcheryIngest({
             liftVy = 0;
             boxTilt = 0;
             landed = true;
+            soundFX.playDockLand();
             onDockedRef.current(true);
             if (!fadeTriggered) {
               fadeTriggered = true;
@@ -1244,6 +1266,7 @@ export function BalloonArcheryIngest({
     const burstBalloon = (b: (typeof sBalloons)[number]) => {
       if (b.popped) return;
       b.popped = true;
+      soundFX.playBalloonPop(2);
       tilt += b.side * -3.6;
       rings.push({ x: b.x, y: b.y, r: b.r * 0.5, maxR: b.r * 2.8, color: b.color, alpha: 0.9 });
       for (let k = 0; k < 18; k++) {
@@ -1321,6 +1344,7 @@ export function BalloonArcheryIngest({
           } else {
             liftVy = 0;
             if (composerShellRef.current) composerShellRef.current.style.transform = "";
+            soundFX.playDockLand();
             onDockedRef.current(true);
             setStandbyActive(false);
             return;
