@@ -288,19 +288,84 @@ class ChatRequest(BaseModel):
 
 
 FOLLOWUP_ANAPHORA_RE = re.compile(
-    r"\b(it|its|this|that|they|them|their|the\s+(?:pdf|paper|doc|document|file))\b",
+    r"\b(it|its|this|that|they|them|their|former|latter|above|earlier|previous|same|"
+    r"the\s+(?:pdf|paper|doc|document|file|figure|table|section|equation|author|authors)|"
+    r"other\s+than\s+(?:this|that)|tell\s+me\s+more|elaborate|go\s+deeper|continue)\b",
     re.I,
 )
 CITED_PDF_RE = re.compile(r"([A-Za-z0-9._\-]+\.pdf)", re.I)
+SMALL_TALK_RE = re.compile(
+    r"^(?:hi+|hello+|hey+|yo+|sup|hola|howdy|good\s+(?:morning|afternoon|evening)|"
+    r"how\s+are\s+(?:you|u)|how(?:'s|\s+is)\s+it\s+going|what(?:'s|\s+is)\s+up|"
+    r"thanks?|thank\s+you|thx|ok(?:ay)?|cool|nice|great|who\s+are\s+(?:you|u)|"
+    r"what\s+can\s+(?:you|u)\s+do)[!?.\s]*$",
+    re.I,
+)
+_GUARD_STOPWORDS = {
+    "what", "where", "when", "which", "who", "whom", "whose", "why", "how",
+    "the", "and", "for", "with", "from", "that", "this", "these", "those",
+    "into", "onto", "about", "over", "under", "between", "through", "during",
+    "paste", "give", "show", "tell", "explain", "describe", "summarize", "list",
+    "entire", "verbatim", "exact", "block", "paragraph", "text", "quote", "section",
+    "page", "paper", "pdf", "document", "file", "does", "did", "can", "could",
+    "would", "should", "have", "has", "had", "are", "was", "were", "been", "being",
+}
+
+
+def _small_talk_reply(query: str, corpus_count: int) -> str | None:
+    q = query.strip()
+    if not q or len(q) > 48 or not SMALL_TALK_RE.match(q):
+        return None
+    ql = q.lower()
+    if any(k in ql for k in ("thank", "thx")):
+        return "You're welcome. Ask whenever you want to inspect another claim, table, or citation."
+    if any(k in ql for k in ("who are", "what can")):
+        return (
+            f"I'm LitGraph, your local citation-grounded research assistant. "
+            f"You currently have {corpus_count} paper{'s' if corpus_count != 1 else ''} indexed in this workspace?"
+            f"ask me to compare methods, extract formulas or tables, or jump to exact page quotes."
+        )
+    if corpus_count > 0:
+        return (
+            f"Hey! All systems are ready with {corpus_count} local paper{'s' if corpus_count != 1 else ''} indexed. "
+            f"What would you like to explore or verify?"
+        )
+    return "Hey! Drop a few PDFs onto the top shelf or sidebar whenever you're ready to explore them."
+
+
+def _has_strong_lexical_hit(query: str, records: list[dict[str, Any]]) -> bool:
+    """True when top surviving chunks literally contain the query's key terms/compound stems."""
+    tokens = [
+        t.lower()
+        for t in re.findall(r"[A-Za-z0-9]{3,}", query)
+        if t.lower() not in _GUARD_STOPWORDS
+    ]
+    if not tokens or not records:
+        return False
+    # Also allow compound joins like "time stamp" -> "timestamp"
+    compounds = [tokens[i] + tokens[i + 1] for i in range(len(tokens) - 1)]
+    for rec in records[:3]:
+        hay = f"{rec.get('section') or ''} {rec.get('text') or ''}".lower()
+        if any(c in hay for c in compounds):
+            return True
+        hits = sum(1 for t in tokens if t in hay)
+        if hits >= max(1, (len(tokens) + 1) // 2) and (hits >= 2 or len(tokens) == 1):
+            return True
+    return False
 
 
 def _infer_followup_scope(req: ChatRequest, all_papers: set[str]) -> list[str]:
-    """Infer target paper(s) for follow-up/anaphoric queries when none is explicitly named."""
+    """Infer target paper(s) ONLY for genuinely anaphoric follow-ups with no explicit paper mention."""
     q = req.query.strip()
-    is_followup = bool(FOLLOWUP_ANAPHORA_RE.search(q)) or len(q.split()) <= 5
-    if not is_followup:
+    if not q:
         return []
-    # Check the immediately preceding assistant turn FIRST so hard topic pivots stick
+    # 1. If the user explicitly names ANY paper (even a partial stem like crispr_2103.10667), never carry over old scope
+    from src.retriever import extract_mentioned_papers
+    if extract_mentioned_papers(q, all_papers):
+        return []
+    # 2. Only inherit prior paper(s) when explicit anaphoric/continuation cues exist (never blindly on short queries)
+    if not FOLLOWUP_ANAPHORA_RE.search(q):
+        return []
     for turn in reversed(req.history[-6:]):
         if turn.get("role") == "assistant":
             cited = CITED_PDF_RE.findall(turn.get("content") or "")
@@ -791,6 +856,26 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
 
                 t_ret = time.perf_counter()
                 all_papers = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
+                small_talk = _small_talk_reply(req.query, len(all_papers))
+                if small_talk is not None:
+                    yield _sse(
+                        "meta",
+                        {
+                            "run_id": run_id,
+                            "store": retriever.store_name,
+                            "mode": "CHAT",
+                            "standalone_query": req.query,
+                            "low_confidence": False,
+                            "mentioned": [],
+                            "inferred": [],
+                            "sub_queries": [],
+                            "retrieval_ms": 0.0,
+                            "records": [],
+                        },
+                    )
+                    yield _sse("token", {"text": small_talk})
+                    yield _sse("done", {"run_id": run_id, "elapsed_ms": 5, "total_chars": len(small_talk)})
+                    return
                 scope_ids = _infer_followup_scope(req, all_papers)
                 payload = await asyncio.to_thread(
                     lambda: retriever.retrieve(
@@ -831,7 +916,8 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                 rr_ev = tel.get("rerank_survivors") or {}
                 top1_logit = rr_ev.get("top1_logit")
                 survivor_cnt = len(rr_ev.get("survivors") or [])
-                if survivor_cnt == 0 or (low_conf and (top1_logit is None or float(top1_logit) <= -6.0)):
+                lexical_grounded = _has_strong_lexical_hit(standalone_q, payload.get("records") or [])
+                if survivor_cnt == 0 or (low_conf and not lexical_grounded and (top1_logit is None or float(top1_logit) <= -6.0)):
                     yield _sse(
                         "abstain",
                         {

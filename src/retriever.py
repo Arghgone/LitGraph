@@ -174,17 +174,29 @@ def _is_graph_query(query: str) -> bool:
     return any(re.search(pattern, query, re.I) for pattern in GRAPH_PATTERNS)
 
 
+_HISTORY_CUE_RE = re.compile(
+    r"\b(it|its|this|that|they|them|their|former|latter|above|earlier|previous|same|"
+    r"first\s+one|second\s+one|not\s+on\s+that|other\s+than|more\s+about|elaborate|"
+    r"the\s+(?:paper|pdf|doc|document|figure|table|author|authors|method|algorithm))\b",
+    re.I,
+)
+
+
 def _rewrite_query_with_history(
     query: str,
     history: list[dict[str, str]] | None,
+    raw_mentioned: list[str] | None = None,
 ) -> dict:
-    """Turn (last 2 turns + current query) into a standalone query when LLM is online."""
+    """Turn follow-up queries into standalone search queries; skip standalone new-topic questions."""
     default = {
         "standalone_query": query,
         "continue_prior_docs": False,
         "intent": "",
     }
     if not history or not is_server_online():
+        return default
+    # Standalone queries without any follow-up cue should search the whole corpus untouched!
+    if not _HISTORY_CUE_RE.search(query):
         return default
     s = get_settings()
     recent = [
@@ -200,6 +212,12 @@ def _rewrite_query_with_history(
 
         client = OpenAI(base_url=s.llm_base_url, api_key="llama-server", timeout=3.0)
         transcript = "\n".join(f"{m['role']}: {m['content']}" for m in recent)
+        explicit_hint = (
+            f" The user explicitly named these paper(s): {', '.join(raw_mentioned)}. "
+            f"Keep the query focused ONLY on those paper(s) and set continue_prior_docs to false."
+            if raw_mentioned
+            else ""
+        )
         resp = client.chat.completions.create(
             model=get_active_model_id(),
             temperature=0.0,
@@ -209,6 +227,10 @@ def _rewrite_query_with_history(
                     "role": "system",
                     "content": (
                         "Rewrite the user's latest message into a standalone search query using the conversation history. "
+                        "CRITICAL: If the latest query introduces a NEW concept/topic or explicitly names a NEW paper, "
+                        "do NOT inject paper names from earlier turns and set continue_prior_docs to false. "
+                        "Only set continue_prior_docs to true when the user is clearly continuing on the same document."
+                        f"{explicit_hint} "
                         "Respond with strict JSON only: "
                         '{"standalone_query": "...", "continue_prior_docs": true/false, "intent": "local|multi|graph|global"}'
                     ),
@@ -411,19 +433,24 @@ class LitGraphRetriever:
         all_papers = self.backend.indexed_paper_ids()
         paper_count = len(all_papers)
 
-        rewrite_meta = _rewrite_query_with_history(query, history)
+        # Check explicit paper mentions on the RAW user query FIRST so history can never hijack them
+        raw_mentioned = extract_mentioned_papers(query, all_papers)
+        rewrite_meta = _rewrite_query_with_history(query, history, raw_mentioned=raw_mentioned)
         effective_query = rewrite_meta["standalone_query"]
 
-        mentioned = extract_mentioned_papers(effective_query, all_papers)
-        if not mentioned and active_paper_ids:
-            mentioned = [pid for pid in active_paper_ids if pid in all_papers]
-        if not mentioned and rewrite_meta["continue_prior_docs"] and history:
-            for turn in reversed(history[-4:]):
-                if turn.get("role") == "assistant":
-                    prior_cited = extract_mentioned_papers(str(turn.get("content") or ""), all_papers)
-                    if prior_cited:
-                        mentioned = prior_cited
-                        break
+        if raw_mentioned:
+            mentioned = raw_mentioned
+        else:
+            mentioned = extract_mentioned_papers(effective_query, all_papers)
+            if not mentioned and active_paper_ids:
+                mentioned = [pid for pid in active_paper_ids if pid in all_papers]
+            if not mentioned and rewrite_meta["continue_prior_docs"] and history:
+                for turn in reversed(history[-4:]):
+                    if turn.get("role") == "assistant":
+                        prior_cited = extract_mentioned_papers(str(turn.get("content") or ""), all_papers)
+                        if prior_cited:
+                            mentioned = prior_cited
+                            break
 
         inferred_scored: list[tuple[str, float]] = []
         if not mentioned and paper_count > 1 and not _is_global_query(effective_query) and not _is_graph_query(effective_query):
