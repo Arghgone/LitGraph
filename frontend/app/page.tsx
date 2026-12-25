@@ -22,6 +22,7 @@ import {
   exportBibtex,
   exportMatrix,
   getCorpus,
+  getFollowups,
   getGraph,
   getHealth,
   getStatus,
@@ -121,6 +122,8 @@ export default function LitgraphWorkbench() {
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [backendReady, setBackendReady] = useState(false);
+  const [wakingLlm, setWakingLlm] = useState(false);
   const [queryTelemetry, setQueryTelemetry] = useState<QueryTelemetryState>({});
   const [ingestTelemetry, setIngestTelemetry] = useState<IngestTelemetryState>(EMPTY_INGEST);
   const [composerDocked, setComposerDocked] = useState(true);
@@ -162,6 +165,7 @@ export default function LitgraphWorkbench() {
       ]);
       setStatus(st);
       setStatusLoaded(true);
+      setBackendReady(true);
       if (!defaultsHydratedRef.current && st.defaults) {
         defaultsHydratedRef.current = true;
         setTuning({
@@ -198,6 +202,26 @@ export default function LitgraphWorkbench() {
     refreshAll();
     refreshGraph();
   }, [refreshAll, refreshGraph]);
+
+  // Fast cold-boot poll until FastAPI responds
+  useEffect(() => {
+    if (backendReady) return;
+    const iv = setInterval(() => {
+      refreshAll();
+    }, 700);
+    return () => clearInterval(iv);
+  }, [backendReady, refreshAll]);
+
+  // Clear lifted wakingLlm once the engine reports online
+  useEffect(() => {
+    if (status?.llm_online) setWakingLlm(false);
+  }, [status?.llm_online]);
+
+  const handleWakeLlm = useCallback(async () => {
+    setWakingLlm(true);
+    await startLlm().catch(() => {});
+    await refreshAll();
+  }, [refreshAll]);
 
   // Adaptive status heartbeat: 400ms fast polling during ingest/wake, 4500ms idle
   useEffect(() => {
@@ -391,14 +415,19 @@ export default function LitgraphWorkbench() {
         .map((m) => ({ role: m.role, content: m.content }));
 
       setMessages((prev) => [
-        ...prev,
+        ...prev.map((m) => (m.followups ? { ...m, followups: undefined } : m)),
         { id: userId, role: "user", content: query, createdAt: Date.now(), dockedFromComposer: true },
         { id: asstId, role: "assistant", content: "", createdAt: Date.now(), isStreaming: true, telemetry: {} },
       ]);
       setQueryTelemetry({});
       setIsStreaming(true);
 
+      let streamedAnswer = "";
+      let streamedRecords: EvidenceRecord[] = [];
+      let hadAbstain = false;
+
       const applyTelemetry = (ev: ChatTelemetryEvent) => {
+        if (ev.type === "abstain") hadAbstain = true;
         setQueryTelemetry((prev) => {
           const next: QueryTelemetryState = { ...prev };
           if (ev.type === "query_route") next.route = ev;
@@ -436,11 +465,13 @@ export default function LitgraphWorkbench() {
           {
             onTelemetry: applyTelemetry,
             onMeta: (meta) => {
+              streamedRecords = meta.records ?? [];
               setMessages((prev) =>
                 prev.map((m) => (m.id === asstId ? { ...m, records: meta.records } : m))
               );
             },
             onToken: (tok) => {
+              streamedAnswer += tok;
               setMessages((prev) =>
                 prev.map((m) => (m.id === asstId ? { ...m, content: m.content + tok } : m))
               );
@@ -453,6 +484,18 @@ export default function LitgraphWorkbench() {
                     : m
                 )
               );
+              const trimmed = streamedAnswer.trim();
+              if (trimmed.length > 40 && !hadAbstain) {
+                getFollowups({ query, answer: trimmed, records: streamedRecords })
+                  .then((res) => {
+                    const list = (res.followups ?? []).filter(Boolean).slice(0, 3);
+                    if (!list.length) return;
+                    setMessages((prev) =>
+                      prev.map((m) => (m.id === asstId ? { ...m, followups: list } : m))
+                    );
+                  })
+                  .catch(() => {});
+              }
             },
             onError: (err) => {
               setMessages((prev) =>
@@ -928,13 +971,12 @@ export default function LitgraphWorkbench() {
                   composerStandby={composerStandby}
                   composerShellRef={composerShellRef}
                   llmActive={Boolean(status?.llm_online)}
+                  wakingLlm={wakingLlm}
+                  backendReady={backendReady}
+                  onWakeLlm={handleWakeLlm}
                   hideEmptyState={balloonStageActive || ingestTelemetry.active}
                   onSend={handleSend}
                   onStop={() => chatAbortRef.current?.abort()}
-                  onWakeLlm={async () => {
-                    await startLlm().catch(() => {});
-                    await refreshAll();
-                  }}
                   onCitationClick={handleCitationClick}
                 />
 
@@ -1020,10 +1062,7 @@ export default function LitgraphWorkbench() {
         composerShellRef={composerShellRef}
         onComposerDockedChange={setComposerDocked}
         onStageActiveChange={setBalloonStageActive}
-        onStartLlm={async () => {
-          await startLlm().catch(() => {});
-          await refreshAll();
-        }}
+        onStartLlm={handleWakeLlm}
       />
 
       <CitationSpark

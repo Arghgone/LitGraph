@@ -9,6 +9,7 @@ export type PreloaderPhase = "load" | "unify" | "reveal" | "handoff" | "done";
 export interface OnyxGlyph {
   d: string;
   stroke?: number;
+  tag: string;
   label?: string;
 }
 
@@ -23,28 +24,34 @@ export interface OnyxLitgraphPreloaderProps {
 
 const LITGRAPH_GLYPHS: OnyxGlyph[] = [
   {
-    d: "M24 14 H62 L76 28 V86 H24 Z M34 40 H66 M34 54 H50 M34 68 H66 M56 50 V72",
+    d: "M24 14 H62 L76 28 V86 H24 Z M34 40 H66 M34 54 H52 M34 68 H66 M58 50 V70",
     stroke: 6.5,
-    label: "READING LAYOUTS",
+    tag: "Layout AST",
+    label: "PARSING PDF LAYOUTS & FORMULAS",
   },
   {
-    d: "M34 22 H22 V78 H34 M66 22 H78 V78 H66 M37 50 H63 M54 41 L63 50 L54 59",
-    stroke: 7.5,
-    label: "TRACING CITATIONS",
+    d: "M50 24 L26 68 M50 24 L74 68 M26 68 L74 68 M50 16 A8 8 0 1 0 50.01 16 M26 60 A8 8 0 1 0 26.01 60 M74 60 A8 8 0 1 0 74.01 60",
+    stroke: 6,
+    tag: "Citation Graph",
+    label: "MAPPING CROSS-PAPER CITATIONS",
   },
   {
-    d: "M50 22 L24 72 L76 72 Z",
-    stroke: 7,
-    label: "MAPPING EVIDENCE",
+    d: "M18 34 V18 H34 M66 18 H82 V34 M82 66 V82 H66 M34 82 H18 V66 M34 44 H66 V56 H34 Z",
+    stroke: 6.5,
+    tag: "Exact BBox",
+    label: "PINNING PAGE BOUNDING BOXES",
+  },
+  {
+    d: "M18 28 H82 M28 46 H72 M38 64 H62 M44 74 L50 80 L64 66",
+    stroke: 6.5,
+    tag: "Hybrid Rerank",
+    label: "RERANKING TRI-INDEX EVIDENCE",
   },
   {
     d: "M50 13 L79 24 V47 C79 65 66 78 50 87 C34 78 21 65 21 47 V24 Z M35 50 L45 60 L66 39",
     stroke: 7,
-    label: "GROUNDING CLAIMS",
-  },
-  {
-    d: "M50 14 C53 40 60 47 86 50 C60 53 53 60 50 86 C47 60 40 53 14 50 C40 47 47 40 50 14 Z",
-    label: "ZERO CLOUD",
+    tag: "100% Local",
+    label: "ZERO-CLOUD OFFLINE GPU ENGINE",
   },
 ];
 
@@ -442,6 +449,29 @@ const OGP_CSS = `
   color: rgba(222, 220, 255, 0.68);
   transition: opacity 320ms ease;
 }
+.ogp-tile-tag {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: rgba(232, 230, 255, 0.92);
+  background: rgba(11, 10, 27, 0.78);
+  border: 1px solid rgba(170, 160, 255, 0.22);
+  backdrop-filter: blur(6px);
+  opacity: calc(0.32 + var(--ogp-lit) * 0.68);
+  box-shadow: 0 0 calc(var(--ogp-lit) * 14px) rgba(148, 156, 254, calc(var(--ogp-lit) * 0.35));
+  transition: opacity 320ms ease, box-shadow 320ms ease;
+}
+.ogp-fixed[data-phase="unify"] .ogp-tile-tag,
+.ogp-fixed[data-phase="reveal"] .ogp-tile-tag,
+.ogp-fixed[data-phase="handoff"] .ogp-tile-tag { opacity: 0; }
 .ogp-fixed[data-phase="unify"] .ogp-orbit-feature,
 .ogp-fixed[data-phase="reveal"] .ogp-orbit-feature,
 .ogp-fixed[data-phase="handoff"] .ogp-orbit-feature { opacity: 0; }
@@ -669,7 +699,9 @@ export function OnyxLitgraphPreloader({
       tileRefs.current.forEach((el, i) => {
         if (!el) return;
         const v = ogpLit(p, i, n);
-        el.style.setProperty("--ogp-lit", (1 - Math.pow(1 - v, 2)).toFixed(3));
+        const litStr = (1 - Math.pow(1 - v, 2)).toFixed(3);
+        el.style.setProperty("--ogp-lit", litStr);
+        el.closest<HTMLElement>(".ogp-slot")?.style.setProperty("--ogp-lit", litStr);
         el.dataset.lit = v >= 1 ? "1" : "0";
       });
       const next = Math.round(p * 100);
@@ -885,6 +917,7 @@ export function OnyxLitgraphPreloader({
                         </Slab>
                       </div>
                     </div>
+                    <span className="ogp-tile-tag">{LITGRAPH_GLYPHS[i].tag}</span>
                   </div>
                 </div>
               );

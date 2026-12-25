@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import urllib.request
 import os
 import re
 import sys
@@ -285,6 +286,87 @@ class ChatRequest(BaseModel):
     disable_thinking: bool | None = None
     history: list[dict[str, str]] = Field(default_factory=list)
     active_paper_ids: list[str] = Field(default_factory=list)
+
+
+class FollowupsRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    answer: str = Field(default="")
+    records: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _deterministic_followups(records: list[dict[str, Any]], query: str) -> list[str]:
+    papers: list[str] = []
+    sections: list[str] = []
+    for r in records or []:
+        pid = str(r.get("paper_id") or "").strip()
+        if pid.lower().endswith(".pdf"):
+            short = pid[:-4]
+            if short not in papers:
+                papers.append(short)
+        sec = str(r.get("section") or "").strip()
+        if sec and sec not in sections and len(sec) <= 42:
+            sections.append(sec)
+    out: list[str] = []
+    if len(papers) >= 2:
+        out.append(f"How do {papers[0][:28]} and {papers[1][:28]} differ in methodology?")
+    if papers and sections:
+        out.append(f"What evidence in '{sections[0]}' of {papers[0][:30]} supports this?")
+    if papers:
+        out.append(f"What limitations or assumptions are noted in {papers[0][:36]}?")
+    if len(out) < 2:
+        out.append("Which specific table or figure gives the exact numbers for this?")
+        out.append("Are there any contradicting findings across the other loaded papers?")
+    return [q[:95] for q in out[:3]]
+
+
+def _call_llm_followups(req: FollowupsRequest, base_url: str, model_name: str) -> list[str]:
+    root = base_url.rstrip("/")
+    endpoint = f"{root}/chat/completions" if root.endswith("/v1") else f"{root}/v1/chat/completions"
+    cited = []
+    for r in (req.records or [])[:6]:
+        pid = str(r.get("paper_id") or "")
+        pg = r.get("page_no")
+        sec = str(r.get("section") or "")
+        if pid:
+            cited.append(f"{pid} (p.{pg}{', ' + sec if sec else ''})")
+    prompt = (
+        "Based on the user's question, assistant answer, and cited papers below, "
+        "suggest exactly 3 short, specific follow-up research questions grounded in these papers. "
+        "Each question must be <= 85 characters. "
+        "Return ONLY a strict JSON array of 3 strings: [\"...\", \"...\", \"...\"]\n\n"
+        f"Question: {req.query[:300]}\n"
+        f"Answer: {req.answer[:900]}\n"
+        f"Cited: {'; '.join(cited)[:400]}"
+    )
+    body = json.dumps(
+        {
+            "model": model_name or "local",
+            "messages": [
+                {"role": "system", "content": "Output only a valid JSON array of 3 concise follow-up question strings."},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.35,
+            "max_tokens": 140,
+            "stream": False,
+        }
+    ).encode("utf-8")
+    http_req = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(http_req, timeout=6.0) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    raw = str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
+    m = re.search(r"\[[\s\S]*\]", raw)
+    if not m:
+        return []
+    parsed = json.loads(m.group(0))
+    if not isinstance(parsed, list):
+        return []
+    cleaned = [str(item).strip().strip('"').strip("'")[:95] for item in parsed if str(item).strip()]
+    return cleaned[:3]
 
 
 FOLLOWUP_ANAPHORA_RE = re.compile(
@@ -1029,6 +1111,27 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
             state.last_activity = time.monotonic()
 
     return StreamingResponse(event_gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@app.post("/api/chat/followups")
+async def chat_followups(req: FollowupsRequest) -> dict[str, list[str]]:
+    settings = get_settings()
+    fallback = _deterministic_followups(req.records, req.query)
+    if not req.answer.strip():
+        return {"followups": fallback}
+    try:
+        online = await asyncio.to_thread(is_server_online)
+        if not online:
+            return {"followups": fallback}
+        items = await asyncio.to_thread(
+            _call_llm_followups,
+            req,
+            settings.llm_base_url,
+            settings.llm_model_name,
+        )
+        return {"followups": items if items else fallback}
+    except Exception:
+        return {"followups": fallback}
 
 
 @app.post("/api/ingest/stream")

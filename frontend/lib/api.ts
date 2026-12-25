@@ -308,6 +308,18 @@ export function exportAudit(payload: ExportAuditPayload): Promise<ExportAuditRes
   });
 }
 
+export function getFollowups(req: {
+  query: string;
+  answer: string;
+  records: EvidenceRecord[];
+}): Promise<{ followups: string[] }> {
+  return fetchJson<{ followups: string[] }>("/api/chat/followups", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // v4 Typed Telemetry Contracts
 // ---------------------------------------------------------------------------

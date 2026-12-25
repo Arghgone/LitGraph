@@ -101,6 +101,7 @@ export function PdfInspector({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<PdfDocLike | null>(null);
+  const loadingTaskRef = useRef<{ destroy?: () => Promise<void> } | null>(null);
 
   const topTaskRef = useRef<RenderTaskLike | null>(null);
   const underTaskRef = useRef<RenderTaskLike | null>(null);
@@ -317,7 +318,13 @@ export function PdfInspector({
 
   // Load PDF document
   useEffect(() => {
+    setPageDims({ w: 0, h: 0 });
+    setRenderedPageKey("");
     if (!paperId) {
+      if (loadingTaskRef.current) {
+        loadingTaskRef.current.destroy?.().catch(() => {});
+        loadingTaskRef.current = null;
+      }
       pdfDocRef.current = null;
       setNumPages(0);
       return;
@@ -327,11 +334,17 @@ export function PdfInspector({
     setLoadingDoc(true);
     setError(null);
 
+    if (loadingTaskRef.current) {
+      loadingTaskRef.current.destroy?.().catch(() => {});
+      loadingTaskRef.current = null;
+    }
+
     (async () => {
       try {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
         const loadingTask = pdfjs.getDocument(pdfUrl(paperId));
+        loadingTaskRef.current = loadingTask as unknown as { destroy?: () => Promise<void> };
         const doc = (await loadingTask.promise) as unknown as PdfDocLike;
         if (cancelled) {
           doc.destroy?.().catch(() => {});
@@ -370,6 +383,10 @@ export function PdfInspector({
 
     return () => {
       cancelled = true;
+      if (loadingTaskRef.current) {
+        loadingTaskRef.current.destroy?.().catch(() => {});
+        loadingTaskRef.current = null;
+      }
     };
   }, [paperId]);
 
@@ -862,12 +879,26 @@ export function PdfInspector({
             }}
             className="relative mx-auto shrink-0"
           >
+            {(loadingDoc || pageDims.w === 0) && (
+              <div className="mx-auto flex aspect-[210/297] h-[min(78vh,820px)] max-w-full flex-col items-center justify-center gap-3 rounded-lg border border-white/10 bg-white/[0.06] px-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-md">
+                <div className="w-full max-w-[260px] space-y-2.5 animate-pulse">
+                  <div className="mx-auto h-3 w-2/3 rounded bg-white/15" />
+                  <div className="h-2.5 w-full rounded bg-white/10" />
+                  <div className="h-2.5 w-5/6 rounded bg-white/10" />
+                  <div className="h-2.5 w-full rounded bg-white/10" />
+                  <div className="h-2.5 w-3/4 rounded bg-white/10" />
+                </div>
+                <span className="mt-2 truncate font-mono text-xs text-[var(--text-secondary)]">
+                  Loading {paperId.replace(/\.pdf$/i, "")}…
+                </span>
+              </div>
+            )}
             <canvas
               ref={underCanvasRef}
               style={{
                 width: displayW ?? "auto",
                 height: displayH ?? "auto",
-                opacity: absCurl > 0.01 ? 1 : 0,
+                opacity: !loadingDoc && pageDims.w > 0 && absCurl > 0.01 ? 1 : 0,
               }}
               className="pointer-events-none absolute inset-0 block rounded-lg bg-white shadow-xl"
             />
@@ -884,7 +915,9 @@ export function PdfInspector({
                     : "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
                 backfaceVisibility: "hidden",
               }}
-              className="relative overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/10"
+              className={`relative overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/10 ${
+                loadingDoc || pageDims.w === 0 ? "pointer-events-none absolute opacity-0" : ""
+              }`}
             >
               <canvas
                 ref={canvasRef}
@@ -892,9 +925,7 @@ export function PdfInspector({
                   width: displayW ?? "auto",
                   height: displayH ?? "auto",
                 }}
-                className={`block bg-white transition-opacity duration-150 ${
-                  loadingDoc ? "opacity-55" : "opacity-100"
-                }`}
+                className="block bg-white"
               />
 
               {absCurl > 0.015 && (

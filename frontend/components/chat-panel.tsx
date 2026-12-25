@@ -7,7 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Network, Square } from "lucide-react";
+import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Network, Sparkles, Square } from "lucide-react";
 
 import { exportAudit, type EvidenceRecord } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
@@ -40,6 +40,8 @@ export interface ChatPanelProps {
   composerStandby?: boolean;
   composerShellRef?: React.RefObject<HTMLDivElement | null>;
   llmActive: boolean;
+  wakingLlm?: boolean;
+  backendReady?: boolean;
   hideEmptyState?: boolean;
   onSend: (query: string) => void;
   onStop: () => void;
@@ -51,13 +53,6 @@ export interface ChatPanelProps {
     quote?: string,
     record?: EvidenceRecord
   ) => void;
-}
-
-interface PromptFlightState {
-  msgId: string;
-  text: string;
-  from: { left: number; top: number; width: number };
-  to: { left: number; top: number; width: number };
 }
 
 const PLACEHOLDERS = [
@@ -319,6 +314,8 @@ export function ChatPanel({
   composerStandby = false,
   composerShellRef,
   llmActive,
+  wakingLlm = false,
+  backendReady = true,
   hideEmptyState = false,
   onSend,
   onStop,
@@ -330,7 +327,6 @@ export function ChatPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [auditingId, setAuditingId] = useState<string | null>(null);
   const [waking, setWaking] = useState(false);
-  const [promptFlight, setPromptFlight] = useState<PromptFlightState | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -381,26 +377,39 @@ export function ChatPanel({
     flownIdsRef.current.add(latestUser.id);
     pendingOriginRef.current = null;
 
-    bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
-    const bubbleEl = scrollRef.current?.querySelector<HTMLElement>(
+    const scroller = scrollRef.current;
+    if (scroller) {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
+    const bubbleEl = scroller?.querySelector<HTMLElement>(
       `[data-user-bubble-id="${latestUser.id}"]`
     );
     if (!bubbleEl) return;
 
-    const r = bubbleEl.getBoundingClientRect();
-    if (r.width < 10) return;
+    const toRect = bubbleEl.getBoundingClientRect();
+    if (toRect.width < 10) return;
 
-    setPromptFlight({
-      msgId: latestUser.id,
-      text: latestUser.content,
-      from: pending.rect,
-      to: { left: r.left, top: r.top, width: r.width },
-    });
-
-    const failsafe = setTimeout(() => {
-      setPromptFlight((cur) => (cur?.msgId === latestUser.id ? null : cur));
-    }, 760);
-    return () => clearTimeout(failsafe);
+    const dx = pending.rect.left - toRect.left;
+    const dy = pending.rect.top - toRect.top;
+    const anim = bubbleEl.animate(
+      [
+        {
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.97)`,
+          opacity: 0.9,
+        },
+        {
+          transform: "translate3d(0, 0, 0) scale(1)",
+          opacity: 1,
+        },
+      ],
+      {
+        duration: 560,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "both",
+      }
+    );
+    anim.onfinish = () => anim.cancel();
+    return () => anim.cancel();
   }, [messages, isStreaming]);
 
   const fireVanishBurst = useCallback(() => {
@@ -597,10 +606,11 @@ export function ChatPanel({
 
   const beamActive =
     composerDocked && llmActive && !isStreaming && !composerAirborne && !composerStandby;
+  const isWaking = wakingLlm || waking;
   const activePlaceholder = composerAirborne
     ? "Indexing papers… pop glowing balloons or tickle archers"
     : composerStandby
-      ? waking
+      ? isWaking
         ? "Waking local engine…"
         : "Engine in standby — pop a balloon above or click to wake & dock"
       : messages.length > 0
@@ -621,43 +631,13 @@ export function ChatPanel({
         onSelectMessage={jumpToMessage}
       />
 
-      {/* Smooth Eased Physical Prompt Flight (Composer -> User Message Bubble) */}
-      <AnimatePresence>
-        {promptFlight && (
-          <motion.div
-            key={promptFlight.msgId}
-            initial={{
-              left: promptFlight.from.left,
-              top: promptFlight.from.top,
-              width: promptFlight.from.width,
-              opacity: 0.96,
-              scale: 0.98,
-            }}
-            animate={{
-              left: promptFlight.to.left,
-              top: promptFlight.to.top,
-              width: promptFlight.to.width,
-              opacity: 1,
-              scale: 1,
-            }}
-            transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
-            onAnimationComplete={() => {
-              setPromptFlight((cur) => (cur?.msgId === promptFlight.msgId ? null : cur));
-            }}
-            className="pointer-events-none fixed z-[70] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[#949cfe]/40 bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-[0_14px_38px_rgba(5,4,16,0.55)]"
-          >
-            {promptFlight.text}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       <div
         ref={scrollRef}
-        className={`flex-1 overflow-y-auto px-5 pb-6 pt-5 sm:px-10 ${
+        className={`relative flex-1 overflow-y-auto px-5 pb-6 pt-5 sm:px-10 ${
           messages.length > 0 ? "chat-scroll-mask" : ""
         }`}
       >
-        <AnimatePresence mode="wait">
+        <AnimatePresence>
           {messages.length === 0 ? (
             hideEmptyState ? null : (
               <motion.div
@@ -667,42 +647,55 @@ export function ChatPanel({
                   opacity: preloaderCovering ? 0 : 1,
                   y: preloaderCovering ? 10 : 0,
                 }}
-                exit={{ opacity: 0, y: -18, scale: 0.96 }}
-                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-3 text-center"
+                exit={{ opacity: 0, y: -18, scale: 0.96, position: "absolute", pointerEvents: "none" }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="inset-0 mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-3 text-center"
               >
-                <div
+                <motion.div
+                  layout
+                  transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
                   data-workbench-hero-orb="true"
                   className="flex h-[144px] w-[144px] items-center justify-center"
                 >
                   {!preloaderCovering && <ThermalOrb size={144} active={isStreaming} />}
-                </div>
+                </motion.div>
 
                 <div className="space-y-1.5">
                   <h1 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
                     LitGraph Workbench
                   </h1>
                   <p className="mx-auto max-w-md text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                    {corpusCount > 0
-                      ? `${corpusCount} paper${corpusCount === 1 ? "" : "s"} indexed locally · exact page-level verification`
-                      : "Drop PDFs anywhere or stage them in the left rail to begin."}
+                    {!backendReady
+                      ? "Connecting to local library…"
+                      : corpusCount > 0
+                        ? `${corpusCount} paper${corpusCount === 1 ? "" : "s"} indexed locally · exact page-level verification`
+                        : "Drop PDFs anywhere or stage them in the left rail to begin."}
                   </p>
                 </div>
 
-                {corpusCount > 0 && composerDocked && !composerStandby && (
-                  <div className="mt-3 flex flex-wrap justify-center gap-2">
-                    {STARTER_CHIPS.map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        onClick={() => launchPrompt(prompt)}
-                        className="cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-left text-[13px] text-[var(--text-secondary)] transition-all hover:border-[#949cfe]/50 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
-                      >
-                        {prompt}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <AnimatePresence>
+                  {backendReady && corpusCount > 0 && composerDocked && !composerStandby && (
+                    <motion.div
+                      key="starter-chips"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 6 }}
+                      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      className="mt-3 flex flex-wrap justify-center gap-2"
+                    >
+                      {STARTER_CHIPS.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => launchPrompt(prompt)}
+                          className="cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-left text-[13px] text-[var(--text-secondary)] transition-all hover:border-[#949cfe]/50 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </motion.div>
             )
           ) : (
@@ -713,15 +706,21 @@ export function ChatPanel({
               transition={{ duration: 0.25 }}
               className="mx-auto flex max-w-3xl flex-col gap-6 py-2"
             >
-              {messages.map((m, idx) => {
+              {(() => {
+                let lastAssistantIdx = -1;
+                for (let i = messages.length - 1; i >= 0; i--) {
+                  if (messages[i].role === "assistant") {
+                    lastAssistantIdx = i;
+                    break;
+                  }
+                }
+                return messages.map((m, idx) => {
                 if (m.role === "user") {
-                  const isInFlight = promptFlight?.msgId === m.id;
                   return (
                     <div key={m.id} data-chat-msg-id={m.id} className="flex justify-end">
                       <div
                         data-user-bubble-id={m.id}
-                        style={{ opacity: isInFlight ? 0 : 1 }}
-                        className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-sm transition-opacity duration-150"
+                        className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-sm will-change-transform"
                       >
                         {m.content}
                       </div>
@@ -890,9 +889,37 @@ export function ChatPanel({
                         </button>
                       </div>
                     )}
+
+                    {idx === lastAssistantIdx &&
+                      !m.isStreaming &&
+                      !trueAbstain &&
+                      m.followups &&
+                      m.followups.length > 0 && (
+                        <div className="mt-3.5 flex flex-wrap gap-2">
+                          {m.followups.map((q, fi) => (
+                            <motion.button
+                              key={`${m.id}-fu-${fi}`}
+                              type="button"
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{
+                                duration: 0.28,
+                                delay: fi * 0.07,
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                              onClick={() => launchPrompt(q)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-left text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                            >
+                              <Sparkles className="h-3 w-3 shrink-0 text-[#949cfe]" />
+                              <span>{q}</span>
+                            </motion.button>
+                          ))}
+                        </div>
+                      )}
                   </motion.div>
                 );
-              })}
+              });
+              })()}
               <div ref={bottomRef} />
             </motion.div>
           )}
@@ -904,7 +931,7 @@ export function ChatPanel({
         <div
           ref={composerShellRef}
           onClick={() => {
-            if (composerStandby && !waking && onWakeLlm) {
+            if (composerStandby && !isWaking && onWakeLlm) {
               setWaking(true);
               onWakeLlm();
             }

@@ -56,6 +56,7 @@ export interface ChatMessage {
   content: string;
   createdAt: number;
   records?: EvidenceRecord[];
+  followups?: string[];
   telemetry?: QueryTelemetryState;
   elapsedMs?: number;
   isStreaming?: boolean;
