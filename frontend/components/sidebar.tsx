@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   FolderKanban,
+  Loader2,
   Pin,
   PinOff,
   Plus,
@@ -43,6 +44,7 @@ export interface LitgraphSidebarProps {
   onStageFiles: (files: File[]) => void;
   onOpenPaper: (paperId: string) => void;
   onDeletePaper: (paperId: string) => void;
+  clearingCorpus?: boolean;
   onClearCorpus: () => void;
   onNewChat: () => void;
   onSwitchWorkspace: (id: string) => void;
@@ -70,6 +72,7 @@ export function LitgraphSidebar({
   onStageFiles,
   onOpenPaper,
   onDeletePaper,
+  clearingCorpus = false,
   onClearCorpus,
   onNewChat,
   onSwitchWorkspace,
@@ -252,7 +255,13 @@ export function LitgraphSidebar({
                       >
                         <RefreshCw className="h-3 w-3" />
                       </button>
-                      {corpus.length > 0 &&
+                      {clearingCorpus ? (
+                        <span className="inline-flex items-center gap-1 rounded bg-[#4949fe]/20 px-1.5 py-0.5 text-[11px] text-[#cedffc]">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Clearing…
+                        </span>
+                      ) : (
+                        corpus.length > 0 &&
                         (confirmClear ? (
                           <button
                             type="button"
@@ -274,11 +283,12 @@ export function LitgraphSidebar({
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
-                        ))}
+                        ))
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex-1 space-y-1 overflow-y-auto pr-0.5">
+                  <div className={`flex-1 space-y-1 overflow-y-auto pr-0.5 transition-opacity ${clearingCorpus ? "pointer-events-none opacity-45" : "opacity-100"}`}>
                     {corpus.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-4 text-center text-[11px] text-[var(--text-muted)]">
                         No papers yet

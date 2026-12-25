@@ -359,38 +359,77 @@ export function ChatPanel({
 
   const renderWithCitations = useCallback(
     (children: React.ReactNode, msgRecords?: EvidenceRecord[]): React.ReactNode => {
-      return React.Children.map(children, (child) => {
-        if (typeof child !== "string") return child;
-        const re = new RegExp(CITATION_REGEX.source, "gi");
-        const parts: React.ReactNode[] = [];
-        let last = 0;
-        let m: RegExpExecArray | null;
-        while ((m = re.exec(child)) !== null) {
-          if (m.index > last) parts.push(child.slice(last, m.index));
-          const { paperId, page } = extractCitationMatch(m);
-          const nearbyQuote = child
-            .slice(Math.max(0, m.index - 120), m.index)
-            .replace(/[*_`#]/g, "")
-            .trim();
-          const matchedRec = msgRecords?.find(
-            (r) =>
-              cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
-              r.page_no === page
-          );
-          parts.push(
-            <CitationPill
-              key={`${paperId}-${page}-${m.index}`}
-              paperId={paperId}
-              page={page}
-              active={isSourceOpen(paperId, page)}
-              onClick={(pid, pg, rect) => onCitationClick(pid, pg, rect, nearbyQuote, matchedRec)}
-            />
-          );
-          last = m.index + m[0].length;
-        }
-        if (last < child.length) parts.push(child.slice(last));
-        return parts.length > 0 ? parts : child;
-      });
+      const walk = (node: React.ReactNode): React.ReactNode => {
+        return React.Children.map(node, (child) => {
+          if (typeof child === "string") {
+            // Strip any leaked <paper id="foo.pdf"> XML wrappers into clean text
+            const cleaned = child.replace(/<paper\s+id=["']([^"']+)["']\s*>/gi, "$1");
+            const re = new RegExp(CITATION_REGEX.source, "gi");
+            const parts: React.ReactNode[] = [];
+            let last = 0;
+            let m: RegExpExecArray | null;
+            while ((m = re.exec(cleaned)) !== null) {
+              if (m.index > last) parts.push(cleaned.slice(last, m.index));
+              const { paperId, page } = extractCitationMatch(m);
+              const nearbyQuote = cleaned
+                .slice(Math.max(0, m.index - 120), m.index)
+                .replace(/[*_`#]/g, "")
+                .trim();
+              const matchedRec = msgRecords?.find(
+                (r) =>
+                  cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
+                  r.page_no === page
+              );
+              parts.push(
+                <CitationPill
+                  key={`${paperId}-${page}-${m.index}`}
+                  paperId={paperId}
+                  page={page}
+                  active={isSourceOpen(paperId, page)}
+                  onClick={(pid, pg, rect) =>
+                    onCitationClick(pid, pg, rect, nearbyQuote, matchedRec)
+                  }
+                />
+              );
+              last = m.index + m[0].length;
+            }
+            if (last < cleaned.length) parts.push(cleaned.slice(last));
+            return parts.length > 0 ? parts : cleaned;
+          }
+
+          if (React.isValidElement<{ children?: React.ReactNode }>(child)) {
+            // If LLM wrapped a citation in backticks (`[shannon_1948.pdf, Page 3]`), unwrap it into a real pill!
+            if (child.type === "code" && typeof child.props.children === "string") {
+              const codeStr = child.props.children.trim();
+              const singleRe = new RegExp(CITATION_REGEX.source, "i");
+              const hit = singleRe.exec(codeStr);
+              if (hit && hit[0].length >= codeStr.length - 2) {
+                const { paperId, page } = extractCitationMatch(hit);
+                const matchedRec = msgRecords?.find(
+                  (r) =>
+                    cleanPaperFilename(r.paper_id).toLowerCase() === paperId.toLowerCase() &&
+                    r.page_no === page
+                );
+                return (
+                  <CitationPill
+                    paperId={paperId}
+                    page={page}
+                    active={isSourceOpen(paperId, page)}
+                    onClick={(pid, pg, rect) =>
+                      onCitationClick(pid, pg, rect, matchedRec?.text.slice(0, 140), matchedRec)
+                    }
+                  />
+                );
+              }
+            }
+            if (child.props.children !== undefined) {
+              return React.cloneElement(child, {}, walk(child.props.children));
+            }
+          }
+          return child;
+        });
+      };
+      return walk(children);
     },
     [onCitationClick, isSourceOpen]
   );

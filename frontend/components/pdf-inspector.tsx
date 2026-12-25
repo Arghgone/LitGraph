@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -54,6 +54,9 @@ interface PdfDocLike {
   destroy?: () => Promise<void>;
 }
 
+const MIN_ZOOM = 1.15;
+const MAX_ZOOM = 3.0;
+
 function mergeContiguousRects(rects: NormRect[]): NormRect[] {
   if (rects.length <= 1) return rects;
   const sorted = [...rects].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
@@ -85,20 +88,28 @@ export function PdfInspector({
   onClose,
 }: PdfInspectorProps) {
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const pageWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<PdfDocLike | null>(null);
 
-  // Per-canvas serialized render task cancellation (prevents pdfjs "same canvas" crash on rapid zoom!)
   const topTaskRef = useRef<RenderTaskLike | null>(null);
   const underTaskRef = useRef<RenderTaskLike | null>(null);
   const topSeqRef = useRef(0);
   const underSeqRef = useRef(0);
 
+  // Cursor-anchored zoom state (keeps exact PDF coordinate glued under mouse cursor)
+  const zoomAnchorRef = useRef<{
+    fracX: number;
+    fracY: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+
   const [numPages, setNumPages] = useState(0);
-  const [zoom, setZoom] = useState(1.1);
-  const [debouncedZoom, setDebouncedZoom] = useState(1.1);
-  const [renderedZoom, setRenderedZoom] = useState(1.1);
+  const [zoom, setZoom] = useState(MIN_ZOOM);
+  const [debouncedZoom, setDebouncedZoom] = useState(MIN_ZOOM);
+  const [renderedZoom, setRenderedZoom] = useState(MIN_ZOOM);
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -136,7 +147,6 @@ export function PdfInspector({
   const paperId = target?.paperId ?? null;
   const page = target?.page ?? 1;
 
-  // Debounce HiDPI pdfjs redraw by 130ms while CSS scales smoothly at 144Hz in real time
   useEffect(() => {
     const t = setTimeout(() => setDebouncedZoom(zoom), 130);
     return () => clearTimeout(t);
@@ -154,7 +164,6 @@ export function PdfInspector({
       const seqRef = slot === "top" ? topSeqRef : underSeqRef;
       const mySeq = ++seqRef.current;
 
-      // Cancel and await previous render on this exact canvas before starting a new one
       if (taskRef.current) {
         try {
           taskRef.current.cancel();
@@ -205,21 +214,56 @@ export function PdfInspector({
     []
   );
 
-  // Plain Mouse Wheel zooms smoothly with gentle sensitivity and 100% minimum floor
+  // Cursor-Anchored Mouse Wheel Zoom (minimum 115%, gentle step)
   useEffect(() => {
     const el = scrollWrapRef.current;
     if (!el || !paperId) return;
     const onWheel = (e: WheelEvent) => {
       if (e.shiftKey) return;
       e.preventDefault();
+      const pageEl = pageWrapRef.current;
+      if (pageEl) {
+        const pr = pageEl.getBoundingClientRect();
+        if (pr.width > 10 && pr.height > 10) {
+          zoomAnchorRef.current = {
+            fracX: Math.max(0, Math.min(1, (e.clientX - pr.left) / pr.width)),
+            fracY: Math.max(0, Math.min(1, (e.clientY - pr.top) / pr.height)),
+            clientX: e.clientX,
+            clientY: e.clientY,
+          };
+        }
+      }
       const mag = Math.abs(e.deltaY);
-      const rawStep = mag >= 50 ? 0.05 : Math.max(0.015, mag * 0.0007);
+      const rawStep = mag >= 50 ? 0.055 : Math.max(0.015, mag * 0.00075);
       const delta = e.deltaY < 0 ? rawStep : -rawStep;
-      setZoom((z) => Math.max(1.0, Math.min(3.0, +(z + delta).toFixed(2))));
+      setZoom((z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, +(z + delta).toFixed(2))));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, [paperId]);
+
+  const liveScale = renderedZoom > 0 ? zoom / renderedZoom : 1;
+  const displayW = pageDims.w ? Math.round(pageDims.w * liveScale) : undefined;
+  const displayH = pageDims.h ? Math.round(pageDims.h * liveScale) : undefined;
+
+  // Apply scroll correction synchronously right after zoom changes so the point under the cursor stays pinned!
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    const wrap = scrollWrapRef.current;
+    const pageEl = pageWrapRef.current;
+    if (!anchor || !wrap || !pageEl) return;
+    zoomAnchorRef.current = null;
+
+    const pr = pageEl.getBoundingClientRect();
+    if (pr.width < 10 || pr.height < 10) return;
+
+    const targetX = pr.left + anchor.fracX * pr.width;
+    const targetY = pr.top + anchor.fracY * pr.height;
+    const dx = targetX - anchor.clientX;
+    const dy = targetY - anchor.clientY;
+    wrap.scrollLeft += dx;
+    wrap.scrollTop += dy;
+  }, [zoom, displayW, displayH]);
 
   // Load PDF document
   useEffect(() => {
@@ -339,11 +383,35 @@ export function PdfInspector({
     [numPages, page, debouncedZoom, animatingTurn, renderPageToCanvas, finalizeTurn]
   );
 
+  // Keyboard ArrowLeft / ArrowRight turn pages when not typing in an input/textarea
+  useEffect(() => {
+    if (!paperId || numPages <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.key === "ArrowRight") triggerPageTurn(1);
+      else triggerPageTurn(-1);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [paperId, numPages, triggerPageTurn]);
+
   const fitWidth = useCallback(() => {
     const wrap = scrollWrapRef.current;
     if (!wrap || !pagePtSize.w) return;
     const avail = Math.max(260, wrap.clientWidth - 48);
-    setZoom(Math.max(1.0, Math.min(2.6, +(avail / pagePtSize.w).toFixed(2))));
+    setZoom(Math.max(MIN_ZOOM, Math.min(2.6, +(avail / pagePtSize.w).toFixed(2))));
   }, [pagePtSize.w]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -433,7 +501,6 @@ export function PdfInspector({
     }
   };
 
-  // Preserve BBox strictly on target.highlightPage so flipping away & back ALWAYS restores it!
   const onHighlightedPage =
     target?.highlightPage === undefined || target.highlightPage === page;
 
@@ -476,7 +543,7 @@ export function PdfInspector({
   const hasBbox = spotlightRects.length > 0 && pageDims.w > 0;
 
   useEffect(() => {
-    if (!hasBbox || renderedPageKey !== `${paperId}:${page}`) return;
+    if (!hasBbox || renderedPageKey !== String(paperId) + ":" + String(page)) return;
     if (!sparkLandedId && !target?.spotlightTriggerId) return;
     setSpotlightPulse(true);
     const timer = setTimeout(() => setSpotlightPulse(false), 2400);
@@ -499,11 +566,6 @@ export function PdfInspector({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded, onToggleExpand]);
-
-  // Smooth live CSS scale ratio while debounced HiDPI re-render catches up
-  const liveScale = renderedZoom > 0 ? zoom / renderedZoom : 1;
-  const displayW = pageDims.w ? Math.round(pageDims.w * liveScale) : undefined;
-  const displayH = pageDims.h ? Math.round(pageDims.h * liveScale) : undefined;
 
   const showScrim = hasBbox && (spotlightPulse || spotlightPinned);
   const absCurl = Math.abs(curlProgress);
@@ -539,7 +601,7 @@ export function PdfInspector({
                 onClick={() => triggerPageTurn(-1)}
                 disabled={page <= 1 || animatingTurn}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                title="Previous page (drag right)"
+                title="Previous page (← key)"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
@@ -551,7 +613,7 @@ export function PdfInspector({
                 onClick={() => triggerPageTurn(1)}
                 disabled={page >= numPages || animatingTurn}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                title="Next page (drag left)"
+                title="Next page (→ key)"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -560,9 +622,9 @@ export function PdfInspector({
 
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(1.0, +(z - 0.1).toFixed(2)))}
+                onClick={() => setZoom((z) => Math.max(MIN_ZOOM, +(z - 0.1).toFixed(2)))}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                title="Zoom out (Mouse Wheel)"
+                title="Zoom out (min 115%)"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
@@ -570,15 +632,15 @@ export function PdfInspector({
                 type="button"
                 onClick={fitWidth}
                 className="cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                title="Fit page width"
+                title="Fit page width (min 115%)"
               >
                 {Math.round(zoom * 100)}%
               </button>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(3.0, +(z + 0.1).toFixed(2)))}
+                onClick={() => setZoom((z) => Math.min(MAX_ZOOM, +(z + 0.1).toFixed(2)))}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                title="Zoom in (Mouse Wheel)"
+                title="Zoom in (Mouse Wheel at cursor)"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
@@ -645,7 +707,7 @@ export function PdfInspector({
               Click any citation pill, source chip, or paper in the rail
             </p>
             <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-              Scroll wheel to zoom · Drag sideways to turn page
+              Wheel to zoom at cursor · ← / → keys to turn page
             </p>
           </div>
         ) : error ? (
@@ -654,6 +716,7 @@ export function PdfInspector({
           </div>
         ) : (
           <div
+            ref={pageWrapRef}
             style={{
               width: displayW,
               height: displayH,
@@ -793,7 +856,7 @@ export function PdfInspector({
 
       {paperId && numPages > 0 && (
         <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-xs text-[var(--text-muted)]">
-          <span>Wheel to zoom · Drag to pan when zoomed · Use ‹ › or drag sideways to turn page</span>
+          <span>Wheel to zoom at cursor · Drag to pan · ← / → keys to turn page</span>
           {onHighlightedPage && target?.matchedText && (
             <span className="max-w-[240px] truncate text-[var(--text-secondary)]">
               “{target.matchedText}”

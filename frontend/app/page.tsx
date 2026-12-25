@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Command,
+  Loader2,
   MessageSquare,
   Network,
   PanelRight,
@@ -81,6 +82,7 @@ export default function LitgraphWorkbench() {
   const [bootPhase, setBootPhase] = useState<PreloaderPhase>("load");
   const [replayBoot, setReplayBoot] = useState(false);
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
+  const [clearingCorpus, setClearingCorpus] = useState(false);
   const [muted, setMuted] = useState(false);
 
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -600,15 +602,24 @@ export default function LitgraphWorkbench() {
   };
 
   const handleClearCorpus = async () => {
+    if (clearingCorpus) return;
+    setClearingCorpus(true);
+    setNoticeBanner("Clearing corpus & resetting local index…");
     try {
-      await clearCorpus();
+      const res = await clearCorpus();
       setPdfTarget(null);
       setPdfOpen(false);
       setPdfExpanded(false);
       await refreshAll();
       await refreshGraph();
+      soundFX.playSoftClick();
+      setNoticeBanner(`Cleared ${res.removed_files} paper${res.removed_files === 1 ? "" : "s"} from workspace.`);
+      setTimeout(() => setNoticeBanner(null), 2600);
     } catch {
-      /* ignore */
+      setNoticeBanner("Could not clear corpus.");
+      setTimeout(() => setNoticeBanner(null), 2600);
+    } finally {
+      setClearingCorpus(false);
     }
   };
 
@@ -805,6 +816,7 @@ export default function LitgraphWorkbench() {
               /* ignore */
             }
           }}
+          clearingCorpus={clearingCorpus}
           onClearCorpus={handleClearCorpus}
           onNewChat={() => setMessages([])}
           onSwitchWorkspace={handleSwitchWorkspace}
@@ -863,7 +875,7 @@ export default function LitgraphWorkbench() {
                 transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
                 className="pointer-events-none absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/95 px-4 py-1.5 font-mono text-xs text-[#cedffc] shadow-xl backdrop-blur-xl"
               >
-                {noticeBanner}
+                <span className="inline-flex items-center gap-2">{clearingCorpus && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#949cfe]" />}{noticeBanner}</span>
               </motion.div>
             )}
           </AnimatePresence>

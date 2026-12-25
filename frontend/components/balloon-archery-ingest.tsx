@@ -56,6 +56,9 @@ interface ArcherUnit {
   hopSoundPlayed: boolean;
   landSquash: number;
   armedAt: number;
+  unlockAt: number | null;
+  missedOnce: boolean;
+  willMissFirst: boolean;
   // Organic staggered liquid & bow arming
   fill: number;
   targetFill: number;
@@ -333,10 +336,13 @@ export function BalloonArcheryIngest({
         hopSoundPlayed: false,
         landSquash: 0,
         armedAt: 0,
+        unlockAt: null,
+        missedOnce: false,
+        willMissFirst: Math.random() < 0.42,
         fill: 0.08,
         targetFill: 0.18,
-        fillSpeed: 2.2 + (orderRank % 3) * 0.85,
-        armDelay: 0.35 + orderRank * Math.min(0.32, 1.9 / Math.max(1, unitCount)) + Math.random() * 0.12,
+        fillSpeed: 1.9 + (orderRank % 3) * 0.75,
+        armDelay: 0.25 + orderRank * Math.min(0.68, 4.2 / Math.max(1, unitCount)) + Math.random() * 0.22,
         cached: false,
         blinkTimer: 1.2 + Math.random() * 2.4,
         tickleTimer: 0,
@@ -442,6 +448,40 @@ export function BalloonArcheryIngest({
       soundFX.playArrowRelease(golden);
       a.recoil = 1;
       a.drawCharge = 0;
+    };
+
+    const fireNearMissArrow = (a: ArcherUnit, b: BalloonUnit) => {
+      const dir = a.side === "left" ? 1 : -1;
+      const startX = a.x + dir * 25;
+      const startY = a.y - 4;
+      const missSide = Math.random() > 0.5 ? 1 : -1;
+      const aimX = b.x + missSide * (b.r + 22);
+      const aimY = b.y - 26 - Math.random() * 18;
+      const flight = 0.44;
+      const grav = 540;
+      const vx = (aimX - startX) / flight;
+      const vy = (aimY - startY - 0.5 * grav * flight * flight) / flight;
+      arrows.push({
+        kind: "silly",
+        x: startX,
+        y: startY,
+        vx,
+        vy,
+        angle: Math.atan2(vy, vx),
+        color: a.color,
+        life: 0,
+      });
+      soundFX.playArrowRelease(false);
+      a.recoil = 0.9;
+      a.drawCharge = 0;
+      // Wobble the target balloon right as the arrow whizzes past!
+      setTimeout(() => {
+        if (!b.popped) {
+          b.wobble = 1.25;
+          b.bounceY = -7;
+          soundFX.playBalloonBoing();
+        }
+      }, 360);
     };
 
     const fireSillyArrow = (a: ArcherUnit) => {
@@ -930,23 +970,29 @@ export function BalloonArcheryIngest({
 
         if (allCached) a.cached = true;
 
-        // Smooth organic liquid climb during parsing (never sits frozen at 16%) + clean staggered bow arming
+        // Stamp each archer's staggered unlockAt ONCE when its data is ready (NEVER compares against raw elapsedSinceStart!)
         const backendDoneForUnit =
-          allCached || ingestFinished || st.phase === "llm_restore" || st.phase === "embed_index";
-        const readyClock = ingestDoneAt !== null ? elapsedSinceStart - ingestDoneAt : elapsedSinceStart;
-        const canTopOff = backendDoneForUnit && a.hopT >= 1 && readyClock >= a.armDelay;
+          allCached ||
+          ingestFinished ||
+          st.phase === "llm_restore" ||
+          st.phase === "embed_index" ||
+          matched.length >= a.paperIds.length;
+
+        if (backendDoneForUnit && a.unlockAt === null) {
+          a.unlockAt = elapsedSinceStart + a.armDelay;
+        }
+        const canTopOff = a.unlockAt !== null && a.hopT >= 1 && elapsedSinceStart >= a.unlockAt;
 
         if (canTopOff) {
           a.targetFill = 1.0;
         } else if (backendDoneForUnit) {
-          a.targetFill = Math.max(a.targetFill, 0.78 + (a.slot % 3) * 0.05);
+          a.targetFill = Math.max(a.targetFill, 0.74 + (a.slot % 3) * 0.06);
         } else if (matched.length > 0) {
           const frac = matched.length / a.paperIds.length;
-          a.targetFill = Math.max(a.targetFill, 0.58 + frac * 0.26);
+          a.targetFill = Math.max(a.targetFill, 0.56 + frac * 0.24);
         } else {
-          // Continuous smooth progress creep across preflight / odl_parse / ast_build
-          const weightRate = 0.11 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
-          a.targetFill = Math.min(0.68, Math.max(0.24, a.targetFill + dt * weightRate));
+          const weightRate = 0.095 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
+          a.targetFill = Math.min(0.66, Math.max(0.22, a.targetFill + dt * weightRate));
         }
 
         const prevFill = a.fill;
@@ -1014,9 +1060,17 @@ export function BalloonArcheryIngest({
           );
           if (candidates.length > 0 && inFlightHomingCount === 0) {
             const preferred = candidates.find((c) => c.side === preferSide) ?? candidates[0];
-            fireHomingArrow(preferred, false);
-            preferSide = preferred.side === "left" ? "right" : "left";
-            nextAutoShotTimer = 0.62 + Math.random() * 0.36;
+            const targetB = balloons.find((bl) => bl.archerId === preferred.id && !bl.popped);
+            if (preferred.willMissFirst && !preferred.missedOnce && targetB) {
+              preferred.missedOnce = true;
+              preferred.armedAt = elapsedSinceStart;
+              fireNearMissArrow(preferred, targetB);
+              nextAutoShotTimer = 0.42 + Math.random() * 0.26;
+            } else {
+              fireHomingArrow(preferred, false);
+              preferSide = preferred.side === "left" ? "right" : "left";
+              nextAutoShotTimer = 0.58 + Math.random() * 0.34;
+            }
           }
         }
       } else if (keystoneBalloon && keystoneArcher) {
