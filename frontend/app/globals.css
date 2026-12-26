@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --font-sans: var(--font-sans), system-ui, sans-serif;
-  --font-serif: var(--font-serif), Georgia, serif;
-  --font-mono: var(--font-mono), ui-monospace, monospace;
+  --font-sans: "Switzer", system-ui, sans-serif;
+  --font-serif: "Gambarino", Georgia, serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
 }
 
 :root {
@@ -44,6 +44,14 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overflow: hidden;
+  }
+
+  body,
+  input,
+  textarea,
+  button,
+  select {
+    font-family: var(--font-sans);
   }
 }
 

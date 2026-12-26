@@ -4,14 +4,23 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Command,
+  Download,
+  EyeOff,
+  FileText,
+  Home,
   Loader2,
-  MessageSquare,
+  Maximize2,
+  Minimize2,
+  MoreVertical,
   Network,
-  PanelRight,
-  SlidersHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  Search,
+  Trash2,
   Upload,
-  Volume2,
-  VolumeX,
+  X,
 } from "lucide-react";
 
 import {
@@ -47,6 +56,8 @@ import {
   deleteWorkspaceThread,
   loadWorkspaceThreads,
   makeThreadTitle,
+  renameWorkspaceThread,
+  togglePinWorkspaceThread,
   upsertWorkspaceThread,
   type SavedChatThread,
 } from "@/lib/chat-store";
@@ -60,9 +71,9 @@ import type {
 } from "@/lib/ui-types";
 
 import { OnyxLitgraphPreloader, type PreloaderPhase } from "@/components/onyx-litgraph-preloader";
-import { LitgraphBrandMark } from "@/components/thermal-orb";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
+import { SettingsDrawer } from "@/components/settings-drawer";
 import { StagedFigurineShelf } from "@/components/staged-figurine-shelf";
 import { ChatPanel } from "@/components/chat-panel";
 import { PdfInspector } from "@/components/pdf-inspector";
@@ -107,7 +118,16 @@ export default function LitgraphWorkbench() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [balloonStageActive, setBalloonStageActive] = useState(false);
-  const [viewMode, setViewMode] = useState<"workbench" | "graph">("workbench");
+  const [viewMode, setViewMode] = useState<"home" | "chat">("chat");
+  const [incognito, setIncognito] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuRenaming, setMenuRenaming] = useState(false);
+  const [menuRenameDraft, setMenuRenameDraft] = useState("");
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [rightPinned, setRightPinned] = useState(false);
+  const [rightHoverOpen, setRightHoverOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<"pdf" | "graph">("pdf");
   const [pdfOpen, setPdfOpen] = useState(false);
   const [pdfExpanded, setPdfExpanded] = useState(false);
   const [pdfTarget, setPdfTarget] = useState<ActivePdfTarget | null>(null);
@@ -158,7 +178,7 @@ export default function LitgraphWorkbench() {
   const stageIncomingFiles = useCallback((files: File[]) => {
     const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
     if (!pdfs.length) return;
-    setViewMode("workbench");
+    setViewMode("chat");
     soundFX.playStagePlop(pdfs.length);
     setStagedFiles((prev) => {
       const map = new Map(prev.map((f) => [f.name, f]));
@@ -247,9 +267,9 @@ export default function LitgraphWorkbench() {
     }
   }, [activeWorkspace]);
 
-  // Auto-save active thread whenever streaming completes or user updates messages
+  // Auto-save active thread whenever streaming completes or user updates messages (skip in Incognito)
   useEffect(() => {
-    if (isStreaming || messages.length === 0) return;
+    if (incognito || isStreaming || messages.length === 0) return;
     const hasUser = messages.some((m) => m.role === "user" && m.content.trim());
     if (!hasUser) return;
     const tid = activeThreadId ?? `th-${Date.now()}`;
@@ -261,7 +281,36 @@ export default function LitgraphWorkbench() {
       messages,
     });
     setThreads(updated);
-  }, [messages, isStreaming, activeWorkspace, activeThreadId]);
+  }, [messages, isStreaming, activeWorkspace, activeThreadId, incognito]);
+
+  // Close 3-dots header menu on outside click
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+        setMenuRenaming(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [menuOpen]);
+
+  const handleRenameThread = useCallback(
+    (id: string, title: string) => {
+      const next = renameWorkspaceThread(activeWorkspace, id, title);
+      setThreads(next);
+    },
+    [activeWorkspace]
+  );
+
+  const handleTogglePinThread = useCallback(
+    (id: string) => {
+      const next = togglePinWorkspaceThread(activeWorkspace, id);
+      setThreads(next);
+    },
+    [activeWorkspace]
+  );
 
   const handleNewChat = useCallback(() => {
     chatAbortRef.current?.abort();
@@ -280,7 +329,7 @@ export default function LitgraphWorkbench() {
       setActiveThreadId(found.id);
       setMessages(found.messages);
       setQueryTelemetry({});
-      setViewMode("workbench");
+      setViewMode("chat");
     },
     [threads]
   );
@@ -499,7 +548,9 @@ export default function LitgraphWorkbench() {
     (paperId: string) => {
       const found = openPdfTabs.find((t) => t.paperId.toLowerCase() === paperId.toLowerCase());
       if (found) {
-        setViewMode("workbench");
+        setViewMode("chat");
+        setRightTab("pdf");
+        setRightPinned(true);
         setPdfOpen(true);
         setPdfTarget(found);
       }
@@ -519,6 +570,7 @@ export default function LitgraphWorkbench() {
           if (!fallback) {
             setPdfExpanded(false);
             setPdfOpen(false);
+            setRightPinned(false);
           }
         }
         return next;
@@ -591,7 +643,7 @@ export default function LitgraphWorkbench() {
             query,
             history,
             top_k: tuning.topK,
-            max_context_chars: status?.defaults.max_context_chars,
+            max_context_chars: tuning.maxContextChars ?? status?.defaults.max_context_chars,
             rerank: tuning.rerank,
             decompose: tuning.decompose,
             disable_thinking: tuning.disableThinking,
@@ -725,7 +777,9 @@ export default function LitgraphWorkbench() {
         handleTargetReady(flightId);
       }, 900);
 
-      setViewMode("workbench");
+      setViewMode("chat");
+      setRightTab("pdf");
+      setRightPinned(true);
       setPdfOpen(true);
 
       const fallbackRec =
@@ -891,9 +945,11 @@ export default function LitgraphWorkbench() {
   };
 
   const composerStandby =
-    statusLoaded && !status?.llm_online && !balloonStageActive && viewMode === "workbench";
+    statusLoaded && !status?.llm_online && !balloonStageActive && viewMode === "chat";
   const activeWsName =
     workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
+  const activeThreadObj = threads.find((t) => t.id === activeThreadId) ?? null;
+  const rightPanelExpanded = rightPinned || rightHoverOpen || pdfExpanded;
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden thermal-canvas">
@@ -905,95 +961,81 @@ export default function LitgraphWorkbench() {
       />
 
       {/* Minimal Floating Top Bar */}
-      <header className="z-30 flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-xl">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <div data-workbench-brand-orb="true">
-              <LitgraphBrandMark size={26} />
-            </div>
-            <span className="font-serif text-sm font-medium tracking-tight text-[var(--text-primary)]">
-              LitGraph
-            </span>
-          </div>
-          <span className="hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-xs text-[var(--text-secondary)] sm:inline-block">
-            {activeWsName}
+      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-xl">
+        {/* Left: Brand serif Home button */}
+        <button
+          type="button"
+          onClick={() => setViewMode((v) => (v === "home" ? "chat" : "home"))}
+          className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+          title={viewMode === "home" ? "Return to chat" : "Workspaces home"}
+        >
+          <span className="font-serif text-[17px] font-normal tracking-[-0.015em]">
+            LitGraph
           </span>
-        </div>
+          <Home className="h-3.5 w-3.5 opacity-70" />
+        </button>
 
-        <div className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
+        {/* Center: Command Search Bar */}
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="flex w-full max-w-md cursor-pointer items-center justify-between gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Search className="h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
+            <span className="truncate">Search papers, chats, commands…</span>
+          </span>
+          <span className="hidden shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline-flex">
+            <Command className="h-2.5 w-2.5" /> K
+          </span>
+        </button>
+
+        {/* Right: LLM Status · New Chat · Incognito · Theme · 3-Dots Menu */}
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setViewMode("workbench")}
-            className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              viewMode === "workbench"
-                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            onClick={handleToggleLlm}
+            title={status?.llm_online ? "Local LLM online — click to sleep" : "Local LLM standby — click to wake"}
+            className={`hidden cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors sm:flex ${
+              wakingLlm
+                ? "border-amber-400/45 bg-amber-500/12 text-amber-200"
+                : status?.llm_online
+                  ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20"
+                  : "border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
             }`}
           >
-            <MessageSquare className="h-3.5 w-3.5" /> Workbench
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode("graph");
-              setPdfExpanded(false);
-              refreshGraph();
-            }}
-            className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              viewMode === "graph"
-                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Network className="h-3.5 w-3.5" /> Graph
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex"
-          >
-            <Command className="h-3 w-3" /> Ctrl K
+            {wakingLlm ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  status?.llm_online ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+              />
+            )}
+            <span>{wakingLlm ? "Waking" : status?.llm_online ? "Online" : "Standby"}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => {
-              setPdfOpen((v) => !v);
-              if (pdfOpen) setPdfExpanded(false);
-            }}
-            title="Toggle PDF reader pane"
+            onClick={handleNewChat}
+            title="New chat"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIncognito((v) => !v)}
+            title={incognito ? "Incognito mode active (chats not saved)" : "Enable Incognito mode"}
             className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors ${
-              pdfOpen
-                ? "border-[#949cfe]/55 bg-[#4949fe]/18 text-[#cedffc]"
+              incognito
+                ? "border-[#949cfe]/60 bg-[#4949fe]/22 text-[#cedffc]"
                 : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <PanelRight className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDrawerOpen((v) => !v)}
-            title="Engineering Inspector (Ctrl+Shift+D)"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleMute}
-            title={muted ? "Unmute sound effects" : "Mute sound effects"}
-            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors ${
-              muted
-                ? "border-[var(--border-subtle)] text-[var(--text-muted)]"
-                : "border-[#949cfe]/40 bg-[#4949fe]/12 text-[#cedffc]"
-            }`}
-          >
-            {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            <EyeOff className="h-3.5 w-3.5" />
           </button>
 
           <AnimatedThemeToggler
@@ -1001,6 +1043,117 @@ export default function LitgraphWorkbench() {
             variant="circle"
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           />
+
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen((v) => !v);
+                setMenuRenaming(false);
+              }}
+              title="Chat actions"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <MoreVertical className="h-3.5 w-3.5" />
+            </button>
+
+            <AnimatePresence>
+              {menuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 4, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                  transition={{ duration: 0.14 }}
+                  className="absolute right-0 top-10 z-50 w-52 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/98 p-1 shadow-2xl backdrop-blur-xl"
+                >
+                  {menuRenaming ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (activeThreadId && menuRenameDraft.trim()) {
+                          handleRenameThread(activeThreadId, menuRenameDraft);
+                        }
+                        setMenuRenaming(false);
+                        setMenuOpen(false);
+                      }}
+                      className="flex items-center gap-1 p-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={menuRenameDraft}
+                        onChange={(e) => setMenuRenameDraft(e.target.value)}
+                        placeholder="Chat title…"
+                        className="min-w-0 flex-1 rounded-md border border-[#949cfe]/55 bg-[var(--bg-subtle)] px-2 py-1 text-xs text-[var(--text-primary)] outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="cursor-pointer rounded-md bg-[#4949fe]/25 px-2 py-1 font-mono text-[11px] text-[#cedffc]"
+                      >
+                        Save
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!activeThreadObj}
+                        onClick={() => {
+                          if (!activeThreadObj) return;
+                          setMenuRenameDraft(activeThreadObj.title);
+                          setMenuRenaming(true);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Rename
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeThreadObj}
+                        onClick={() => {
+                          if (activeThreadObj) handleTogglePinThread(activeThreadObj.id);
+                          setMenuOpen(false);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        {activeThreadObj?.pinned ? (
+                          <>
+                            <PinOff className="h-3.5 w-3.5" /> Unpin
+                          </>
+                        ) : (
+                          <>
+                            <Pin className="h-3.5 w-3.5" /> Pin
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setNoticeBanner("Download as PDF is coming in the next update.");
+                          setTimeout(() => setNoticeBanner(null), 2600);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download as PDF
+                      </button>
+                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                      <button
+                        type="button"
+                        disabled={!activeThreadObj}
+                        onClick={() => {
+                          if (activeThreadObj) handleDeleteThread(activeThreadObj.id);
+                          setMenuOpen(false);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-rose-300 hover:bg-rose-500/12 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </button>
+                    </>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </header>
 
@@ -1025,10 +1178,12 @@ export default function LitgraphWorkbench() {
           setTuning={setTuning}
           onStageFiles={stageIncomingFiles}
           onOpenPaper={(pid) => {
-            setViewMode("workbench");
+            setViewMode("chat");
             const t: ActivePdfTarget = { paperId: pid, page: 1 };
             setPdfTarget(t);
             upsertPdfTab(t);
+            setRightTab("pdf");
+            setRightPinned(true);
             setPdfOpen(true);
           }}
           onDeletePaper={async (pid) => {
@@ -1047,6 +1202,8 @@ export default function LitgraphWorkbench() {
           threads={threads}
           activeThreadId={activeThreadId}
           onSelectThread={handleSelectThread}
+          onRenameThread={handleRenameThread}
+          onTogglePinThread={handleTogglePinThread}
           onDeleteThread={handleDeleteThread}
           onSwitchWorkspace={handleSwitchWorkspace}
           onCreateWorkspace={handleCreateWorkspace}
@@ -1057,7 +1214,7 @@ export default function LitgraphWorkbench() {
             await syncCache().catch(() => {});
             await refreshAll();
           }}
-          onToggleLlm={handleToggleLlm}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
 
         {/* Right Column: Horizontal Top Staged Figurine Shelf + Main Workbench / Graph */}
@@ -1114,61 +1271,190 @@ export default function LitgraphWorkbench() {
               balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"
             }`}
           >
-            {viewMode === "workbench" ? (
-              <>
-                <ChatPanel
-                  messages={messages}
-                  isStreaming={isStreaming}
-                  corpusCount={corpus.length}
-                  corpus={corpus}
-                  bootPhase={bootPhase}
-                  activePdfPaperId={pdfOpen ? pdfTarget?.paperId ?? null : null}
-                  activePdfPage={pdfOpen ? pdfTarget?.page ?? null : null}
-                  composerDocked={composerDocked}
-                  composerAirborne={balloonStageActive}
-                  composerStandby={composerStandby}
-                  composerShellRef={composerShellRef}
-                  llmActive={Boolean(status?.llm_online)}
-                  wakingLlm={wakingLlm}
-                  backendReady={backendReady}
-                  onWakeLlm={handleWakeLlm}
-                  hideEmptyState={balloonStageActive || ingestTelemetry.active}
-                  onSend={handleSend}
-                  onStop={() => chatAbortRef.current?.abort()}
-                  onCitationClick={handleCitationClick}
-                  draftQuote={draftQuote}
-                  onAskFromSelection={handleAskFromSelection}
-                  onEditLastPrompt={handleEditLastPrompt}
-                />
+            <ChatPanel
+              messages={messages}
+              isStreaming={isStreaming}
+              corpusCount={corpus.length}
+              corpus={corpus}
+              bootPhase={bootPhase}
+              activePdfPaperId={pdfOpen || rightPinned ? pdfTarget?.paperId ?? null : null}
+              activePdfPage={pdfOpen || rightPinned ? pdfTarget?.page ?? null : null}
+              composerDocked={composerDocked}
+              composerAirborne={balloonStageActive}
+              composerStandby={composerStandby}
+              composerShellRef={composerShellRef}
+              llmActive={Boolean(status?.llm_online)}
+              wakingLlm={wakingLlm}
+              backendReady={backendReady}
+              onWakeLlm={handleWakeLlm}
+              hideEmptyState={balloonStageActive || ingestTelemetry.active}
+              incognito={incognito}
+              onStageFiles={stageIncomingFiles}
+              onSend={handleSend}
+              onStop={() => chatAbortRef.current?.abort()}
+              onCitationClick={handleCitationClick}
+              draftQuote={draftQuote}
+              onAskFromSelection={handleAskFromSelection}
+              onEditLastPrompt={handleEditLastPrompt}
+            />
 
-                <AnimatePresence initial={false}>
-                  {pdfOpen && (
-                    <motion.div
-                      initial={{ width: 0, opacity: 0 }}
-                      animate={
-                        pdfExpanded
-                          ? { width: "100%", opacity: 1 }
-                          : { width: "45%", opacity: 1 }
-                      }
-                      exit={{ width: 0, opacity: 0 }}
-                      transition={{ type: "spring", stiffness: 320, damping: 32 }}
-                      className={
-                        pdfExpanded
-                          ? "absolute inset-0 z-40 h-full w-full overflow-hidden bg-[var(--bg-canvas)]"
-                          : "h-full min-w-[360px] max-w-[740px] shrink-0 overflow-hidden"
-                      }
+            {/* Right Sidebar: Hover-to-expand 44px icon rail + Unified PDF | Graph panel */}
+            <div
+              onMouseEnter={() => {
+                if (!rightPinned) setRightHoverOpen(true);
+              }}
+              onMouseLeave={() => {
+                if (!rightPinned) setRightHoverOpen(false);
+              }}
+              className={
+                pdfExpanded
+                  ? "absolute inset-0 z-40 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
+                  : rightPinned
+                    ? "relative flex h-full w-[44%] min-w-[360px] max-w-[740px] shrink-0 flex-col overflow-hidden border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] backdrop-blur-xl transition-[width] duration-200"
+                    : rightHoverOpen
+                      ? "absolute inset-y-0 right-0 z-30 flex h-full w-[44%] min-w-[360px] max-w-[680px] flex-col overflow-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl backdrop-blur-xl transition-[width] duration-200"
+                      : "relative flex h-full w-[44px] shrink-0 flex-col items-center gap-2 border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] py-3 backdrop-blur-xl"
+              }
+            >
+              {!rightPanelExpanded ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRightTab("pdf");
+                      setRightPinned(true);
+                      setPdfOpen(true);
+                    }}
+                    title="Open PDF Reader"
+                    className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                      rightTab === "pdf"
+                        ? "bg-[#4949fe]/18 text-[#cedffc]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <FileText className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRightTab("graph");
+                      setRightPinned(true);
+                      refreshGraph();
+                    }}
+                    title="Open Knowledge Graph"
+                    className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                      rightTab === "graph"
+                        ? "bg-[#4949fe]/18 text-[#cedffc]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Network className="h-4 w-4" />
+                  </button>
+                  <div className="mt-auto">
+                    <button
+                      type="button"
+                      onClick={() => setRightPinned(true)}
+                      title="Pin right panel open"
+                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                     >
+                      <Pin className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Unified Right Panel Header: PDF | Graph Switcher + Pin / Expand / Close */}
+                  <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5">
+                    <div className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRightTab("pdf");
+                          setPdfOpen(true);
+                        }}
+                        className={`flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          rightTab === "pdf"
+                            ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <FileText className="h-3 w-3" /> PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRightTab("graph");
+                          refreshGraph();
+                        }}
+                        className={`flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          rightTab === "graph"
+                            ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <Network className="h-3 w-3" /> Graph
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setRightPinned((p) => !p)}
+                        title={rightPinned ? "Unpin right panel" : "Pin right panel open"}
+                        className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors ${
+                          rightPinned
+                            ? "bg-[#4949fe]/20 text-[#949cfe]"
+                            : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {rightPinned ? (
+                          <PinOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Pin className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPdfExpanded((v) => !v)}
+                        title={pdfExpanded ? "Restore split pane" : "Expand pane"}
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      >
+                        {pdfExpanded ? (
+                          <Minimize2 className="h-3.5 w-3.5" />
+                        ) : (
+                          <Maximize2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPdfExpanded(false);
+                          setRightPinned(false);
+                          setRightHoverOpen(false);
+                          setPdfOpen(false);
+                        }}
+                        title="Collapse right panel"
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Panel Body */}
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    {rightTab === "pdf" ? (
                       <PdfInspector
                         target={pdfTarget}
                         openTabs={openPdfTabs}
                         sparkLandedId={sparkLandedId}
                         expanded={pdfExpanded}
+                        hideHeader
                         onToggleExpand={() => setPdfExpanded((v) => !v)}
                         onSelectTab={handleSelectPdfTab}
                         onCloseTab={handleClosePdfTab}
                         onAskFromSelection={handleAskFromSelection}
                         onPageChange={(pg) =>
-                          // Keep highlightPage, bbox & subBboxesNorm intact so turning back always restores BBox!
                           setPdfTarget((prev) => {
                             if (!prev) return prev;
                             const next = { ...prev, page: pg };
@@ -1179,27 +1465,30 @@ export default function LitgraphWorkbench() {
                         onTargetReady={handleTargetReady}
                         onClose={() => {
                           setPdfExpanded(false);
+                          setRightPinned(false);
+                          setRightHoverOpen(false);
                           setPdfOpen(false);
                         }}
                       />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </>
-            ) : (
-              <GraphExplorer
-                graph={graph}
-                activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
-                onRefresh={refreshGraph}
-                onOpenInReader={(pid) => {
-                  const t: ActivePdfTarget = { paperId: pid, page: 1 };
-                  setViewMode("workbench");
-                  setPdfTarget(t);
-                  upsertPdfTab(t);
-                  setPdfOpen(true);
-                }}
-              />
-            )}
+                    ) : (
+                      <GraphExplorer
+                        graph={graph}
+                        activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
+                        onRefresh={refreshGraph}
+                        onOpenInReader={(pid) => {
+                          const t: ActivePdfTarget = { paperId: pid, page: 1 };
+                          setPdfTarget(t);
+                          upsertPdfTab(t);
+                          setRightTab("pdf");
+                          setRightPinned(true);
+                          setPdfOpen(true);
+                        }}
+                      />
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </main>
         </div>
       </div>
@@ -1230,7 +1519,7 @@ export default function LitgraphWorkbench() {
         ingest={ingestTelemetry}
         llmOnline={Boolean(status?.llm_online)}
         statusLoaded={statusLoaded}
-        workbenchActive={viewMode === "workbench"}
+        workbenchActive={viewMode === "chat"}
         composerShellRef={composerShellRef}
         onComposerDockedChange={setComposerDocked}
         onStageActiveChange={setBalloonStageActive}
@@ -1256,19 +1545,40 @@ export default function LitgraphWorkbench() {
         onExportMatrix={handleExportMatrix}
         onExportBibtex={handleExportBibtex}
         onToggleLeftRail={() => setSidebarPinned((p) => !p)}
-        onToggleRightReader={() => setPdfOpen((v) => !v)}
-        onToggleGraphView={() => setViewMode((m) => (m === "workbench" ? "graph" : "workbench"))}
+        onToggleRightReader={() => {
+          setRightTab("pdf");
+          setRightPinned((p) => !p);
+          setPdfOpen((v) => !v);
+        }}
+        onToggleGraphView={() => {
+          setRightTab((t) => (t === "graph" ? "pdf" : "graph"));
+          setRightPinned(true);
+          refreshGraph();
+        }}
         onToggleDeepScientific={() => setDeepScientific((v) => !v)}
         onToggleDrawer={() => setDrawerOpen((v) => !v)}
         onReplayBoot={() => setReplayBoot(true)}
         onToggleLlm={handleToggleLlm}
         onOpenPaper={(pid) => {
-          setViewMode("workbench");
+          setViewMode("chat");
           const t: ActivePdfTarget = { paperId: pid, page: 1 };
           setPdfTarget(t);
           upsertPdfTab(t);
+          setRightTab("pdf");
+          setRightPinned(true);
           setPdfOpen(true);
         }}
+      />
+
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        muted={muted}
+        onToggleMute={toggleMute}
+        status={status}
+        tuning={tuning}
+        setTuning={setTuning}
+        onOpenDiagnostics={() => setDrawerOpen(true)}
       />
 
       <EngineeringDrawer

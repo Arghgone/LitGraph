@@ -1,21 +1,11 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Lora, Manrope } from "next/font/google";
+import { JetBrains_Mono } from "next/font/google";
+import "./fonts-local.css";
 import "./globals.css";
 
-const manrope = Manrope({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  variable: "--font-sans",
-});
-const lora = Lora({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  style: ["normal", "italic"],
-  variable: "--font-serif",
-});
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
-  variable: "--font-mono",
+  variable: "--font-jetbrains",
 });
 
 export const metadata: Metadata = {
@@ -32,7 +22,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`dark ${manrope.variable} ${lora.variable} ${jetbrainsMono.variable}`}
+      className={`dark ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <body className="h-screen w-screen overflow-hidden font-sans antialiased thermal-canvas selection:bg-orange-500/25 selection:text-amber-100">

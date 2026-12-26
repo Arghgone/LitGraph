@@ -370,9 +370,11 @@ def _call_llm_followups(req: FollowupsRequest, base_url: str, model_name: str) -
 
 
 FOLLOWUP_ANAPHORA_RE = re.compile(
-    r"\b(it|its|this|that|they|them|their|former|latter|above|earlier|previous|same|"
+    r"(?:\b(it|its|this|that|they|them|their|former|latter|above|earlier|previous|same|"
     r"the\s+(?:pdf|paper|doc|document|file|figure|table|section|equation|author|authors)|"
-    r"other\s+than\s+(?:this|that)|tell\s+me\s+more|elaborate|go\s+deeper|continue)\b",
+    r"other\s+than\s+(?:this|that)|tell\s+me\s+more|elaborate|go\s+deeper|continue)\b)|"
+    r"(?:^(?:really|are\s+you\s+sure|why|how\s+so|prove\s+it|elaborate|explain\s+more|"
+    r"source|citation|expand)[?!.\s]*$)",
     re.I,
 )
 CITED_PDF_RE = re.compile(r"([A-Za-z0-9._\-]+\.pdf)", re.I)

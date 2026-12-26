@@ -34,6 +34,7 @@ export interface PdfInspectorProps {
   onPageChange: (page: number) => void;
   onTargetReady?: (triggerId: number) => void;
   onClose: () => void;
+  hideHeader?: boolean;
 }
 
 interface NormRect {
@@ -116,6 +117,7 @@ export function PdfInspector({
   onPageChange,
   onTargetReady,
   onClose,
+  hideHeader = false,
 }: PdfInspectorProps) {
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -955,23 +957,27 @@ export function PdfInspector({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={onToggleExpand}
-            className="ml-1 cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-            title={expanded ? "Restore split pane (Esc)" : "Expand PDF in same window"}
-          >
-            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
+          {!hideHeader && (
+            <>
+              <button
+                type="button"
+                onClick={onToggleExpand}
+                className="ml-1 cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                title={expanded ? "Restore split pane (Esc)" : "Expand PDF in same window"}
+              >
+                {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-            title="Close PDF pane"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                title="Close PDF pane"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 

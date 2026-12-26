@@ -7,7 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, BookOpen, Check, Copy, FileCheck2, Mic, Network, Pencil, Sparkles, Square } from "lucide-react";
+import { ArrowUp, BookOpen, Check, Copy, EyeOff, FileCheck2, Mic, Network, Paperclip, Pencil, Sparkles, Square } from "lucide-react";
 
 import { exportAudit, type CorpusItem, type EvidenceRecord } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
@@ -44,6 +44,8 @@ export interface ChatPanelProps {
   wakingLlm?: boolean;
   backendReady?: boolean;
   hideEmptyState?: boolean;
+  incognito?: boolean;
+  onStageFiles?: (files: File[]) => void;
   onSend: (query: string) => void;
   onStop: () => void;
   onWakeLlm?: () => void;
@@ -144,17 +146,45 @@ const MemoizedAssistantMarkdown = React.memo(
         );
 
       const renderProseChunk = (slice: string, keyPrefix: string): React.ReactNode => {
-        if (!keepSpan || !slice) return slice;
-        const chunks = slice.match(/\S+\s*|\s+/g);
-        if (!chunks) return slice;
-        return chunks.map((chunk, wi) => (
-          <span
-            key={`${keyPrefix}-w-${wi}`}
-            className={animateWords ? "ink-crystallize" : undefined}
-          >
-            {chunk}
-          </span>
-        ));
+        if (!slice) return slice;
+        const dimRe = /(\([^()\n]{1,90}\)|\[[^\[\]\n]{1,50}\])/g;
+        const renderWords = (text: string, wk: string): React.ReactNode => {
+          if (!keepSpan || !text) return text;
+          // Split on whitespace runs and emit whitespace untouched as plain text nodes
+          const parts = text.split(/(\s+)/);
+          return parts.map((part, wi) => {
+            if (!part) return null;
+            if (/^\s+$/.test(part)) return part;
+            return (
+              <span
+                key={`${wk}-w-${wi}`}
+                className={animateWords ? "ink-crystallize" : undefined}
+              >
+                {part}
+              </span>
+            );
+          });
+        };
+
+        const out: React.ReactNode[] = [];
+        let lastIdx = 0;
+        let match: RegExpExecArray | null;
+        let partIdx = 0;
+        while ((match = dimRe.exec(slice)) !== null) {
+          if (match.index > lastIdx) {
+            out.push(renderWords(slice.slice(lastIdx, match.index), `${keyPrefix}-t-${partIdx++}`));
+          }
+          out.push(
+            <span key={`${keyPrefix}-d-${partIdx++}`} className="opacity-55 text-[0.94em]">
+              {renderWords(match[0], `${keyPrefix}-dm-${partIdx}`)}
+            </span>
+          );
+          lastIdx = match.index + match[0].length;
+        }
+        if (lastIdx < slice.length) {
+          out.push(renderWords(slice.slice(lastIdx), `${keyPrefix}-t-${partIdx++}`));
+        }
+        return out.length > 0 ? out : renderWords(slice, keyPrefix);
       };
 
       const walk = (node: React.ReactNode, pathPrefix = "n"): React.ReactNode => {
@@ -251,11 +281,22 @@ const MemoizedAssistantMarkdown = React.memo(
         li: ({ children }: { children?: React.ReactNode }) => (
           <li>{renderWithCitations(children)}</li>
         ),
+        table: ({ children }: { children?: React.ReactNode }) => (
+          <div className="my-5 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+            <table className="m-0 w-full border-collapse text-left text-[13px]">{children}</table>
+          </div>
+        ),
+        thead: ({ children }: { children?: React.ReactNode }) => (
+          <thead className="border-b border-[var(--border-strong)] bg-white/[0.04]">{children}</thead>
+        ),
+        tr: ({ children }: { children?: React.ReactNode }) => (
+          <tr className="border-b border-[var(--border-subtle)] last:border-b-0">{children}</tr>
+        ),
         td: ({ children }: { children?: React.ReactNode }) => (
-          <td>{renderWithCitations(children)}</td>
+          <td className="px-3 py-2 align-top">{renderWithCitations(children)}</td>
         ),
         th: ({ children }: { children?: React.ReactNode }) => (
-          <th>{renderWithCitations(children)}</th>
+          <th className="px-3 py-2 font-medium text-[var(--text-primary)]">{renderWithCitations(children)}</th>
         ),
         h1: ({ children }: { children?: React.ReactNode }) => (
           <h1>{renderWithCitations(children)}</h1>
@@ -284,7 +325,7 @@ const MemoizedAssistantMarkdown = React.memo(
     );
 
     return (
-      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-[14.5px] prose-p:leading-[1.74] prose-p:text-[var(--text-primary)] prose-li:text-[14.5px] prose-li:leading-[1.68] prose-headings:font-serif prose-headings:font-medium prose-headings:tracking-[-0.01em] prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-[13px]">
+      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:my-3.5 prose-p:font-light prose-p:text-[15px] prose-p:leading-[1.82] prose-p:text-[var(--text-primary)] prose-ul:my-3.5 prose-ol:my-3.5 prose-li:my-1.5 prose-li:font-light prose-li:text-[15px] prose-li:leading-[1.72] prose-strong:font-medium prose-strong:text-white prose-headings:font-serif prose-headings:font-normal prose-headings:tracking-[-0.015em] prose-headings:text-[#f8f7ff] prose-headings:mt-6 prose-headings:mb-2.5 prose-h1:text-2xl prose-h2:text-xl prose-h3:text-lg prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:my-0 prose-table:text-[13px]">
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS}
@@ -322,6 +363,8 @@ export function ChatPanel({
   wakingLlm = false,
   backendReady = true,
   hideEmptyState = false,
+  incognito = false,
+  onStageFiles,
   onSend,
   onStop,
   onWakeLlm,
@@ -389,6 +432,7 @@ export function ChatPanel({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const vanishCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const voiceBaseRef = useRef("");
   const inputRef = useRef("");
@@ -454,13 +498,14 @@ export function ChatPanel({
     pendingOriginRef.current = null;
 
     const scroller = scrollRef.current;
-    if (scroller) {
-      scroller.scrollTop = scroller.scrollHeight;
-    }
     const bubbleEl = scroller?.querySelector<HTMLElement>(
       `[data-user-bubble-id="${latestUser.id}"]`
     );
-    if (!bubbleEl) return;
+    if (!scroller || !bubbleEl) return;
+
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    const bubbleTop = bubbleEl.getBoundingClientRect().top;
+    scroller.scrollTop = Math.max(0, bubbleTop - scrollerTop + scroller.scrollTop - 18);
 
     const toRect = bubbleEl.getBoundingClientRect();
     if (toRect.width < 10) return;
@@ -479,7 +524,7 @@ export function ChatPanel({
         },
       ],
       {
-        duration: 560,
+        duration: 580,
         easing: "cubic-bezier(0.22, 1, 0.36, 1)",
         fill: "both",
       }
@@ -820,7 +865,7 @@ export function ChatPanel({
                   className="space-y-1.5 transition-opacity duration-300"
                   style={{ opacity: preloaderCovering ? 0 : 1 }}
                 >
-                  <h1 className="font-serif text-2xl font-normal tracking-[-0.015em] text-[var(--text-primary)]">
+                  <h1 className="font-serif text-2xl font-normal tracking-[-0.02em] text-[var(--text-primary)]">
                     LitGraph Workbench
                   </h1>
                   <p className="mx-auto max-w-md text-[13px] leading-relaxed text-[var(--text-secondary)]">
@@ -877,24 +922,51 @@ export function ChatPanel({
                   }
                   if (lastAssistantIdx >= 0 && lastUserIdx >= 0) break;
                 }
-                return messages.map((m, idx) => {
+
+                // Group messages into turn pairs so the latest turn spans the full viewport height
+                const turns: Array<Array<{ m: ChatMessage; idx: number }>> = [];
+                messages.forEach((m, idx) => {
+                  if (m.role === "user" || turns.length === 0) {
+                    turns.push([{ m, idx }]);
+                  } else {
+                    turns[turns.length - 1].push({ m, idx });
+                  }
+                });
+
+                const renderMessage = (m: ChatMessage, idx: number) => {
                 if (m.role === "user") {
                   const canEdit = idx === lastUserIdx && !isStreaming && Boolean(onEditLastPrompt);
                   const isEditing = editingMsgId === m.id;
                   return (
                     <div key={m.id} data-chat-msg-id={m.id} className="group flex items-start justify-end gap-1.5">
-                      {canEdit && !isEditing && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingMsgId(m.id);
-                            setEditDraft(m.content);
-                          }}
-                          title="Edit & resend prompt"
-                          className="mt-2 cursor-pointer rounded-md p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] group-hover:opacity-100"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
+                      {!isEditing && (
+                        <div className="mt-2 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(m)}
+                            title={copiedId === m.id ? "Copied" : "Copy prompt"}
+                            className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                          >
+                            {copiedId === m.id ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMsgId(m.id);
+                                setEditDraft(m.content);
+                              }}
+                              title="Edit & resend prompt"
+                              className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       )}
                       {isEditing ? (
                         <div className="w-full max-w-[82%] rounded-2xl rounded-br-md border border-[#949cfe]/55 bg-[var(--bg-elevated)] p-3 shadow-sm">
@@ -1040,8 +1112,8 @@ export function ChatPanel({
                           </div>
                         )}
 
-                        {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions) */}
-                        {!m.isStreaming && !trueAbstain && (pdfSources.length > 0 || hasGraphContext) && (
+                        {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions/refusals) */}
+                        {!m.isStreaming && !trueAbstain && !isRefusalText && (pdfSources.length > 0 || hasGraphContext) && (
                           <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
                             <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
                               <span className="flex items-center gap-1.5">
@@ -1134,6 +1206,7 @@ export function ChatPanel({
                         {isLatestAssistant &&
                           !m.isStreaming &&
                           !trueAbstain &&
+                          !isRefusalText &&
                           m.followups &&
                           m.followups.length > 0 && (
                             <div className="mt-3.5 flex flex-wrap gap-2">
@@ -1161,7 +1234,21 @@ export function ChatPanel({
                     </div>
                   </motion.div>
                 );
-              });
+                };
+
+                return turns.map((turn, turnIdx) => {
+                  const isLatestTurn = turnIdx === turns.length - 1;
+                  return (
+                    <div
+                      key={turn[0].m.id}
+                      className={`flex flex-col gap-5 ${
+                        isLatestTurn ? "min-h-[calc(100vh-215px)]" : ""
+                      }`}
+                    >
+                      {turn.map(({ m, idx }) => renderMessage(m, idx))}
+                    </div>
+                  );
+                });
               })()}
               <div ref={bottomRef} />
             </motion.div>
@@ -1171,6 +1258,14 @@ export function ChatPanel({
 
       {/* Bottom Docked / Continuously Airborne Composer Card */}
       <div className="relative shrink-0 px-4 pb-4 pt-2 sm:px-8">
+        {incognito && (
+          <div className="mx-auto mb-1.5 flex max-w-3xl justify-end">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#949cfe]/35 bg-[#4949fe]/12 px-2.5 py-0.5 font-mono text-[11px] text-[#cedffc]">
+              <EyeOff className="h-3 w-3 text-[#949cfe]" />
+              Incognito · not saved
+            </span>
+          </div>
+        )}
         {/* @paper Quick-Scope Mentions Popover */}
         {mentionQuery !== null && mentionMatches.length > 0 && !composerDisabled && (
           <div className="absolute bottom-full left-4 right-4 z-[85] mx-auto mb-1.5 max-w-3xl px-0 sm:left-8 sm:right-8">
@@ -1264,7 +1359,32 @@ export function ChatPanel({
               aria-hidden="true"
             />
 
-            <div className="flex items-end gap-2 px-4 py-2.5">
+            <div className="flex items-end gap-2 px-3 py-2.5">
+              {onStageFiles && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      if (files.length > 0) onStageFiles(files);
+                      e.currentTarget.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={composerDisabled}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Add PDFs to corpus"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-[var(--text-secondary)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </button>
+                </>
+              )}
               <div className="relative min-w-0 flex-1">
                 {voice.listening ? (
                   <CrystallizingWordOverlay
