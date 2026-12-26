@@ -188,3 +188,52 @@
     transform: none !important;
   }
 }
+
+/* Visible Dark Obsidian & Light Frosted Glassmorphism */
+.lg-glass-panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.64) 0%, rgba(246, 248, 255, 0.50) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(22px) saturate(175%);
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 10px 30px rgba(45, 55, 115, 0.08);
+}
+
+.dark .lg-glass-panel {
+  background: linear-gradient(180deg, rgba(22, 26, 48, 0.54) 0%, rgba(9, 10, 22, 0.64) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border-color: rgba(165, 190, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 40px rgba(0, 0, 0, 0.48);
+}
+
+.lg-glass-card {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.62) 0%, rgba(245, 247, 255, 0.48) 100%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
+  backdrop-filter: blur(20px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 12px 32px -10px rgba(45, 55, 120, 0.10);
+}
+
+.dark .lg-glass-card {
+  background: linear-gradient(160deg, rgba(26, 32, 60, 0.46) 0%, rgba(10, 12, 26, 0.60) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(170, 195, 255, 0.17);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 16px 40px -12px rgba(0, 0, 0, 0.56);
+}
+
+.lg-glass-composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(246, 248, 255, 0.56) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1), 0 18px 42px -12px rgba(45, 55, 125, 0.14);
+}
+
+.dark .lg-glass-composer {
+  background: linear-gradient(180deg, rgba(30, 36, 68, 0.50) 0%, rgba(11, 13, 28, 0.64) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid rgba(180, 204, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 20px 48px -12px rgba(0, 0, 0, 0.64);
+}

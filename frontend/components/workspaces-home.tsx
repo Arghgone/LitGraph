@@ -109,7 +109,7 @@ export function WorkspacesHome({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-          className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-6"
+          className="lg-glass-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-6 py-5"
         >
           <div className="flex items-center gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[#949cfe]/35 bg-gradient-to-br from-[#4949fe]/30 via-[#6366f1]/20 to-[#0b0a1b] font-serif text-xl text-[#f1f0ff] shadow-[0_0_24px_rgba(73,73,254,0.2)]">
@@ -186,10 +186,10 @@ export function WorkspacesHome({
                   ease: [0.22, 1, 0.36, 1],
                 }}
                 onClick={() => onSelectWorkspace(ws.id)}
-                className={`group relative flex min-h-[148px] cursor-pointer flex-col justify-between rounded-2xl border p-5 backdrop-blur-xl transition-all ${
+                className={`lg-glass-card group relative flex min-h-[148px] cursor-pointer flex-col justify-between rounded-2xl p-5 transition-all ${
                   isActive
-                    ? "border-[#949cfe]/50 bg-[#4949fe]/[0.09] shadow-[0_8px_28px_rgba(5,4,16,0.35)]"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#949cfe]/45 hover:bg-[var(--bg-elevated)]/90"
+                    ? "!border-[#7aa2ff]/55 shadow-[0_8px_28px_rgba(59,82,254,0.22)]"
+                    : "hover:!border-[#7aa2ff]/45"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">

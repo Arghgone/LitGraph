@@ -1212,7 +1212,7 @@ export default function LitgraphWorkbench() {
       />
 
       {/* Minimal Floating Top Bar */}
-      <header className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-900/[0.08] bg-white/75 px-4 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#090910]/88 dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] dark:backdrop-blur-2xl">
+      <header className="lg-glass-panel relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
         {/* Left: Brand serif Home button + active workspace badge */}
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -1694,10 +1694,10 @@ export default function LitgraphWorkbench() {
                 pdfExpanded
                   ? "absolute inset-0 z-40 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
                   : rightPinned
-                    ? "relative flex h-full w-[44%] min-w-[360px] max-w-[740px] shrink-0 flex-col overflow-hidden border-l border-slate-900/[0.08] bg-white/75 backdrop-blur-xl transition-[width] duration-200 dark:border-white/[0.08] dark:bg-[#090910]/88 dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] dark:backdrop-blur-2xl"
+                    ? "lg-glass-panel relative flex h-full w-[44%] min-w-[360px] max-w-[740px] shrink-0 flex-col overflow-hidden border-l transition-[width] duration-200"
                     : rightHoverOpen
-                      ? "absolute inset-y-0 right-0 z-30 flex h-full w-[44%] min-w-[360px] max-w-[680px] flex-col overflow-hidden border-l border-slate-900/[0.12] bg-white/85 shadow-2xl backdrop-blur-xl transition-[width] duration-200 dark:border-white/[0.12] dark:bg-[#090910]/92 dark:shadow-[0_12px_40px_rgba(0,0,0,0.65)] dark:backdrop-blur-2xl"
-                      : "relative flex h-full w-[44px] shrink-0 flex-col items-center gap-2 border-l border-slate-900/[0.08] bg-white/75 py-3 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#090910]/88 dark:backdrop-blur-2xl"
+                      ? "lg-glass-panel absolute inset-y-0 right-0 z-30 flex h-full w-[44%] min-w-[360px] max-w-[680px] flex-col overflow-hidden border-l transition-[width] duration-200"
+                      : "lg-glass-panel relative flex h-full w-[44px] shrink-0 flex-col items-center gap-2 border-l py-3"
               }
             >
               {!rightPanelExpanded ? (
