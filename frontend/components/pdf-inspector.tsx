@@ -1182,8 +1182,13 @@ export function PdfInspector({
       : "transition-opacity duration-500 ease-out";
   const absCurl = Math.abs(curlProgress);
   const peelingForward = curlProgress < 0;
-  const rotateYDeg = curlProgress * 124;
-  const skewYDeg = curlProgress * 3.8;
+  const singleTurnDeg = peelingForward
+    ? curlProgress * 115
+    : -(1 - absCurl) * 115;
+  const singleTurnOpacity =
+    !isSpreadMode && peelingForward && absCurl > 0.75
+      ? Math.max(0, (1 - absCurl) / 0.25)
+      : 1;
 
   return (
     <aside
@@ -1583,19 +1588,22 @@ export function PdfInspector({
               style={{
                 width: displayW,
                 height: displayH,
-                transformOrigin: "right center",
+                transformOrigin: isSpreadMode && rightPage !== null ? "right center" : "left center",
                 transform:
                   isSpreadMode && rightPage !== null
                     ? !peelingForward && absCurl > 0.01
                       ? `rotateY(${curlProgress * 170}deg)`
                       : "none"
-                    : `rotateY(${rotateYDeg}deg) skewY(${skewYDeg}deg)`,
+                    : absCurl > 0.005
+                      ? `rotateY(${singleTurnDeg.toFixed(2)}deg)`
+                      : "none",
+                opacity: loadingDoc || pageDims.w === 0 ? 0 : singleTurnOpacity,
                 transition:
                   dragRef.current.active || snapInstant
                     ? "none"
                     : isSpreadMode
-                      ? "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)"
-                      : "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+                      ? "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)"
+                      : "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out",
                 backfaceVisibility: "hidden",
               }}
               className={`relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${

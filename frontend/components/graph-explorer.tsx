@@ -215,55 +215,73 @@ export function GraphExplorer({
     let pageVisible = !document.hidden;
     const startTs = performance.now();
     const MIN_FRAME_MS = 1000 / 24;
+    const ASSEMBLY_MS = 600;
+    const maxDist = Math.max(
+      1,
+      ...simNodes.map((n) => Math.hypot(n.baseX, n.baseY))
+    );
+    const easeOutCubic = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
     fitGraphView();
 
-    const draw = () => {
+    const draw = (elapsedMs = ASSEMBLY_MS + 1000) => {
       const sel = selectedIdRef.current;
       const hov = hoveredIdRef.current;
       const isDark = document.documentElement.classList.contains("dark");
+      const rawGlobalP = Math.max(0, Math.min(1, elapsedMs / ASSEMBLY_MS));
+      const edgeP = easeOutCubic(Math.max(0, Math.min(1, (rawGlobalP - 0.2) / 0.8)));
 
       ctx.clearRect(0, 0, W, H);
       ctx.save();
       ctx.translate(W * 0.5 + camRef.current.x, H * 0.5 + camRef.current.y);
       ctx.scale(camRef.current.zoom, camRef.current.zoom);
 
-      // Edges
-      for (let ei = 0; ei < edges.length; ei++) {
-        const e = edges[ei];
-        const focused = !sel || e.a.id === sel || e.b.id === sel;
-        const isCite = e.raw.type === "CITES_PAPER" || e.raw.type === "CITES_REF";
+      // Edges (smoothly extend from source to target during assembly)
+      if (edgeP > 0.005) {
+        ctx.globalAlpha = edgeP;
+        for (let ei = 0; ei < edges.length; ei++) {
+          const e = edges[ei];
+          const focused = !sel || e.a.id === sel || e.b.id === sel;
+          const isCite = e.raw.type === "CITES_PAPER" || e.raw.type === "CITES_REF";
 
-        ctx.strokeStyle = isDark
-          ? isCite
-            ? focused
-              ? "rgba(148, 156, 254, 0.44)"
-              : "rgba(148, 156, 254, 0.09)"
-            : focused
-              ? "rgba(120, 130, 180, 0.28)"
-              : "rgba(148, 163, 184, 0.06)"
-          : isCite
-            ? focused
-              ? "rgba(73, 73, 254, 0.28)"
-              : "rgba(73, 73, 254, 0.08)"
-            : focused
-              ? "rgba(55, 53, 88, 0.24)"
-              : "rgba(55, 53, 88, 0.07)";
-        ctx.lineWidth = focused ? (isCite ? 1.4 : 1) : 0.7;
+          ctx.strokeStyle = isDark
+            ? isCite
+              ? focused
+                ? "rgba(148, 156, 254, 0.44)"
+                : "rgba(148, 156, 254, 0.09)"
+              : focused
+                ? "rgba(120, 130, 180, 0.28)"
+                : "rgba(148, 163, 184, 0.06)"
+            : isCite
+              ? focused
+                ? "rgba(73, 73, 254, 0.28)"
+                : "rgba(73, 73, 254, 0.08)"
+              : focused
+                ? "rgba(55, 53, 88, 0.24)"
+                : "rgba(55, 53, 88, 0.07)";
+          ctx.lineWidth = focused ? (isCite ? 1.4 : 1) : 0.7;
 
-        const mx = (e.a.x + e.b.x) * 0.5 + (e.b.y - e.a.y) * 0.08;
-        const my = (e.a.y + e.b.y) * 0.5 - (e.b.x - e.a.x) * 0.08;
-        ctx.beginPath();
-        ctx.moveTo(e.a.x, e.a.y);
-        ctx.quadraticCurveTo(mx, my, e.b.x, e.b.y);
-        ctx.stroke();
+          const ex = e.a.x + (e.b.x - e.a.x) * edgeP;
+          const ey = e.a.y + (e.b.y - e.a.y) * edgeP;
+          const mx = (e.a.x + ex) * 0.5 + (ey - e.a.y) * 0.08;
+          const my = (e.a.y + ey) * 0.5 - (ex - e.a.x) * 0.08;
+          ctx.beginPath();
+          ctx.moveTo(e.a.x, e.a.y);
+          ctx.quadraticCurveTo(mx, my, ex, ey);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
       }
 
       // Draw nodes back-to-front by z-depth
       const sorted = [...simNodes].sort((a, b) => a.z - b.z);
       for (const n of sorted) {
-        const scale = 0.62 + n.z * 0.52;
+        const stagger = (Math.hypot(n.baseX, n.baseY) / maxDist) * 140;
+        const np = easeOutCubic((elapsedMs - stagger) / Math.max(200, ASSEMBLY_MS - 140));
+        if (np <= 0.01) continue;
+        const assemblyScale = 0.25 + np * 0.75;
+        const scale = (0.62 + n.z * 0.52) * assemblyScale;
         const r = n.radius * scale;
-        const nodeAlpha = 0.2 + n.z * 0.8;
+        const nodeAlpha = (0.2 + n.z * 0.8) * np;
         const isPaper = n.raw.type === "paper";
         const isHovered = n.id === hov;
         const isSurvivor =
@@ -328,25 +346,32 @@ export function GraphExplorer({
     const step = (now: number) => {
       raf = 0;
       if (!pageVisible) return;
-      if (lastDraw !== 0 && now - lastDraw < MIN_FRAME_MS) {
+      const elapsedMs = now - startTs;
+      const assembling = elapsedMs < ASSEMBLY_MS + 160;
+      // Full 60 FPS during assembly, then calm 24 FPS zero-G float
+      if (!assembling && lastDraw !== 0 && now - lastDraw < MIN_FRAME_MS) {
         raf = requestAnimationFrame(step);
         return;
       }
       lastDraw = now;
 
-      const t = (now - startTs) / 1000;
+      const t = elapsedMs / 1000;
       const sel = selectedIdRef.current;
       const hov = hoveredIdRef.current;
       const neighbors = sel ? adj.get(sel) ?? new Set<string>() : null;
 
-      // Calm zero-G drift around settled static (baseX, baseY) anchors
+      // Assembly interpolation + calm zero-G drift around settled (baseX, baseY)
       for (const n of simNodes) {
         if (n.pinned) {
           n.x = n.baseX;
           n.y = n.baseY;
         } else {
-          n.x = n.baseX + Math.sin(t * 0.42 + n.phase) * 3.5;
-          n.y = n.baseY + Math.cos(t * 0.35 + n.phase * 1.3) * 3.5;
+          const stagger = (Math.hypot(n.baseX, n.baseY) / maxDist) * 140;
+          const np = easeOutCubic((elapsedMs - stagger) / Math.max(200, ASSEMBLY_MS - 140));
+          const floatX = Math.sin(t * 0.42 + n.phase) * 3.5 * np;
+          const floatY = Math.cos(t * 0.35 + n.phase * 1.3) * 3.5 * np;
+          n.x = n.baseX * np + floatX;
+          n.y = n.baseY * np + floatY;
         }
         if (!sel) n.targetZ = n.raw.type === "paper" ? 0.92 : n.id === hov ? 0.95 : 0.62;
         else if (n.id === sel || n.id === hov) n.targetZ = 1.0;
@@ -355,7 +380,7 @@ export function GraphExplorer({
         n.z += (n.targetZ - n.z) * 0.14;
       }
 
-      draw();
+      draw(elapsedMs);
       raf = requestAnimationFrame(step);
     };
 

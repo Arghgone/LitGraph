@@ -16,17 +16,18 @@ export interface BalloonArcheryIngestProps {
 }
 
 const BALLOON_COLORS = [
-  "#4949fe",
-  "#fe5f14",
-  "#949cfe",
-  "#6b6fff",
-  "#fffe71",
-  "#6b6fff",
-  "#38bdf8",
-  "#cedffc",
-  "#fe9826",
-  "#b0b9fe",
+  "#ff5e6c", // coral red
+  "#3b82f6", // sapphire
+  "#10b981", // emerald
+  "#f97316", // tangerine
+  "#a855f7", // orchid violet
+  "#06b6d4", // cyan
+  "#ec4899", // rose pink
+  "#84cc16", // lime teal
+  "#6366f1", // indigo
 ];
+const KEYSTONE_GOLD = "#fbbf24";
+const KEYSTONE_GLOW = "#fde68a";
 
 interface Bubble {
   x: number;
@@ -74,6 +75,15 @@ interface ArcherUnit {
   popped: boolean;
   drawCharge: number;
   recoil: number;
+  bowEquip: number;
+  bowDroop: number;
+  fillDuration: number;
+  waveIdx: number;
+  inWaveSlot: number;
+  fillStartedAt: number | null;
+  poppedAt: number | null;
+  departT: number;
+  departed: boolean;
   bubbles: Bubble[];
 }
 
@@ -331,18 +341,18 @@ export function BalloonArcheryIngest({
         homeY: home.y,
         x: originX,
         y: originY,
-        hopDelay: 0.06 + i * 0.11,
+        hopDelay: 0.08 + i * 0.18,
         hopT: 0,
         hopSoundPlayed: false,
         landSquash: 0,
         armedAt: 0,
-        unlockAt: 1.0 + orderRank * 2.1 + Math.random() * 0.6,
+        unlockAt: null,
         missedOnce: false,
         willMissFirst: Math.random() < 0.45,
-        fill: 0.08,
-        targetFill: 0.18,
-        fillSpeed: 1.9 + (orderRank % 3) * 0.75,
-        armDelay: 1.0 + orderRank * 2.1 + Math.random() * 0.6,
+        fill: 0.06,
+        targetFill: 0.06,
+        fillSpeed: 1.8,
+        armDelay: 0,
         cached: false,
         blinkTimer: 1.2 + Math.random() * 2.4,
         tickleTimer: 0,
@@ -353,6 +363,15 @@ export function BalloonArcheryIngest({
         popped: false,
         drawCharge: 0,
         recoil: 0,
+        bowEquip: 0,
+        bowDroop: 0,
+        fillDuration: 5.0 + Math.random() * 1.0,
+        waveIdx: Math.floor(orderRank / 2),
+        inWaveSlot: orderRank % 2,
+        fillStartedAt: null,
+        poppedAt: null,
+        departT: 0,
+        departed: false,
         bubbles: Array.from({ length: 5 }, () => ({
           x: (Math.random() - 0.5) * 18,
           y: Math.random() * 24,
@@ -439,9 +458,9 @@ export function BalloonArcheryIngest({
         y: startY,
         angle: dir > 0 ? -0.35 : Math.PI + 0.35,
         t: 0,
-        dur: golden ? 0.36 : 0.42,
-        arcLift: golden ? 72 : 95 + Math.random() * 50,
-        color: golden ? "#fffe71" : a.color,
+        dur: golden ? 0.46 : 0.6 + Math.random() * 0.1,
+        arcLift: golden ? 76 : 102 + Math.random() * 44,
+        color: golden ? KEYSTONE_GLOW : a.color,
         golden,
         targetArcherId: a.id,
       });
@@ -508,7 +527,8 @@ export function BalloonArcheryIngest({
       const owner = archers.find((u) => u.id === targetB.archerId);
       if (owner) {
         owner.popped = true;
-        if (poppedByUser) owner.cheerTimer = 1.15;
+        owner.poppedAt = elapsedSinceStart;
+        if (poppedByUser) owner.cheerTimer = 1.05;
       }
       const anc = getComposerAnchor();
       boxTilt += (targetB.x < anc.cx ? -1 : 1) * 3.1;
@@ -563,22 +583,21 @@ export function BalloonArcheryIngest({
         }
       }
 
-      // 2. Check archers for tickle physics
+      // Check archers for gentle tickle physics (pauses shot & droops bow if aiming)
       for (const a of archers) {
-        if (Math.hypot(mx - a.x, my - a.y) < 42) {
-          a.tickleTimer = 0.78;
-          a.sloshAmp = 1.85;
+        if (!a.departed && Math.hypot(mx - a.x, my - a.y) < 42) {
+          a.tickleTimer = 0.85;
+          a.sloshAmp = 1.35;
           soundFX.playTickle();
-          if (a.drawCharge > 0.25 && !a.popped) fireSillyArrow(a);
-          for (let k = 0; k < 8; k++) {
+          for (let k = 0; k < 6; k++) {
             particles.push({
-              x: a.x + (Math.random() - 0.5) * 28,
+              x: a.x + (Math.random() - 0.5) * 24,
               y: a.y - 12,
-              vx: (Math.random() - 0.5) * 85,
-              vy: -55 - Math.random() * 65,
-              color: k % 2 === 0 ? "#fffe71" : "#949cfe",
-              r: 2.3,
-              alpha: 0.95,
+              vx: (Math.random() - 0.5) * 65,
+              vy: -42 - Math.random() * 48,
+              color: k % 2 === 0 ? KEYSTONE_GLOW : a.color,
+              r: 2.1,
+              alpha: 0.9,
             });
           }
           return;
@@ -633,28 +652,38 @@ export function BalloonArcheryIngest({
       const cheering = a.cheerTimer > 0;
       const awake = a.hopT > 0.06;
 
-      const wiggle = tickle ? Math.sin(now * 0.065) * 5.2 : 0;
-      const cheerHop = cheering ? Math.abs(Math.sin(now * 0.02)) * -10 : 0;
-      const idleBob = a.hopT >= 1 ? Math.sin(now * 0.004 + a.slot) * 1.5 : 0;
-      const prox = a.hopT >= 1 ? Math.max(0, 1 - Math.hypot(mouseX - a.x, mouseY - a.y) / 190) : 0;
+      const wiggle = tickle ? Math.sin(now * 0.032) * 3.0 : 0;
+      const cheerHop = cheering ? Math.abs(Math.sin(now * 0.015)) * -7 : 0;
+      const walkBob = a.departT > 0 ? Math.abs(Math.sin(now * 0.014)) * -4.5 : 0;
+      const idleBob = a.hopT >= 1 && a.departT === 0 ? Math.sin(now * 0.0035 + a.slot) * 1.4 : 0;
+      const prox = a.hopT >= 1 && a.departT === 0 ? Math.max(0, 1 - Math.hypot(mouseX - a.x, mouseY - a.y) / 190) : 0;
       const lean =
-        prox * (mouseX > a.x ? 4.2 : -4.2) +
-        (tickle ? Math.sin(now * 0.05) * 8 : 0) +
-        (a.hopT < 1 ? (1 - a.hopT) * dir * 14 : 0);
+        prox * (mouseX > a.x ? 3.5 : -3.5) +
+        (tickle ? Math.sin(now * 0.024) * 4.5 : 0) +
+        (a.hopT < 1 ? (1 - a.hopT) * dir * 11 : 0);
 
       const sq = a.landSquash;
-      const scaleX = 1 + sq * 0.16;
-      const scaleY = 1 - sq * 0.14;
+      const scaleX = 1 + sq * 0.12;
+      const scaleY = 1 - sq * 0.1;
 
+      if (a.departed) return;
       ctx.save();
-      ctx.translate(a.x + wiggle - dir * a.recoil * 6, a.y + idleBob + cheerHop + sq * 3);
+      ctx.globalAlpha = Math.max(0, 1 - Math.max(0, (a.departT - 0.45) / 0.55));
+      ctx.translate(a.x + wiggle - dir * a.recoil * 5, a.y + idleBob + cheerHop + walkBob + sq * 3);
       ctx.rotate((lean * Math.PI) / 180);
       ctx.scale(scaleX, scaleY);
 
-      // Animated little legs unfold once woken up!
+      // Animated little legs unfold once woken up (with smooth walk stride on exit)
       if (awake) {
         const legScale = Math.min(1, a.hopT * 2.2);
-        const legKick = tickle || cheering ? Math.sin(now * 0.07) * 5 : a.hopT < 1 ? Math.sin(a.hopT * Math.PI) * 5 : 0;
+        const legKick =
+          a.departT > 0
+            ? Math.sin(now * 0.016) * 6.5
+            : tickle || cheering
+              ? Math.sin(now * 0.032) * 3.5
+              : a.hopT < 1
+                ? Math.sin(a.hopT * Math.PI) * 4.5
+                : 0;
         ctx.strokeStyle = "rgba(241, 240, 255, 0.9)";
         ctx.lineWidth = 2.4;
         ctx.lineCap = "round";
@@ -826,39 +855,38 @@ export function BalloonArcheryIngest({
         });
       }
 
-      // Arms, Drawn Bow & Charged Golden Keystone Arrow
+      // Arms, Persistent Drawn Bow & Droop ("lost focus") when tickled
       if (awake) {
         ctx.strokeStyle = "rgba(241, 240, 255, 0.92)";
         ctx.lineWidth = 2.2;
         ctx.lineCap = "round";
-        if (tickle || cheering) {
-          const flap = Math.sin(now * 0.08) * 9;
-          ctx.beginPath();
-          ctx.moveTo(-bw / 2, 0);
-          ctx.lineTo(-bw / 2 - 11, -11 + flap);
-          ctx.moveTo(bw / 2, 0);
-          ctx.lineTo(bw / 2 + 11, -11 - flap);
-          ctx.stroke();
-        } else if (a.armed && !a.popped) {
+        if (a.armed && !a.popped) {
           const pull =
             isKeystoneArcher && keystoneWaiting
-              ? 6 + keystoneCharge * 9
+              ? 6 + keystoneCharge * 8
               : 4 + a.drawCharge * 7;
+          const droopRad = dir * a.bowDroop * (48 * Math.PI) / 180;
+          const equipScale = 0.55 + a.bowEquip * 0.45;
+
+          ctx.save();
+          ctx.translate(dir * (bw / 2 - 2), 2);
+          ctx.rotate(droopRad);
+          ctx.scale(equipScale, equipScale);
 
           ctx.beginPath();
-          ctx.moveTo(dir * (bw / 2 - 2), 2);
-          ctx.lineTo(dir * (bw / 2 + 12), -2);
-          ctx.moveTo(dir * 4, 3);
-          ctx.lineTo(dir * (bw / 2 + 4 - pull), -2);
+          ctx.moveTo(0, 0);
+          ctx.lineTo(dir * 14, -4);
+          ctx.moveTo(-dir * (bw / 2 - 6), 1);
+          ctx.lineTo(dir * (6 - pull), -4);
           ctx.stroke();
 
-          const bowX = dir * (bw / 2 + 12);
-          ctx.strokeStyle = isKeystoneArcher ? "#fffe71" : "#cedffc";
+          const bowX = dir * 14;
+          ctx.strokeStyle = isKeystoneArcher ? KEYSTONE_GOLD : "#cedffc";
           ctx.lineWidth = isKeystoneArcher ? 2.2 : 1.9;
           ctx.beginPath();
           ctx.arc(
             bowX - dir * 5,
-            -2,
+            -4,
             13,
             dir > 0 ? -1.1 : Math.PI - 1.1,
             dir > 0 ? 1.1 : Math.PI + 1.1
@@ -868,31 +896,38 @@ export function BalloonArcheryIngest({
           ctx.strokeStyle = "rgba(255,255,255,0.78)";
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(bowX + dir * 1, -13);
-          ctx.lineTo(bowX - dir * pull, -2);
-          ctx.lineTo(bowX + dir * 1, 9);
+          ctx.moveTo(bowX + dir * 1, -15);
+          ctx.lineTo(bowX - dir * pull, -4);
+          ctx.lineTo(bowX + dir * 1, 7);
           ctx.stroke();
 
-          // Nocked arrow
           const tipX = bowX + dir * 11;
-          ctx.strokeStyle = isKeystoneArcher ? "#fffe71" : a.color;
+          ctx.strokeStyle = isKeystoneArcher ? KEYSTONE_GLOW : a.color;
           ctx.lineWidth = isKeystoneArcher ? 2.2 : 1.8;
           ctx.beginPath();
-          ctx.moveTo(bowX - dir * pull, -2);
-          ctx.lineTo(tipX, -2);
+          ctx.moveTo(bowX - dir * pull, -4);
+          ctx.lineTo(tipX, -4);
           ctx.stroke();
 
-          // Swirling golden charge aura on Keystone arrow while engine locks ready (no awkward misses!)
           if (isKeystoneArcher && keystoneWaiting) {
             for (let s = 0; s < 3; s++) {
-              const sa = now * 0.008 + (s * Math.PI * 2) / 3;
-              const sr = 6 + (1 - keystoneCharge) * 5;
-              ctx.fillStyle = s === 0 ? "#ffffff" : "#fffe71";
+              const sa = now * 0.007 + (s * Math.PI * 2) / 3;
+              const sr = 6 + (1 - keystoneCharge) * 4.5;
+              ctx.fillStyle = s === 0 ? "#ffffff" : KEYSTONE_GOLD;
               ctx.beginPath();
-              ctx.arc(tipX + Math.cos(sa) * sr, -2 + Math.sin(sa) * sr, 1.8, 0, Math.PI * 2);
+              ctx.arc(tipX + Math.cos(sa) * sr, -4 + Math.sin(sa) * sr, 1.8, 0, Math.PI * 2);
               ctx.fill();
             }
           }
+          ctx.restore();
+        } else if (tickle || cheering) {
+          const flap = Math.sin(now * 0.036) * 5;
+          ctx.beginPath();
+          ctx.moveTo(-bw / 2, 0);
+          ctx.lineTo(-bw / 2 - 10, -8 + flap);
+          ctx.moveTo(bw / 2, 0);
+          ctx.lineTo(bw / 2 + 10, -8 - flap);
+          ctx.stroke();
         } else {
           ctx.beginPath();
           ctx.moveTo(-bw / 2, 2);
@@ -927,9 +962,7 @@ export function BalloonArcheryIngest({
 
     let raf = 0;
     let last = performance.now();
-    let lastDraw = 0;
     let pageVisible = !document.hidden;
-    const MIN_FRAME_MS = 1000 / 24;
 
     const onVisibility = () => {
       pageVisible = !document.hidden;
@@ -943,15 +976,11 @@ export function BalloonArcheryIngest({
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    // Native 60 FPS loop for silky-smooth ingest theatre choreography
     const frame = (now: number) => {
       raf = 0;
       if (!pageVisible) return;
-      if (lastDraw !== 0 && now - lastDraw < MIN_FRAME_MS) {
-        raf = requestAnimationFrame(frame);
-        return;
-      }
-      lastDraw = now;
-      const dt = Math.min(0.06, (now - last) / 1000);
+      const dt = Math.min(0.033, Math.max(0.001, (now - last) / 1000));
       last = now;
       elapsedSinceStart += dt;
 
@@ -962,9 +991,17 @@ export function BalloonArcheryIngest({
       }
       const readyToDrop = ingestFinished && llmRef.current;
 
-      // 1. Update Sidebar -> Platform Hop + Staggered Choreography Clock
-      // Non-keystone archers run on a guaranteed lively rhythm starting at ~t=0.9s;
-      // backend completion strictly gates the final golden Keystone balloon.
+      // Active wave pointer: advance immediately once all archers in the current wave have popped
+      let activeWave = 0;
+      const maxWave = Math.max(0, ...archers.map((u) => u.waveIdx));
+      while (
+        activeWave < maxWave &&
+        archers.filter((u) => u.waveIdx === activeWave).every((u) => u.popped)
+      ) {
+        activeWave += 1;
+      }
+
+      // 1. Slow Weighty Platform Landing (1.1s-1.35s) + Wave-Based Liquid Fill (5-6s) + Walk-Off Exit
       for (const a of archers) {
         if (elapsedSinceStart > a.hopDelay && a.hopT < 1) {
           if (!a.hopSoundPlayed) {
@@ -972,19 +1009,32 @@ export function BalloonArcheryIngest({
             soundFX.playFigurineHop(a.slot);
           }
           const prev = a.hopT;
-          a.hopT = Math.min(1, a.hopT + dt * 1.95);
+          a.hopT = Math.min(1, a.hopT + dt / 1.22);
           if (prev < 1 && a.hopT >= 1) {
             a.landSquash = 1;
-            a.sloshAmp = 1.4;
+            a.sloshAmp = 1.15;
           }
         }
-        a.landSquash *= Math.pow(0.008, dt);
+        a.landSquash *= Math.pow(0.015, dt);
 
-        // Smooth parabolic hop from dormant sidebar position to platform
-        const ease = 1 - Math.pow(1 - a.hopT, 3);
-        const arcY = Math.sin(a.hopT * Math.PI) * -76;
-        a.x = a.originX + (a.homeX - a.originX) * ease;
-        a.y = a.originY + (a.homeY - a.originY) * ease + arcY;
+        if (a.popped && a.poppedAt !== null) {
+          // Wait ~0.35s beat, then walk smoothly off the platform toward the screen edge (~1.3s)
+          const sincePop = elapsedSinceStart - a.poppedAt;
+          if (sincePop >= 0.35) {
+            a.departT = Math.min(1, a.departT + dt / 1.3);
+            if (a.departT >= 1) a.departed = true;
+          }
+          const exitDir = a.side === "left" ? -1 : 1;
+          const exitEase = a.departT * a.departT;
+          a.x = a.homeX + exitDir * exitEase * 128;
+          a.y = a.homeY;
+        } else {
+          // Smooth parabolic landing arc from dormant sidebar position to platform
+          const ease = 1 - Math.pow(1 - a.hopT, 3);
+          const arcY = Math.sin(a.hopT * Math.PI) * -72;
+          a.x = a.originX + (a.homeX - a.originX) * ease;
+          a.y = a.originY + (a.homeY - a.originY) * ease + arcY;
+        }
 
         const matched = a.paperIds.map((pid) => st.papers[pid]).filter(Boolean);
         const allCached =
@@ -993,38 +1043,38 @@ export function BalloonArcheryIngest({
           matched.every((m) => m.phase === "delta_skip");
         if (allCached) a.cached = true;
 
-        // Compress remaining staggered delays smoothly to 0.35s spacing if ingest finishes early
-        const armTarget = a.unlockAt ?? a.armDelay;
-        if (ingestFinished && ingestDoneAt !== null && armTarget > ingestDoneAt + 0.35) {
-          const rankIdx = Math.max(0, armOrder.indexOf(archers.indexOf(a)));
-          a.unlockAt = Math.min(armTarget, ingestDoneAt + 0.25 + rankIdx * 0.35);
+        // Wave-based fill: 1-2 concurrent PDFs, starting immediately on land, 5-6s smooth fill
+        const inActiveWave = a.waveIdx <= activeWave;
+        if (a.hopT >= 1 && !a.popped && inActiveWave && a.fillStartedAt === null) {
+          a.fillStartedAt = elapsedSinceStart + a.inWaveSlot * 1.4;
         }
-
-        const effectiveArmAt = a.unlockAt ?? a.armDelay;
-        const timeToArm = effectiveArmAt - elapsedSinceStart;
-
-        if (elapsedSinceStart >= 0.9 && timeToArm <= 0 && a.hopT >= 1) {
-          a.targetFill = 1.0;
-        } else if (elapsedSinceStart >= 0.9 && timeToArm <= 2.0) {
-          // Steady organic fill climbing toward 100% over ~2s before armAt
-          const climb = Math.max(0, Math.min(1, 1 - timeToArm / 2.0));
-          a.targetFill = Math.max(a.targetFill, 0.16 + climb * 0.84);
-        } else if (allCached) {
-          a.targetFill = Math.max(a.targetFill, 0.78);
-        } else {
-          a.targetFill = Math.max(a.targetFill, 0.14 + Math.min(0.28, elapsedSinceStart * 0.08));
+        if (a.fillStartedAt !== null && !a.popped) {
+          const fillElapsed = elapsedSinceStart - a.fillStartedAt;
+          if (fillElapsed > 0) {
+            const dur = readyToDrop ? 0.55 : a.fillDuration;
+            const prog = Math.min(1, fillElapsed / dur);
+            const eased = 1 - Math.pow(1 - prog, 2);
+            a.targetFill = Math.max(a.targetFill, 0.06 + eased * 0.94);
+          }
+        }
+        if (readyToDrop && !a.popped) {
+          a.targetFill = Math.min(1, a.targetFill + dt * 2.4);
         }
 
         const prevFill = a.fill;
-        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * a.fillSpeed);
-        if (a.fill - prevFill > 0.008) a.sloshAmp = Math.min(1.5, a.sloshAmp + 0.25);
-        a.sloshPhase += dt * 6.4;
-        a.sloshAmp = Math.max(0.22, a.sloshAmp * Math.pow(0.25, dt));
+        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * (readyToDrop ? 6.5 : 3.4));
+        if (a.fill - prevFill > 0.004) a.sloshAmp = Math.min(1.3, a.sloshAmp + 0.14);
+        a.sloshPhase += dt * 4.8;
+        a.sloshAmp = Math.max(0.2, a.sloshAmp * Math.pow(0.3, dt));
         a.tickleTimer = Math.max(0, a.tickleTimer - dt);
         a.cheerTimer = Math.max(0, a.cheerTimer - dt);
-        a.recoil = Math.max(0, a.recoil - dt * 4.5);
+        a.recoil = Math.max(0, a.recoil - dt * 3.8);
         a.blinkTimer -= dt;
-        if (a.blinkTimer < -0.14) a.blinkTimer = 2.0 + Math.random() * 2.6;
+        if (a.blinkTimer < -0.14) a.blinkTimer = 2.2 + Math.random() * 2.8;
+
+        // Smooth bow droop when tickled while armed, raising back over ~0.4s
+        const targetDroop = a.tickleTimer > 0 && a.armed && !a.popped ? 1 : 0;
+        a.bowDroop += (targetDroop - a.bowDroop) * Math.min(1, dt * (targetDroop ? 8 : 5.5));
 
         for (const bub of a.bubbles) {
           bub.y += bub.vy * dt;
@@ -1037,10 +1087,14 @@ export function BalloonArcheryIngest({
         if (a.hopT >= 1 && a.fill >= 0.96 && !a.armed) {
           a.armed = true;
           a.armedAt = elapsedSinceStart;
-          a.drawCharge = 0.35;
+          a.bowEquip = 0.01;
+          a.drawCharge = 0.15;
           soundFX.playSoftClick();
         } else if (a.armed && !a.popped) {
-          a.drawCharge = Math.min(1, a.drawCharge + dt * 1.15);
+          a.bowEquip = Math.min(1, a.bowEquip + dt / 0.75);
+          if (a.tickleTimer <= 0) {
+            a.drawCharge = Math.min(1, a.drawCharge + dt / 0.85);
+          }
         }
       }
 
@@ -1049,6 +1103,7 @@ export function BalloonArcheryIngest({
       const hasHomingInFlight = (archerId: string) =>
         arrows.some((ar) => ar.kind === "homing" && ar.targetArcherId === archerId);
 
+      // Keep golden Keystone balloon distinctly colored
       balloons.forEach((b) => {
         const owner = archers.find((u) => u.id === b.archerId);
         b.isKeystone = !b.popped && aliveBalloons.length === 1;
@@ -1075,65 +1130,64 @@ export function BalloonArcheryIngest({
             (a) =>
               a.armed &&
               !a.popped &&
+              a.tickleTimer <= 0 &&
+              a.bowEquip >= 0.85 &&
               !hasHomingInFlight(a.id) &&
-              elapsedSinceStart - a.armedAt >= 0.36
+              elapsedSinceStart - a.armedAt >= (readyToDrop ? 0.15 : 0.72)
           );
           if (candidates.length > 0 && inFlightHomingCount === 0) {
             const preferred = candidates.find((c) => c.side === preferSide) ?? candidates[0];
             const targetB = balloons.find((bl) => bl.archerId === preferred.id && !bl.popped);
-            if (preferred.willMissFirst && !preferred.missedOnce && targetB) {
+            if (!readyToDrop && preferred.willMissFirst && !preferred.missedOnce && targetB) {
               preferred.missedOnce = true;
               preferred.armedAt = elapsedSinceStart;
               fireNearMissArrow(preferred, targetB);
-              nextAutoShotTimer = 0.65 + Math.random() * 0.35;
+              nextAutoShotTimer = 0.72 + Math.random() * 0.25;
             } else {
               fireHomingArrow(preferred, false);
               preferSide = preferred.side === "left" ? "right" : "left";
-              nextAutoShotTimer = 0.68 + Math.random() * 0.42;
+              nextAutoShotTimer = readyToDrop ? 0.25 : 0.75 + Math.random() * 0.3;
             }
           }
         }
       } else if (keystoneBalloon && keystoneArcher) {
         if (readyToDrop) {
-          // Never stall the final balloon once ingest is complete and LLM is online!
+          // Pop the final Keystone balloon within <= 1.0s of LLM becoming active
           keystoneArcher.targetFill = 1.0;
-          keystoneArcher.fill = Math.min(1, keystoneArcher.fill + dt * 3.2);
-          if (!keystoneArcher.armed && keystoneArcher.hopT >= 0.95) {
+          keystoneArcher.fill = Math.min(1, keystoneArcher.fill + dt * 4.5);
+          if (!keystoneArcher.armed && keystoneArcher.hopT >= 0.85) {
             keystoneArcher.armed = true;
             keystoneArcher.armedAt = elapsedSinceStart;
-            keystoneArcher.drawCharge = 0.7;
+            keystoneArcher.bowEquip = 1;
+            keystoneArcher.drawCharge = 0.85;
           }
           keystoneSinceReady += dt;
           if (
             keystoneArcher.armed &&
-            keystoneSinceReady >= 0.38 &&
+            keystoneSinceReady >= 0.18 &&
             !hasHomingInFlight(keystoneArcher.id)
           ) {
             fireHomingArrow(keystoneArcher, true);
           }
         } else if (keystoneArcher.armed) {
           keystoneSinceReady = 0;
-          keystoneCharge = 0.5 + 0.5 * Math.sin(elapsedSinceStart * 3.2);
-          // Playful idle plinks from popped archers while waiting on backend/LLM
+          keystoneCharge = 0.5 + 0.5 * Math.sin(elapsedSinceStart * 2.8);
           nextAutoShotTimer -= dt;
-          if (nextAutoShotTimer <= 0) {
-            const idleArchers = archers.filter((a) => a.id !== keystoneArcher.id && a.hopT >= 1);
-            if (idleArchers.length > 0) {
-              const shooter = idleArchers[Math.floor(Math.random() * idleArchers.length)];
-              fireSillyArrow(shooter);
-            }
-            nextAutoShotTimer = 1.4 + Math.random() * 1.1;
+          if (nextAutoShotTimer <= 0 && keystoneArcher.tickleTimer <= 0) {
+            fireNearMissArrow(keystoneArcher, keystoneBalloon);
+            nextAutoShotTimer = 1.8 + Math.random() * 0.9;
           }
         }
       }
 
-      // 3. Drive ACTUAL Composer DOM Element Continuously
-      const maxLift = -(H * 0.4);
+      // 3. Gradual Composer Lift (~2.0s smooth cubic ease-out drift upward)
+      const maxLift = -(H * 0.38);
       const aliveRatio = aliveBalloons.length / balloons.length;
       if (aliveBalloons.length > 0) {
-        const targetLift = Math.min(-64, maxLift * (0.28 + 0.72 * aliveRatio));
-        liftY += (targetLift - liftY) * Math.min(1, dt * 5.2);
-        boxTilt *= Math.pow(0.05, dt);
+        const entranceEase = 1 - Math.pow(1 - Math.min(1, elapsedSinceStart / 2.0), 3);
+        const targetLift = Math.min(-56, maxLift * (0.28 + 0.72 * aliveRatio)) * entranceEase;
+        liftY += (targetLift - liftY) * Math.min(1, dt * 3.8);
+        boxTilt *= Math.pow(0.08, dt);
       } else if (!landed) {
         liftVy += 2250 * dt;
         liftY += liftVy * dt;
@@ -1265,7 +1319,18 @@ export function BalloonArcheryIngest({
         ctx.fill();
 
         const hovered = Math.hypot(mouseX - b.x, mouseY - by) <= b.r + 12;
-        drawGlossyTeardrop(ctx, b.x, by, b.r, b.color, b.wobble, b.readyToPop, b.isKeystone, hovered, now);
+        drawGlossyTeardrop(
+          ctx,
+          b.x,
+          by,
+          b.r,
+          b.isKeystone ? KEYSTONE_GOLD : b.color,
+          b.wobble,
+          b.readyToPop,
+          b.isKeystone,
+          hovered,
+          now
+        );
       }
 
       for (const a of archers) {
