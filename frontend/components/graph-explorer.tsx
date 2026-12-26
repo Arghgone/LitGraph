@@ -146,6 +146,7 @@ export function GraphExplorer({
     const draw = () => {
       const sel = selectedIdRef.current;
       const hov = hoveredIdRef.current;
+      const isDark = document.documentElement.classList.contains("dark");
 
       ctx.clearRect(0, 0, W, H);
       ctx.save();
@@ -158,13 +159,21 @@ export function GraphExplorer({
         const focused = !sel || e.a.id === sel || e.b.id === sel;
         const isCite = e.raw.type === "CITES_PAPER" || e.raw.type === "CITES_REF";
 
-        ctx.strokeStyle = isCite
-          ? focused
-            ? "rgba(148, 156, 254, 0.44)"
-            : "rgba(148, 156, 254, 0.09)"
-          : focused
-            ? "rgba(120, 130, 180, 0.28)"
-            : "rgba(148, 163, 184, 0.06)";
+        ctx.strokeStyle = isDark
+          ? isCite
+            ? focused
+              ? "rgba(148, 156, 254, 0.44)"
+              : "rgba(148, 156, 254, 0.09)"
+            : focused
+              ? "rgba(120, 130, 180, 0.28)"
+              : "rgba(148, 163, 184, 0.06)"
+          : isCite
+            ? focused
+              ? "rgba(73, 73, 254, 0.28)"
+              : "rgba(73, 73, 254, 0.08)"
+            : focused
+              ? "rgba(55, 53, 88, 0.24)"
+              : "rgba(55, 53, 88, 0.07)";
         ctx.lineWidth = focused ? (isCite ? 1.4 : 1) : 0.7;
 
         const mx = (e.a.x + e.b.x) * 0.5 + (e.b.y - e.a.y) * 0.08;
@@ -189,12 +198,12 @@ export function GraphExplorer({
 
         // Static soft luminous ring for active retrieval survivors (no pulse)
         if (isSurvivor) {
-          ctx.strokeStyle = "rgba(241, 240, 255, 0.72)";
+          ctx.strokeStyle = isDark ? "rgba(241, 240, 255, 0.72)" : "rgba(73, 73, 254, 0.72)";
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(n.x, n.y, r + 6.5, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.strokeStyle = "rgba(148, 156, 254, 0.30)";
+          ctx.strokeStyle = isDark ? "rgba(148, 156, 254, 0.30)" : "rgba(73, 73, 254, 0.24)";
           ctx.lineWidth = 3.5;
           ctx.beginPath();
           ctx.arc(n.x, n.y, r + 9.5, 0, Math.PI * 2);
@@ -206,11 +215,11 @@ export function GraphExplorer({
           grad.addColorStop(0, "#cedffc");
           grad.addColorStop(0.35, "#6366f1");
           grad.addColorStop(0.72, "#4949fe");
-          grad.addColorStop(1, "#12102c");
+          grad.addColorStop(1, isDark ? "#12102c" : "#2b2a8f");
         } else {
-          grad.addColorStop(0, "rgba(190, 200, 230, 0.8)");
-          grad.addColorStop(0.6, "rgba(100, 116, 155, 0.65)");
-          grad.addColorStop(1, "rgba(30, 34, 58, 0.75)");
+          grad.addColorStop(0, isDark ? "rgba(190, 200, 230, 0.8)" : "rgba(99, 102, 241, 0.65)");
+          grad.addColorStop(0.6, isDark ? "rgba(100, 116, 155, 0.65)" : "rgba(79, 70, 229, 0.45)");
+          grad.addColorStop(1, isDark ? "rgba(30, 34, 58, 0.75)" : "rgba(55, 53, 88, 0.55)");
         }
 
         ctx.globalAlpha = nodeAlpha;
@@ -220,7 +229,7 @@ export function GraphExplorer({
         ctx.fill();
 
         if (n.id === sel || isHovered) {
-          ctx.strokeStyle = "#f1f0ff";
+          ctx.strokeStyle = isDark ? "#f1f0ff" : "#18172b";
           ctx.lineWidth = n.id === sel ? 2 : 1.4;
           ctx.stroke();
         }
@@ -229,8 +238,10 @@ export function GraphExplorer({
         if (isPaper || isHovered || n.id === sel) {
           const label = (n.raw.label || n.id).replace(/\.pdf$/i, "");
           const short = label.length > 26 ? `${label.slice(0, 24)}…` : label;
-          ctx.font = `${isPaper ? 500 : 400} ${isPaper ? 11 : 10}px Manrope, system-ui, sans-serif`;
-          ctx.fillStyle = `rgba(241, 240, 255, ${(nodeAlpha * 0.94).toFixed(2)})`;
+          ctx.font = `${isPaper ? 500 : 400} ${isPaper ? 11 : 10}px Switzer, system-ui, sans-serif`;
+          ctx.fillStyle = isDark
+            ? `rgba(232, 231, 255, ${(nodeAlpha * 0.94).toFixed(2)})`
+            : `rgba(24, 23, 43, ${(nodeAlpha * 0.92).toFixed(2)})`;
           ctx.textAlign = "center";
           ctx.fillText(short, n.x, n.y + r + 14);
         }

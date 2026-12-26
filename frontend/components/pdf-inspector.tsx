@@ -105,6 +105,30 @@ function mergeContiguousRects(rects: NormRect[]): NormRect[] {
   return merged;
 }
 
+const MAX_CACHED_PDF_DOCS = 6;
+const pdfDocCache = new Map<string, PdfDocLike>();
+
+function getCachedPdfDoc(key: string): PdfDocLike | undefined {
+  const hit = pdfDocCache.get(key);
+  if (!hit) return undefined;
+  // Refresh LRU order
+  pdfDocCache.delete(key);
+  pdfDocCache.set(key, hit);
+  return hit;
+}
+
+function setCachedPdfDoc(key: string, doc: PdfDocLike): void {
+  if (pdfDocCache.has(key)) pdfDocCache.delete(key);
+  pdfDocCache.set(key, doc);
+  while (pdfDocCache.size > MAX_CACHED_PDF_DOCS) {
+    const oldestKey = pdfDocCache.keys().next().value;
+    if (!oldestKey) break;
+    const evicted = pdfDocCache.get(oldestKey);
+    pdfDocCache.delete(oldestKey);
+    evicted?.destroy?.().catch(() => {});
+  }
+}
+
 export function PdfInspector({
   target,
   openTabs = [],
@@ -122,6 +146,7 @@ export function PdfInspector({
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
   const pageWrapRef = useRef<HTMLDivElement | null>(null);
+  const tabStripRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<PdfDocLike | null>(null);
@@ -364,19 +389,56 @@ export function PdfInspector({
     wrap.scrollTop += dy;
   }, [zoom, displayW, displayH]);
 
-  // Load PDF document
+  // Load PDF document (with module-level LRU cache for instant tab switching)
   useEffect(() => {
-    setPageDims({ w: 0, h: 0 });
-    setRenderedPageKey("");
     if (!paperId) {
       if (loadingTaskRef.current) {
         loadingTaskRef.current.destroy?.().catch(() => {});
         loadingTaskRef.current = null;
       }
+      setPageDims({ w: 0, h: 0 });
+      setRenderedPageKey("");
       pdfDocRef.current = null;
       setNumPages(0);
       return;
     }
+
+    const resolvedUrl = pdfUrlOverride ?? pdfUrl(paperId);
+    const cached = getCachedPdfDoc(resolvedUrl);
+    if (cached) {
+      let cancelled = false;
+      setError(null);
+      setLoadingDoc(false);
+      pdfDocRef.current = cached;
+      setNumPages(cached.numPages);
+      cached
+        .getPage(Math.max(1, Math.min(cached.numPages, page)))
+        .then((p) => {
+          if (cancelled) return;
+          const ptVp = p.getViewport({ scale: 1 });
+          const nextPt = { w: ptVp.width, h: ptVp.height };
+          setPagePtSize((prev) =>
+            Math.abs(prev.w - nextPt.w) > 0.5 || Math.abs(prev.h - nextPt.h) > 0.5 ? nextPt : prev
+          );
+          const wrap = scrollWrapRef.current;
+          const nextFit = computeFitZoom(
+            wrap?.offsetWidth ?? 0,
+            wrap?.offsetHeight ?? 0,
+            nextPt.w,
+            nextPt.h
+          );
+          prevFitZoomRef.current = nextFit;
+          setZoom(nextFit);
+          setDebouncedZoom(nextFit);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setPageDims({ w: 0, h: 0 });
+    setRenderedPageKey("");
 
     let cancelled = false;
     setLoadingDoc(true);
@@ -391,18 +453,16 @@ export function PdfInspector({
       try {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjs.getDocument(pdfUrlOverride ?? pdfUrl(paperId));
+        const loadingTask = pdfjs.getDocument(resolvedUrl);
         loadingTaskRef.current = loadingTask as unknown as { destroy?: () => Promise<void> };
         const doc = (await loadingTask.promise) as unknown as PdfDocLike;
         if (cancelled) {
           doc.destroy?.().catch(() => {});
           return;
         }
+        setCachedPdfDoc(resolvedUrl, doc);
         const firstPage = await doc.getPage(1);
-        if (cancelled) {
-          doc.destroy?.().catch(() => {});
-          return;
-        }
+        if (cancelled) return;
         const ptVp = firstPage.getViewport({ scale: 1 });
         const nextPt = { w: ptVp.width, h: ptVp.height };
         setPagePtSize((prev) =>
@@ -437,6 +497,13 @@ export function PdfInspector({
       }
     };
   }, [paperId, pdfUrlOverride]);
+
+  // Keep the active PDF tab scrolled into view
+  useEffect(() => {
+    if (!paperId || !tabStripRef.current) return;
+    const activeEl = tabStripRef.current.querySelector<HTMLElement>('[data-active-pdf-tab="true"]');
+    activeEl?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [paperId, openTabs.length]);
 
   // Crisp HiDPI render whenever page or debouncedZoom settles
   useEffect(() => {
@@ -811,18 +878,22 @@ export function PdfInspector({
     >
       {/* Opened PDF Tabs Strip */}
       {openTabs.length > 0 && (
-        <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[#070616]/80 px-2 pt-1">
+        <div
+          ref={tabStripRef}
+          className="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 pt-1"
+        >
           {openTabs.map((tab) => {
             const isActive = paperId?.toLowerCase() === tab.paperId.toLowerCase();
             const shortName = tab.paperId.replace(/\.pdf$/i, "");
             return (
               <div
                 key={tab.paperId}
+                data-active-pdf-tab={isActive ? "true" : undefined}
                 onClick={() => onSelectTab?.(tab.paperId)}
-                className={`group flex max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
+                className={`group flex max-w-[155px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
                   isActive
                     ? "border-[#949cfe] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                    : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-secondary)]"
+                    : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-surface)]/60 hover:text-[var(--text-secondary)]"
                 }`}
                 title={`${tab.paperId} · Page ${tab.page}`}
               >
@@ -1050,7 +1121,7 @@ export function PdfInspector({
         onScroll={() => {
           if (pdfSel) setPdfSel(null);
         }}
-        className={`pdf-turn-stage relative flex flex-1 overflow-auto bg-[#03030a]/60 p-2.5 ${
+        className={`pdf-turn-stage relative flex flex-1 overflow-auto bg-[var(--bg-subtle)] p-2.5 ${
           textSelectActive ? "cursor-text select-text" : "cursor-grab select-none active:cursor-grabbing"
         }`}
       >

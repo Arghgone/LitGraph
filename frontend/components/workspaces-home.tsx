@@ -11,6 +11,7 @@ import {
   FlaskConical,
   Layers,
   Library,
+  Loader2,
   MessageSquare,
   Pencil,
   Plus,
@@ -44,6 +45,7 @@ export interface WorkspacesHomeProps {
   workspaces: WorkspaceInfo[];
   activeWorkspace: string;
   profileName: string;
+  creatingWorkspace?: boolean;
   onSaveProfileName: (name: string) => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: (name: string) => Promise<void> | void;
@@ -54,6 +56,7 @@ export function WorkspacesHome({
   workspaces,
   activeWorkspace,
   profileName,
+  creatingWorkspace = false,
   onSaveProfileName,
   onSelectWorkspace,
   onCreateWorkspace,
@@ -251,36 +254,44 @@ export function WorkspacesHome({
               >
                 <input
                   autoFocus
+                  disabled={submittingWs || creatingWorkspace}
                   value={wsDraft}
                   onChange={(e) => setWsDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Escape") {
+                    if (e.key === "Escape" && !submittingWs && !creatingWorkspace) {
                       setCreatingWs(false);
                       setWsDraft("");
                     }
                   }}
                   placeholder="Workspace name…"
-                  className="w-full rounded-lg border border-[#949cfe]/55 bg-[var(--bg-elevated)] px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                  className="w-full rounded-lg border border-[#949cfe]/55 bg-[var(--bg-elevated)] px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none disabled:opacity-60"
                 />
-                <div className="flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatingWs(false);
-                      setWsDraft("");
-                    }}
-                    className="cursor-pointer rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!wsDraft.trim() || submittingWs}
-                    className="cursor-pointer rounded-md bg-[#f1f0ff] px-3 py-1 text-xs font-medium text-[#050410] hover:opacity-90 disabled:opacity-40"
-                  >
-                    Create
-                  </button>
-                </div>
+                {submittingWs || creatingWorkspace ? (
+                  <div className="flex items-center justify-center gap-2 py-1 font-mono text-xs text-[#949cfe]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Creating workspace…</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingWs(false);
+                        setWsDraft("");
+                      }}
+                      className="cursor-pointer rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!wsDraft.trim()}
+                      className="cursor-pointer rounded-md bg-[#f1f0ff] px-3 py-1 text-xs font-medium text-[#050410] hover:opacity-90 disabled:opacity-40"
+                    >
+                      Create
+                    </button>
+                  </div>
+                )}
               </form>
             ) : (
               <>

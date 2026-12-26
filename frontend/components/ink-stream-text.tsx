@@ -176,11 +176,11 @@ export function GuardrailBanner({
 }) {
   if (abstain) {
     return (
-      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#949cfe]/35 bg-gradient-to-r from-[#4949fe]/12 via-[#949cfe]/8 to-transparent px-3.5 py-2.5">
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#4949fe]/25 bg-gradient-to-r from-[#4949fe]/10 via-[#949cfe]/6 to-transparent px-3.5 py-2.5 dark:border-[#949cfe]/35 dark:from-[#4949fe]/12 dark:via-[#949cfe]/8">
         <div className="flex min-w-0 items-center gap-2.5">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-[#cedffc]" />
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#4949fe] dark:text-[#cedffc]" />
           <div className="min-w-0">
-            <div className="text-[13px] font-medium text-[#f1f0ff]">
+            <div className="text-[13px] font-medium text-[var(--text-primary)]">
               Not found in loaded papers
             </div>
             <div className="truncate text-xs text-[var(--text-secondary)]">

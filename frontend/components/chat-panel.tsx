@@ -47,6 +47,7 @@ export interface ChatPanelProps {
   hideEmptyState?: boolean;
   incognito?: boolean;
   profileName?: string;
+  activeWorkspace?: string;
   onStageFiles?: (files: File[]) => void;
   onSend: (query: string) => void;
   onStop: () => void;
@@ -327,7 +328,7 @@ const MemoizedAssistantMarkdown = React.memo(
     );
 
     return (
-      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:my-3.5 prose-p:font-light prose-p:text-[15px] prose-p:leading-[1.82] prose-p:text-[var(--text-primary)] prose-ul:my-3.5 prose-ol:my-3.5 prose-li:my-1.5 prose-li:font-light prose-li:text-[15px] prose-li:leading-[1.72] prose-strong:font-medium prose-strong:text-white prose-headings:font-serif prose-headings:font-normal prose-headings:tracking-[-0.015em] prose-headings:text-[#f8f7ff] prose-headings:mt-6 prose-headings:mb-2.5 prose-h1:text-2xl prose-h2:text-xl prose-h3:text-lg prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:my-0 prose-table:text-[13px]">
+      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:my-3.5 prose-p:font-light dark:prose-p:font-normal prose-p:text-[15px] prose-p:leading-[1.82] prose-p:text-[var(--text-primary)] prose-ul:my-3.5 prose-ol:my-3.5 prose-li:my-1.5 prose-li:font-light dark:prose-li:font-normal prose-li:text-[15px] prose-li:leading-[1.72] prose-strong:font-medium prose-strong:text-[var(--text-primary)] dark:prose-strong:text-white prose-headings:font-serif prose-headings:font-normal prose-headings:tracking-[-0.015em] prose-headings:text-[var(--text-primary)] dark:prose-headings:text-[#f8f7ff] prose-headings:mt-6 prose-headings:mb-2.5 prose-h1:text-2xl prose-h2:text-xl prose-h3:text-lg prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-[var(--bg-subtle)] dark:prose-pre:bg-black/40 prose-table:my-0 prose-table:text-[13px]">
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS}
@@ -367,6 +368,7 @@ export function ChatPanel({
   hideEmptyState = false,
   incognito = false,
   profileName = "",
+  activeWorkspace = "default",
   onStageFiles,
   onSend,
   onStop,
@@ -453,6 +455,17 @@ export function ChatPanel({
   useEffect(() => {
     if (llmActive) setWaking(false);
   }, [llmActive]);
+
+  // Clear stale draft input when switching workspaces
+  const prevWsRef = useRef(activeWorkspace);
+  useEffect(() => {
+    if (prevWsRef.current === activeWorkspace) return;
+    prevWsRef.current = activeWorkspace;
+    inputRef.current = "";
+    setInput("");
+    setMentionQuery(null);
+    setMentionStart(-1);
+  }, [activeWorkspace]);
 
   // Insert quoted selection text into composer and focus at end
   useEffect(() => {

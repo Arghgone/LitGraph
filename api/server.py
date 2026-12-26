@@ -1677,6 +1677,32 @@ def _wrap_text_lines(text: str, max_chars: int = 86) -> list[str]:
     return lines
 
 
+def _strip_inline_markdown(text: str) -> str:
+    """Remove raw inline Markdown markers while preserving readable text."""
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"\*(?!\s)(.+?)(?<!\s)\*", r"\1", s)
+    return s
+
+
+def _classify_markdown_line(raw_line: str) -> tuple[str, str]:
+    """Return (kind, cleaned_text) where kind in {'blank','heading','bullet','text'}."""
+    stripped = raw_line.strip()
+    if not stripped:
+        return ("blank", "")
+    m_head = re.match(r"^#{1,6}\s+(.*)$", stripped)
+    if m_head:
+        return ("heading", _strip_inline_markdown(m_head.group(1)).strip())
+    m_bullet = re.match(r"^[-*+]\s+(.*)$", stripped)
+    if m_bullet:
+        return ("bullet", "- " + _strip_inline_markdown(m_bullet.group(1)).strip())
+    # Pure bold standalone line acts as a section subheading
+    if re.match(r"^(\*\*|__).+(\*\*|__)$", stripped) and len(stripped) <= 100:
+        return ("heading", _strip_inline_markdown(stripped).strip())
+    return ("text", _strip_inline_markdown(stripped))
+
+
 def _build_pure_python_pdf(
     title: str,
     workspace_name: str,
@@ -1725,13 +1751,27 @@ def _build_pure_python_pdf(
 
         ensure_space(40)
         draw_text(margin_x, y, label, size=9, bold=True, gray=0.22 if role == "user" else 0.15)
-        y -= 15
+        y -= 16
 
-        for line in _wrap_text_lines(content, max_chars=88):
-            ensure_space(16)
-            if line:
-                draw_text(margin_x, y, line, size=10, bold=False, gray=0.10)
-            y -= 14
+        for raw_line in content.replace("\r\n", "\n").split("\n"):
+            kind, cleaned = _classify_markdown_line(raw_line)
+            if kind == "blank":
+                y -= 6
+                continue
+            if kind == "heading":
+                ensure_space(24)
+                y -= 4
+                for line in _wrap_text_lines(cleaned, max_chars=78):
+                    ensure_space(16)
+                    draw_text(margin_x, y, line, size=11, bold=True, gray=0.06)
+                    y -= 15
+                y -= 2
+                continue
+            for line in _wrap_text_lines(cleaned, max_chars=88):
+                ensure_space(16)
+                if line:
+                    draw_text(margin_x, y, line, size=10, bold=False, gray=0.10)
+                y -= 14
 
         y -= 10
         pages_ops[-1].append(f"0.88 G 0.4 w {margin_x} {y:.1f} m {page_w - margin_x} {y:.1f} l S")
@@ -1808,7 +1848,7 @@ def _render_chat_pdf_bytes(title: str, workspace_name: str, messages: list[dict[
         y = 56.0
         page = doc.new_page(width=page_w, height=page_h)
 
-        page.insert_text((margin, y), (title or "LitGraph Conversation")[:90], fontsize=16, fontname="helv", color=(0.06, 0.06, 0.12))
+        page.insert_text((margin, y), (title or "LitGraph Conversation")[:90], fontsize=16, fontname="hebo", color=(0.06, 0.06, 0.12))
         y += 20
         page.insert_text((margin, y), f"Workspace: {workspace_name}  |  Exported: {ts}", fontsize=9, fontname="helv", color=(0.42, 0.42, 0.50))
         y += 12
@@ -1827,15 +1867,33 @@ def _render_chat_pdf_bytes(title: str, workspace_name: str, messages: list[dict[
                 y = 56.0
 
             page.insert_text((margin, y), label, fontsize=9, fontname="hebo", color=(0.24, 0.24, 0.65) if role == "assistant" else (0.15, 0.15, 0.20))
-            y += 15
+            y += 16
 
-            for line in _wrap_text_lines(content, max_chars=88):
-                if y > page_h - 56:
-                    page = doc.new_page(width=page_w, height=page_h)
-                    y = 56.0
-                if line:
-                    page.insert_text((margin, y), line, fontsize=10, fontname="helv", color=(0.10, 0.10, 0.14))
-                y += 14
+            for raw_line in content.replace("\r\n", "\n").split("\n"):
+                kind, cleaned = _classify_markdown_line(raw_line)
+                if kind == "blank":
+                    y += 6
+                    continue
+                if kind == "heading":
+                    if y > page_h - 70:
+                        page = doc.new_page(width=page_w, height=page_h)
+                        y = 56.0
+                    y += 4
+                    for line in _wrap_text_lines(cleaned, max_chars=78):
+                        if y > page_h - 56:
+                            page = doc.new_page(width=page_w, height=page_h)
+                            y = 56.0
+                        page.insert_text((margin, y), line, fontsize=11, fontname="hebo", color=(0.06, 0.06, 0.12))
+                        y += 15
+                    y += 2
+                    continue
+                for line in _wrap_text_lines(cleaned, max_chars=88):
+                    if y > page_h - 56:
+                        page = doc.new_page(width=page_w, height=page_h)
+                        y = 56.0
+                    if line:
+                        page.insert_text((margin, y), line, fontsize=10, fontname="helv", color=(0.10, 0.10, 0.14))
+                    y += 14
 
             y += 8
             page.draw_line((margin, y), (page_w - margin, y), color=(0.88, 0.88, 0.92), width=0.4)

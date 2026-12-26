@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  ChevronDown,
   Command,
   Download,
   EyeOff,
@@ -115,6 +116,9 @@ export default function LitgraphWorkbench() {
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState("default");
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [wsDropdownOpen, setWsDropdownOpen] = useState(false);
+  const wsDropdownRef = useRef<HTMLDivElement | null>(null);
   const [corpus, setCorpus] = useState<CorpusItem[]>([]);
   const [chatExports, setChatExports] = useState<ChatExportItem[]>([]);
   const [profileName, setProfileName] = useState("");
@@ -302,18 +306,35 @@ export default function LitgraphWorkbench() {
     setThreads(updated);
   }, [messages, isStreaming, activeWorkspace, activeThreadId, incognito]);
 
-  // Close 3-dots header menu on outside click
+  // Close 3-dots header menu and workspace quick-switcher on outside click
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !wsDropdownOpen) return;
     const onDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
         setMenuRenaming(false);
+      }
+      if (wsDropdownOpen && wsDropdownRef.current && !wsDropdownRef.current.contains(e.target as Node)) {
+        setWsDropdownOpen(false);
       }
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
-  }, [menuOpen]);
+  }, [menuOpen, wsDropdownOpen]);
+
+  // Isolate PDF tabs, right sidebar state, and composer quote drafts per workspace
+  const prevActiveWsRef = useRef(activeWorkspace);
+  useEffect(() => {
+    if (prevActiveWsRef.current === activeWorkspace) return;
+    prevActiveWsRef.current = activeWorkspace;
+    setOpenPdfTabs([]);
+    setPdfTarget(null);
+    setPdfOpen(false);
+    setPdfExpanded(false);
+    setRightPinned(false);
+    setRightHoverOpen(false);
+    setDraftQuote(null);
+  }, [activeWorkspace]);
 
   const handleRenameThread = useCallback(
     (id: string, title: string) => {
@@ -870,16 +891,27 @@ export default function LitgraphWorkbench() {
   };
 
   const handleCreateWorkspace = async (name: string) => {
+    if (creatingWorkspace) return;
+    setCreatingWorkspace(true);
+    setNoticeBanner(`Creating workspace “${name}”…`);
     try {
       await createWorkspace(name, "", true);
       setMessages([]);
+      setOpenPdfTabs([]);
       setPdfTarget(null);
       setPdfOpen(false);
       setPdfExpanded(false);
+      setRightPinned(false);
+      setRightHoverOpen(false);
+      setDraftQuote(null);
       await refreshAll();
       await refreshGraph();
+      setNoticeBanner(null);
     } catch {
-      /* ignore */
+      setNoticeBanner("Could not create workspace.");
+      setTimeout(() => setNoticeBanner(null), 2600);
+    } finally {
+      setCreatingWorkspace(false);
     }
   };
 
@@ -1039,18 +1071,85 @@ export default function LitgraphWorkbench() {
 
       {/* Minimal Floating Top Bar */}
       <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-xl">
-        {/* Left: Brand serif Home button */}
-        <button
-          type="button"
-          onClick={() => setViewMode((v) => (v === "home" ? "chat" : "home"))}
-          className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
-          title={viewMode === "home" ? "Return to chat" : "Workspaces home"}
-        >
-          <span className="font-serif text-[17px] font-normal tracking-[-0.015em]">
-            LitGraph
-          </span>
-          <Home className="h-3.5 w-3.5 opacity-70" />
-        </button>
+        {/* Left: Brand serif Home button + active workspace badge */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setViewMode((v) => (v === "home" ? "chat" : "home"))}
+            className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+            title={viewMode === "home" ? "Return to chat" : "Workspaces home"}
+          >
+            <span className="font-serif text-[17px] font-normal tracking-[-0.015em]">
+              LitGraph
+            </span>
+            <Home className="h-3.5 w-3.5 opacity-70" />
+          </button>
+
+          {viewMode === "chat" && (
+            <div ref={wsDropdownRef} className="relative hidden items-center gap-1.5 sm:flex">
+              <span className="select-none text-xs text-[var(--text-muted)]">/</span>
+              <button
+                type="button"
+                onClick={() => setWsDropdownOpen((v) => !v)}
+                className="inline-flex max-w-[180px] cursor-pointer items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                title="Switch workspace"
+              >
+                <span className="truncate">{activeWsName}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+              </button>
+
+              <AnimatePresence>
+                {wsDropdownOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 4, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute left-2 top-8 z-50 w-56 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/98 p-1 shadow-2xl backdrop-blur-xl"
+                  >
+                    <div className="max-h-60 overflow-y-auto">
+                      {workspaces.map((ws) => {
+                        const isCur = ws.id === activeWorkspace;
+                        return (
+                          <button
+                            key={ws.id}
+                            type="button"
+                            onClick={async () => {
+                              setWsDropdownOpen(false);
+                              if (!isCur) await handleSwitchWorkspace(ws.id);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                              isCur
+                                ? "bg-[#4949fe]/18 text-[var(--text-primary)]"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            <span className="truncate font-medium">{ws.name}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                              {ws.paper_count}p
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWsDropdownOpen(false);
+                        setViewMode("home");
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    >
+                      <Home className="h-3.5 w-3.5 opacity-70" />
+                      <span>All Workspaces</span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+        </div>
 
         {/* Center: Command Search Bar */}
         <button
@@ -1240,6 +1339,7 @@ export default function LitgraphWorkbench() {
             workspaces={workspaces}
             activeWorkspace={activeWorkspace}
             profileName={profileName}
+            creatingWorkspace={creatingWorkspace}
             onSaveProfileName={handleSaveProfileName}
             onSelectWorkspace={async (wsId) => {
               if (wsId !== activeWorkspace) {
@@ -1390,6 +1490,7 @@ export default function LitgraphWorkbench() {
               hideEmptyState={balloonStageActive || ingestTelemetry.active}
               incognito={incognito}
               profileName={profileName}
+              activeWorkspace={activeWorkspace}
               onStageFiles={stageIncomingFiles}
               onSend={handleSend}
               onStop={() => chatAbortRef.current?.abort()}
@@ -1399,13 +1500,19 @@ export default function LitgraphWorkbench() {
               onEditLastPrompt={handleEditLastPrompt}
             />
 
-            {/* Right Sidebar: Hover-to-expand 44px icon rail + Unified PDF | Graph panel */}
+            {/* Right Sidebar: Hover-to-peek 44px icon rail + Auto-dock on interaction */}
             <div
               onMouseEnter={() => {
                 if (!rightPinned) setRightHoverOpen(true);
               }}
               onMouseLeave={() => {
                 if (!rightPinned) setRightHoverOpen(false);
+              }}
+              onPointerDownCapture={() => {
+                if (rightHoverOpen && !rightPinned) setRightPinned(true);
+              }}
+              onWheelCapture={() => {
+                if (rightHoverOpen && !rightPinned) setRightPinned(true);
               }}
               className={
                 pdfExpanded
@@ -1429,7 +1536,7 @@ export default function LitgraphWorkbench() {
                     title="Open PDF Reader"
                     className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors ${
                       rightTab === "pdf"
-                        ? "bg-[#4949fe]/18 text-[#cedffc]"
+                        ? "bg-[#4949fe]/18 text-[#4949fe] dark:text-[#cedffc]"
                         : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                     }`}
                   >
@@ -1445,32 +1552,23 @@ export default function LitgraphWorkbench() {
                     title="Open Knowledge Graph"
                     className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors ${
                       rightTab === "graph"
-                        ? "bg-[#4949fe]/18 text-[#cedffc]"
+                        ? "bg-[#4949fe]/18 text-[#4949fe] dark:text-[#cedffc]"
                         : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <Network className="h-4 w-4" />
                   </button>
-                  <div className="mt-auto">
-                    <button
-                      type="button"
-                      onClick={() => setRightPinned(true)}
-                      title="Pin right panel open"
-                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                    >
-                      <Pin className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
                 </>
               ) : (
                 <>
-                  {/* Unified Right Panel Header: PDF | Graph Switcher + Pin / Expand / Close */}
+                  {/* Unified Right Panel Header: PDF | Graph Switcher + Expand / Close */}
                   <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5">
                     <div className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
                       <button
                         type="button"
                         onClick={() => {
                           setRightTab("pdf");
+                          setRightPinned(true);
                           setPdfOpen(true);
                         }}
                         className={`flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
@@ -1485,6 +1583,7 @@ export default function LitgraphWorkbench() {
                         type="button"
                         onClick={() => {
                           setRightTab("graph");
+                          setRightPinned(true);
                           refreshGraph();
                         }}
                         className={`flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
@@ -1500,23 +1599,10 @@ export default function LitgraphWorkbench() {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setRightPinned((p) => !p)}
-                        title={rightPinned ? "Unpin right panel" : "Pin right panel open"}
-                        className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors ${
-                          rightPinned
-                            ? "bg-[#4949fe]/20 text-[#949cfe]"
-                            : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {rightPinned ? (
-                          <PinOff className="h-3.5 w-3.5" />
-                        ) : (
-                          <Pin className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPdfExpanded((v) => !v)}
+                        onClick={() => {
+                          setRightPinned(true);
+                          setPdfExpanded((v) => !v);
+                        }}
                         title={pdfExpanded ? "Restore split pane" : "Expand pane"}
                         className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                       >
