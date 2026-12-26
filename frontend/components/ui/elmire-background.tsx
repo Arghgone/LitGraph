@@ -331,7 +331,7 @@ export default function ElmireBackground({ className = "" }: { className?: strin
     gl.uniform4f(locs.cursor, 0.0, 2.0, 0.65, 0.46);
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1);
       const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
       const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -346,6 +346,7 @@ export default function ElmireBackground({ className = "" }: { className?: strin
     ro.observe(canvas);
 
     let raf = 0;
+    let lastDraw = 0;
     let start = performance.now();
     let elapsed = 0;
 
@@ -354,6 +355,11 @@ export default function ElmireBackground({ className = "" }: { className?: strin
         raf = 0;
         return;
       }
+      if (lastDraw !== 0 && now - lastDraw < 41) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      lastDraw = now;
       const seconds = elapsed + (now - start) * 0.001;
       gl.uniform4f(locs.scene, canvas.width, canvas.height, seconds * -0.86, 8.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

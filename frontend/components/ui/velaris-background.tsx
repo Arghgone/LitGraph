@@ -162,7 +162,7 @@ const Velaris = ({
     const flatColors = new Float32Array(colors.slice(0, 4).flatMap(hexToRgb));
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1);
       const w = Math.max(1, Math.floor(container.clientWidth * dpr));
       const h = Math.max(1, Math.floor(container.clientHeight * dpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -177,11 +177,17 @@ const Velaris = ({
     ro.observe(container);
 
     let raf = 0;
+    let lastDraw = 0;
     const render = (t: number) => {
       if (document.hidden) {
         raf = 0;
         return;
       }
+      if (lastDraw !== 0 && t - lastDraw < 41) {
+        raf = requestAnimationFrame(render);
+        return;
+      }
+      lastDraw = t;
       gl.uniform2f(locs.res, canvas.width, canvas.height);
       gl.uniform1f(locs.time, t * 0.001 * speed);
       gl.uniform1f(locs.grain, grain);

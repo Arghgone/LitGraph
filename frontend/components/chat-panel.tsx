@@ -1147,7 +1147,7 @@ export function ChatPanel({
           revealScrollArrowsBriefly();
         }
       }}
-      className={`relative flex h-full min-w-0 flex-1 flex-col ${
+      className={`relative flex h-full min-w-0 flex-1 flex-col dark:bg-[#06060b]/55 ${
         composerAirborne || composerStandby ? "overflow-visible" : "overflow-hidden"
       }`}
     >
@@ -1426,7 +1426,7 @@ export function ChatPanel({
                       ) : (
                         <div
                           data-user-bubble-id={m.id}
-                          className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-sm will-change-transform"
+                          className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-slate-900/[0.08] bg-white/85 px-4 py-2.5 text-[14.5px] leading-relaxed text-[var(--text-primary)] shadow-sm backdrop-blur-xl will-change-transform dark:border-white/[0.08] dark:bg-[#0c0c14]/84"
                         >
                           {m.content}
                         </div>
@@ -1478,7 +1478,7 @@ export function ChatPanel({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                    className={`rounded-2xl px-1 py-1 ${
+                    className={`rounded-2xl px-1 py-1 dark:rounded-2xl dark:border dark:border-white/[0.08] dark:bg-[#0c0c14]/84 dark:px-5 dark:py-4 dark:backdrop-blur-xl ${
                       trueAbstain ? "guardrail-abstain-rim px-4 py-3.5" : ""
                     }`}
                   >
@@ -1800,7 +1800,7 @@ export function ChatPanel({
             </svg>
           )}
 
-          <div className="relative z-10 overflow-hidden rounded-[24px] border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 shadow-xl backdrop-blur-xl">
+          <div className="relative z-10 overflow-hidden rounded-[24px] border border-slate-900/[0.08] bg-white/80 shadow-xl backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#090910]/88 dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] dark:backdrop-blur-2xl">
             <canvas
               ref={vanishCanvasRef}
               className="pointer-events-none absolute inset-x-0 top-0 z-20 h-14 w-full"

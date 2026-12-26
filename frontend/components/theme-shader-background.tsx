@@ -18,11 +18,18 @@ export default function ThemeShaderBackground() {
   if (isDark === null) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden>
+    <div
+      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${
+        isDark ? "bg-[#06060b]" : "bg-white"
+      }`}
+      aria-hidden
+    >
       {isDark ? (
-        <Velaris className="h-full w-full" height="100%"/>
+        <div className="h-full w-full opacity-[0.26]">
+          <Velaris className="h-full w-full" height="100%" speed={0.45} grain={0.18} />
+        </div>
       ) : (
-        <ElmireBackground className="h-full w-full"/>
+        <ElmireBackground className="h-full w-full" />
       )}
     </div>
   );

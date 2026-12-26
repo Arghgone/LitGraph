@@ -175,8 +175,12 @@ export function PdfInspector({
   const pageWrapRef = useRef<HTMLDivElement | null>(null);
   const tabStripRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const flipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const flipLockRef = useRef(false);
+  const renderedPageRef = useRef<number | null>(null);
+  const renderedUrlRef = useRef<string>("");
   const pdfDocRef = useRef<PdfDocLike | null>(null);
   const loadingTaskRef = useRef<{ destroy?: () => Promise<void> } | null>(null);
 
@@ -800,11 +804,25 @@ export function PdfInspector({
     const canvas = canvasRef.current;
     if (!doc || !canvas || numPages === 0) return;
 
+    const currentUrl = pdfUrlOverride ?? (paperId ? pdfUrl(paperId) : "");
+    // Skip redundant double-paint if a flipCanvas turn already painted this exact page onto baseCanvas
+    if (
+      !isSpreadMode &&
+      renderedPageRef.current === leftPage &&
+      renderedUrlRef.current === currentUrl &&
+      renderedZoom === debouncedZoom &&
+      canvas.width > 0
+    ) {
+      return;
+    }
+
     let cancelled = false;
     (async () => {
       try {
         const dims = await renderPageToCanvas(doc, leftPage, canvas, debouncedZoom, "top");
         if (cancelled || !dims) return;
+        renderedPageRef.current = leftPage;
+        renderedUrlRef.current = currentUrl;
         setError(null);
         setPageDims({ w: dims.w, h: dims.h });
         setPagePtSize((prev) =>
@@ -898,13 +916,101 @@ export function PdfInspector({
   );
 
   const triggerPageTurn = useCallback(
-    (delta: -1 | 1) => {
+    async (delta: -1 | 1) => {
       const doc = pdfDocRef.current;
-      if (!doc || !numPages || animatingTurn) return;
+      if (!doc || !numPages || animatingTurn || flipLockRef.current) return;
       const step = isSpreadMode ? delta * 2 : delta;
       const basePage = isSpreadMode ? leftPage : page;
       const next = Math.max(1, Math.min(numPages, basePage + step));
       if (next === basePage) return;
+
+      // Dedicated zero-flash flipCanvas turn for collapsed single-page mode
+      if (!isSpreadMode && isPdfDocAlive(doc)) {
+        const baseCanvas = canvasRef.current;
+        const flipCanvas = flipCanvasRef.current;
+        if (!baseCanvas || !flipCanvas || baseCanvas.width === 0) {
+          onPageChange(next);
+          return;
+        }
+        flipLockRef.current = true;
+        setAnimatingTurn(true);
+        soundFX.playPageTurn();
+        const currentUrl = pdfUrlOverride ?? (paperId ? pdfUrl(paperId) : "");
+
+        const syncFlipSize = () => {
+          flipCanvas.width = baseCanvas.width;
+          flipCanvas.height = baseCanvas.height;
+          flipCanvas.style.width = baseCanvas.style.width;
+          flipCanvas.style.height = baseCanvas.style.height;
+        };
+
+        try {
+          if (delta > 0) {
+            // Forward turn (cur -> next): copy cur to flipCanvas, render next behind it, peel flipCanvas left
+            syncFlipSize();
+            const fctx = flipCanvas.getContext("2d");
+            fctx?.clearRect(0, 0, flipCanvas.width, flipCanvas.height);
+            fctx?.drawImage(baseCanvas, 0, 0);
+            flipCanvas.style.transformOrigin = "left center";
+            flipCanvas.style.transform = "rotateY(0deg)";
+            flipCanvas.style.opacity = "1";
+            flipCanvas.style.visibility = "visible";
+
+            await renderPageToCanvas(doc, next, baseCanvas, debouncedZoom, "top").catch(() => null);
+            renderedPageRef.current = next;
+            renderedUrlRef.current = currentUrl;
+
+            const anim = flipCanvas.animate(
+              [
+                { transform: "rotateY(0deg)", opacity: 1, filter: "brightness(1)" },
+                { transform: "rotateY(-65deg)", opacity: 1, filter: "brightness(0.82)", offset: 0.55 },
+                { transform: "rotateY(-118deg)", opacity: 0.15, filter: "brightness(0.65)" },
+              ],
+              { duration: 300, easing: "cubic-bezier(0.25, 0.85, 0.35, 1)", fill: "forwards" }
+            );
+            await anim.finished.catch(() => {});
+            flipCanvas.style.visibility = "hidden";
+            anim.cancel();
+            onPageChange(next);
+          } else {
+            // Backward turn (cur -> prev): render prev to hidden flipCanvas, swing it left-to-right onto baseCanvas
+            flipCanvas.style.visibility = "hidden";
+            syncFlipSize();
+            await renderPageToCanvas(doc, next, flipCanvas, debouncedZoom, "under").catch(() => null);
+            flipCanvas.style.transformOrigin = "left center";
+            flipCanvas.style.transform = "rotateY(-118deg)";
+            flipCanvas.style.opacity = "0.2";
+            flipCanvas.style.visibility = "visible";
+
+            const anim = flipCanvas.animate(
+              [
+                { transform: "rotateY(-118deg)", opacity: 0.2, filter: "brightness(0.68)" },
+                { transform: "rotateY(0deg)", opacity: 1, filter: "brightness(1)" },
+              ],
+              { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+            );
+            await anim.finished.catch(() => {});
+
+            const bctx = baseCanvas.getContext("2d");
+            if (bctx && flipCanvas.width > 0 && flipCanvas.height > 0) {
+              baseCanvas.width = flipCanvas.width;
+              baseCanvas.height = flipCanvas.height;
+              bctx.clearRect(0, 0, baseCanvas.width, baseCanvas.height);
+              bctx.drawImage(flipCanvas, 0, 0);
+            }
+            renderedPageRef.current = next;
+            renderedUrlRef.current = currentUrl;
+            flipCanvas.style.visibility = "hidden";
+            anim.cancel();
+            onPageChange(next);
+          }
+        } finally {
+          flipCanvas.style.visibility = "hidden";
+          flipLockRef.current = false;
+          setAnimatingTurn(false);
+        }
+        return;
+      }
 
       setAnimatingTurn(true);
       soundFX.playPageTurn();
@@ -924,7 +1030,7 @@ export function PdfInspector({
         startFlip();
       }
     },
-    [numPages, page, leftPage, isSpreadMode, debouncedZoom, animatingTurn, renderPageToCanvas, finalizeTurn]
+    [numPages, page, leftPage, isSpreadMode, debouncedZoom, animatingTurn, paperId, pdfUrlOverride, onPageChange, renderPageToCanvas, finalizeTurn]
   );
 
   // Keyboard ArrowLeft / ArrowRight turn pages when not typing in an input/textarea
@@ -1194,7 +1300,7 @@ export function PdfInspector({
     <aside
       ref={asideRef}
       data-pdf-pane-anchor="true"
-      className="flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] backdrop-blur-xl"
+      className="flex h-full w-full flex-col border-l border-slate-900/[0.08] bg-white/75 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#090910]/88 dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] dark:backdrop-blur-2xl"
     >
       {/* Opened PDF Tabs Strip */}
       {openTabs.length > 0 && (
@@ -1583,30 +1689,28 @@ export function PdfInspector({
               className="pointer-events-none absolute top-0 block rounded-lg bg-white shadow-xl"
             />
 
-            {/* Left Page (or single page when collapsed) */}
+            {/* Left Page (steady baseCanvas in single-page mode, with dedicated flipCanvas overlay) */}
             <div
               style={{
                 width: displayW,
                 height: displayH,
+                perspective: "1400px",
                 transformOrigin: isSpreadMode && rightPage !== null ? "right center" : "left center",
                 transform:
                   isSpreadMode && rightPage !== null
                     ? !peelingForward && absCurl > 0.01
                       ? `rotateY(${curlProgress * 170}deg)`
                       : "none"
-                    : absCurl > 0.005
-                      ? `rotateY(${singleTurnDeg.toFixed(2)}deg)`
-                      : "none",
-                opacity: loadingDoc || pageDims.w === 0 ? 0 : singleTurnOpacity,
+                    : "none",
                 transition:
                   dragRef.current.active || snapInstant
                     ? "none"
                     : isSpreadMode
                       ? "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)"
-                      : "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out",
+                      : "none",
                 backfaceVisibility: "hidden",
               }}
-              className={`relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
+              className={`relative shrink-0 overflow-visible rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
                 loadingDoc || pageDims.w === 0 ? "pointer-events-none absolute opacity-0" : ""
               }`}
             >
@@ -1616,7 +1720,20 @@ export function PdfInspector({
                   width: displayW ?? "auto",
                   height: displayH ?? "auto",
                 }}
-                className="block bg-white"
+                className="block rounded-lg bg-white"
+              />
+
+              {/* Dedicated zero-flash single-page flip overlay */}
+              <canvas
+                ref={flipCanvasRef}
+                style={{
+                  width: displayW ?? "auto",
+                  height: displayH ?? "auto",
+                  visibility: "hidden",
+                  transformOrigin: "left center",
+                  backfaceVisibility: "hidden",
+                }}
+                className="pointer-events-none absolute inset-0 z-30 block rounded-lg bg-white shadow-2xl"
               />
 
               {isSpreadMode && rightPage !== null && (

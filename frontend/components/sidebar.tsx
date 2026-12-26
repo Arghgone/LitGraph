@@ -194,7 +194,7 @@ export function LitgraphSidebar({
         setOpen={lockedOpen ? () => {} : setOpen}
         animate
       >
-        <SidebarBody className="!h-full !justify-between overflow-x-hidden border-r border-[var(--border-subtle)] !bg-[var(--bg-surface)] !px-2.5 !py-3 backdrop-blur-xl">
+        <SidebarBody className="!h-full !justify-between overflow-x-hidden border-r border-slate-900/[0.08] !bg-white/75 !px-2.5 !py-3 backdrop-blur-xl dark:border-white/[0.08] dark:!bg-[#090910]/88 dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] dark:backdrop-blur-2xl">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
             {effectiveOpen ? (
               <>

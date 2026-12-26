@@ -22,15 +22,15 @@
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #000000;
-  --bg-surface: rgba(6, 12, 10, 0.66);
-  --bg-elevated: rgba(10, 18, 15, 0.86);
-  --bg-subtle: rgba(255, 255, 255, 0.06);
-  --border-subtle: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --bg-canvas: #06060b;
+  --bg-surface: rgba(9, 9, 16, 0.88);
+  --bg-elevated: rgba(12, 12, 20, 0.90);
+  --bg-subtle: rgba(255, 255, 255, 0.055);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #f4f7f5;
-  --text-secondary: rgba(235, 245, 240, 0.86);
-  --text-muted: rgba(205, 224, 214, 0.68);
+  --text-secondary: rgba(235, 240, 246, 0.86);
+  --text-muted: rgba(196, 202, 218, 0.66);
 }
 
 @layer base {

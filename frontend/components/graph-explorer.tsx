@@ -44,6 +44,11 @@ export function GraphExplorer({
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
   const hoveredIdRef = useRef<string | null>(null);
+  const survivorSetRef = useRef<Set<string>>(new Set());
+  survivorSetRef.current = new Set(activeSurvivors.map((s) => s.paper_id.toLowerCase()));
+  const assemblyStartRef = useRef<number>(0);
+  const assemblyDoneRef = useRef<boolean>(false);
+  const lastDataKeyRef = useRef<string>("");
 
   const nodesRef = useRef<SimNode[]>([]);
   const camRef = useRef({ x: 0, y: 0, zoom: 1 });
@@ -81,13 +86,23 @@ export function GraphExplorer({
     requestDrawRef.current();
   }, []);
 
+  const dataKey = graph
+    ? `${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.source}>${e.target}`).join(",")}`
+    : "";
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !graph) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const survivorSet = new Set(activeSurvivors.map((s) => s.paper_id.toLowerCase()));
+    if (lastDataKeyRef.current !== dataKey) {
+      lastDataKeyRef.current = dataKey;
+      assemblyStartRef.current = performance.now();
+      assemblyDoneRef.current = false;
+    } else if (assemblyStartRef.current === 0) {
+      assemblyStartRef.current = performance.now();
+    }
 
     // Initialize simulation nodes around golden spiral with generous spacing
     const simNodes: SimNode[] = graph.nodes.map((n, i) => {
@@ -213,7 +228,6 @@ export function GraphExplorer({
     let raf = 0;
     let lastDraw = 0;
     let pageVisible = !document.hidden;
-    const startTs = performance.now();
     const MIN_FRAME_MS = 1000 / 24;
     const ASSEMBLY_MS = 600;
     const maxDist = Math.max(
@@ -286,7 +300,7 @@ export function GraphExplorer({
         const isHovered = n.id === hov;
         const isSurvivor =
           isPaper &&
-          survivorSet.has((n.raw.paper_id ?? n.raw.label).toLowerCase());
+          survivorSetRef.current.has((n.raw.paper_id ?? n.raw.label).toLowerCase());
 
         // Static soft luminous ring for active retrieval survivors (no pulse)
         if (isSurvivor) {
@@ -346,8 +360,13 @@ export function GraphExplorer({
     const step = (now: number) => {
       raf = 0;
       if (!pageVisible) return;
-      const elapsedMs = now - startTs;
-      const assembling = elapsedMs < ASSEMBLY_MS + 160;
+      const elapsedMs = assemblyDoneRef.current
+        ? ASSEMBLY_MS + 1000
+        : now - assemblyStartRef.current;
+      if (!assemblyDoneRef.current && elapsedMs >= ASSEMBLY_MS + 160) {
+        assemblyDoneRef.current = true;
+      }
+      const assembling = !assemblyDoneRef.current;
       // Full 60 FPS during assembly, then calm 24 FPS zero-G float
       if (!assembling && lastDraw !== 0 && now - lastDraw < MIN_FRAME_MS) {
         raf = requestAnimationFrame(step);
@@ -355,7 +374,7 @@ export function GraphExplorer({
       }
       lastDraw = now;
 
-      const t = elapsedMs / 1000;
+      const t = (now - assemblyStartRef.current) / 1000;
       const sel = selectedIdRef.current;
       const hov = hoveredIdRef.current;
       const neighbors = sel ? adj.get(sel) ?? new Set<string>() : null;
@@ -422,7 +441,7 @@ export function GraphExplorer({
       requestDrawRef.current = () => {};
       reheatRef.current = () => {};
     };
-  }, [graph, activeSurvivors, fitGraphView]);
+  }, [dataKey, fitGraphView]);
 
   useEffect(() => {
     requestDrawRef.current();
@@ -510,20 +529,20 @@ export function GraphExplorer({
             hoveredIdRef.current = hit?.id ?? null;
             if (prevHover !== hoveredIdRef.current) {
               requestDrawRef.current();
-            }
-            if (hit && graph) {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const deg = graph.edges.filter(
-                (edge) => edge.source === hit.id || edge.target === hit.id
-              ).length;
-              setHoveredInfo({
-                node: hit.raw,
-                x: e.clientX - rect.left,
-                y: e.clientY - rect.top,
-                deg,
-              });
-            } else {
-              setHoveredInfo(null);
+              if (hit && graph) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const deg = graph.edges.filter(
+                  (edge) => edge.source === hit.id || edge.target === hit.id
+                ).length;
+                setHoveredInfo({
+                  node: hit.raw,
+                  x: e.clientX - rect.left,
+                  y: e.clientY - rect.top,
+                  deg,
+                });
+              } else {
+                setHoveredInfo(null);
+              }
             }
             return;
           }
