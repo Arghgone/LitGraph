@@ -1387,7 +1387,7 @@ export function ChatPanel({
                   className="space-y-1.5 transition-opacity duration-300"
                   style={{ opacity: preloaderCovering ? 0 : 1 }}
                 >
-                  <h1 className="font-serif text-3xl font-normal tracking-[-0.02em] text-[var(--text-primary)]">
+                  <h1 className="max-w-full break-words px-4 text-center font-serif text-3xl font-normal tracking-[-0.02em] text-[var(--text-primary)]">
                     {greeting.headline}
                   </h1>
                   <p className="mx-auto max-w-md text-[13px] font-light leading-relaxed text-[var(--text-secondary)]">

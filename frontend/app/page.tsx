@@ -344,13 +344,28 @@ export default function LitgraphWorkbench() {
     refreshGraph();
   }, [refreshAll, refreshGraph]);
 
-  // Fast cold-boot poll until FastAPI responds
+  // Fast cold-boot poll every 400ms during splash until FastAPI responds so Workspaces Home is pre-connected
   useEffect(() => {
     if (backendReady) return;
-    const iv = setInterval(() => {
-      refreshAll();
-    }, 700);
-    return () => clearInterval(iv);
+    let cancelled = false;
+    const poll = () => {
+      if (cancelled) return;
+      getHealth().catch(() => {});
+      listWorkspaces()
+        .then((res) => {
+          if (cancelled || !res) return;
+          setWorkspaces(res.workspaces);
+          setActiveWorkspace(res.active);
+        })
+        .catch(() => {});
+      void refreshAll();
+    };
+    poll();
+    const iv = setInterval(poll, 400);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+    };
   }, [backendReady, refreshAll]);
 
   // Clear lifted wakingLlm once the engine reports online
@@ -364,18 +379,14 @@ export default function LitgraphWorkbench() {
     await refreshAll();
   }, [refreshAll]);
 
-  // Hydrate persistent chat threads whenever activeWorkspace changes
+  // Hydrate persistent chat threads whenever activeWorkspace changes, always starting on a fresh welcome chat
   useEffect(() => {
     const loaded = loadWorkspaceThreads(activeWorkspace);
     setThreads(loaded);
     setFindings(loadWorkspaceFindings(activeWorkspace));
-    if (loaded.length > 0) {
-      setActiveThreadId(loaded[0].id);
-      setMessages(loaded[0].messages);
-    } else {
-      setActiveThreadId(null);
-      setMessages([]);
-    }
+    setActiveThreadId(null);
+    setMessages([]);
+    setDraftQuote(null);
   }, [activeWorkspace]);
 
   // Auto-save active thread whenever streaming completes or user updates messages (skip in Incognito)
@@ -998,7 +1009,9 @@ export default function LitgraphWorkbench() {
     setOpeningWorkspaceId(id);
     try {
       await switchWorkspace(id);
+      setActiveThreadId(null);
       setMessages([]);
+      setDraftQuote(null);
       setPdfTarget(null);
       setPdfOpen(false);
       setPdfExpanded(false);
@@ -1322,7 +1335,7 @@ export default function LitgraphWorkbench() {
   const activeWsName =
     workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
   const activeThreadObj = threads.find((t) => t.id === activeThreadId) ?? null;
-  const rightPanelExpanded = rightPinned || rightHoverOpen || pdfExpanded;
+  const rightPanelExpanded = rightPinned || pdfExpanded;
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-transparent">
@@ -1903,37 +1916,17 @@ export default function LitgraphWorkbench() {
               onStartLlm={handleWakeLlm}
             />
 
-            {/* Right Sidebar: fixed 44px rail in flow + absolute overlay hover-peek (zero reflow!) */}
+            {/* Right Sidebar: true normal flex-flow resizing pane (no hover overlap) */}
             <div
-              onMouseEnter={() => {
-                if (!rightPinned) setRightHoverOpen(true);
-              }}
-              onMouseLeave={() => {
-                if (!rightPinned) setRightHoverOpen(false);
-              }}
               className={
                 pdfExpanded
                   ? "absolute inset-0 z-40 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
                   : rightPinned
-                    ? "lg-glass-panel relative flex h-full w-[49%] min-w-[520px] max-w-[860px] shrink-0 flex-col overflow-hidden border-l transition-[width] duration-200"
-                    : "relative h-full w-[44px] shrink-0"
+                    ? "lg-glass-panel relative flex h-full w-[48%] min-w-[460px] max-w-[820px] shrink-0 flex-col overflow-hidden border-l transition-[width] duration-300 ease-out"
+                    : "lg-glass-panel relative flex h-full w-[44px] shrink-0 flex-col items-center gap-2 overflow-hidden border-l py-3 transition-[width] duration-300 ease-out"
               }
             >
-              <div
-                onPointerDownCapture={() => {
-                  if (rightHoverOpen && !rightPinned) setRightPinned(true);
-                }}
-                onWheelCapture={() => {
-                  if (rightHoverOpen && !rightPinned) setRightPinned(true);
-                }}
-                className={
-                  pdfExpanded || rightPinned
-                    ? "flex h-full w-full flex-col overflow-hidden"
-                    : rightHoverOpen
-                      ? "lg-glass-panel absolute bottom-0 right-0 top-0 z-40 flex h-full w-[360px] flex-col overflow-hidden border-l shadow-2xl"
-                      : "lg-glass-panel flex h-full w-[44px] flex-col items-center gap-2 border-l py-3"
-                }
-              >
+              <div className={rightPanelExpanded ? "flex h-full w-full flex-col overflow-hidden" : "flex flex-col items-center gap-2"}>
               {!rightPanelExpanded ? (
                 <>
                   <button

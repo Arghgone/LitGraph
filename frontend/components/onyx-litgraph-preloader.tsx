@@ -818,27 +818,32 @@ export function OnyxLitgraphPreloader({
     }
   }, [phase, beginHandoff]);
 
+  const onActivate = React.useCallback(() => {
+    if (phase === "load") {
+      // Smoothly advance into unify at normal unhurried pacing so tiles combine into the orb
+      soundFX.playOrbUnify();
+      setPhase("unify");
+    } else if (phase === "unify") {
+      // Let convergence complete naturally without rushing or snapping
+      return;
+    } else if (phase === "reveal") {
+      beginHandoff();
+    }
+  }, [phase, beginHandoff]);
+
   React.useEffect(() => {
     if (phase === "done") return;
     const IGNORED_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Tab"]);
     const onKey = (e: KeyboardEvent) => {
       if (IGNORED_KEYS.has(e.key)) return;
       e.preventDefault();
-      if (phase !== "handoff") {
-        beginHandoff();
-      }
+      onActivate();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, beginHandoff]);
+  }, [phase, onActivate]);
 
   if (phase === "done") return null;
-
-  const onActivate = () => {
-    if (phase === "load") rushRef.current = true;
-    else if (phase === "unify") setPhase("reveal");
-    else if (phase === "reveal") beginHandoff();
-  };
 
   const orbScale =
     phase === "load"

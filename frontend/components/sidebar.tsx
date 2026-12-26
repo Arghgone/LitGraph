@@ -11,6 +11,8 @@ import {
   Loader2,
   MessageSquare,
   MoreVertical,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Pin,
   PinOff,
@@ -84,6 +86,7 @@ export function LitgraphSidebar({
   open,
   setOpen,
   pinned,
+  setPinned,
   corpus,
   activePaperId,
   profileName = "",
@@ -128,17 +131,20 @@ export function LitgraphSidebar({
     const onDocDown = (e: MouseEvent) => {
       if (!wrapperRef.current) return;
       if (!wrapperRef.current.contains(e.target as Node)) {
-        setEngaged(false);
         setOpenMenuId(null);
-        if (!pinned) setOpen(false);
       }
     };
     document.addEventListener("pointerdown", onDocDown);
     return () => document.removeEventListener("pointerdown", onDocDown);
-  }, [pinned, setOpen]);
+  }, []);
 
-  const lockedOpen = pinned || engaged || openMenuId !== null;
-  const effectiveOpen = lockedOpen ? true : open;
+  const effectiveOpen = Boolean(pinned || open);
+  const toggleSidebar = () => {
+    const next = !effectiveOpen;
+    setPinned(next);
+    setOpen(next);
+    setEngaged(false);
+  };
 
   const filteredThreads = useMemo(() => {
     const q = chatSearch.trim().toLowerCase();
@@ -178,40 +184,45 @@ export function LitgraphSidebar({
   };
 
   const focusSearch = () => {
-    setEngaged(true);
+    setPinned(true);
     setOpen(true);
+    setEngaged(true);
     setTimeout(() => {
       searchInputRef.current?.focus();
-    }, 120);
+    }, 180);
   };
 
   return (
     <div
       ref={wrapperRef}
-      onPointerDownCapture={() => setEngaged(true)}
-      onFocusCapture={() => setEngaged(true)}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => {
-        if (!lockedOpen) setOpen(false);
-      }}
-      className="relative h-full w-12 shrink-0"
+      className={`relative h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-out ${
+        effectiveOpen ? "w-[272px]" : "w-12"
+      }`}
     >
-      <div
-        className={`transition-[width] duration-200 ease-out ${
-          effectiveOpen
-            ? "absolute bottom-0 left-0 top-0 z-40 w-[272px] shadow-2xl"
-            : "relative h-full w-12"
-        }`}
-      >
+      <div className="h-full w-full">
       <AceternitySidebar
         open={effectiveOpen}
-        setOpen={lockedOpen ? () => {} : setOpen}
+        setOpen={setOpen}
         animate={false}
       >
         <SidebarBody className="lg-glass-panel !h-full !w-full !justify-between overflow-x-hidden border-r !px-2.5 !py-3">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
             {effectiveOpen ? (
               <>
+                <div className="flex items-center justify-between px-1">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+                    Library
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleSidebar}
+                    title="Collapse sidebar"
+                    aria-label="Collapse sidebar"
+                    className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  >
+                    <PanelLeftClose className="h-4 w-4" />
+                  </button>
+                </div>
                 {/* Scrollable Middle: Chats + Corpus + Exported PDFs (when non-empty) */}
                 <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
                   {/* Chat History */}
@@ -670,7 +681,16 @@ export function LitgraphSidebar({
                 </div>
               </>
             ) : (
-              <div className="flex flex-col items-center gap-3 pt-2 text-[var(--text-muted)]">
+              <div className="flex flex-col items-center gap-3 pt-1 text-[var(--text-muted)]">
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  title="Expand sidebar"
+                  aria-label="Expand sidebar"
+                  className="cursor-pointer rounded-lg p-2 hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                </button>
                 <button
                   type="button"
                   onClick={focusSearch}
