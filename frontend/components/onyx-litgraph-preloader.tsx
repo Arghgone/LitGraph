@@ -18,6 +18,7 @@ export interface OnyxLitgraphPreloaderProps {
   forceOpen?: boolean;
   onComplete?: () => void;
   onPhaseChange?: (phase: PreloaderPhase) => void;
+  onHandoffStart?: () => void;
   minOrbitMs?: number;
   dissolveInPlace?: boolean;
   className?: string;
@@ -322,6 +323,10 @@ const OGP_CSS = `
   top: 48%;
   z-index: 6;
   pointer-events: none;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  outline: none;
   transform: translate(calc(-50% + var(--orb-dx)), calc(-50% + var(--orb-dy))) scale(var(--orb-scale));
   opacity: var(--orb-opacity);
   transition:
@@ -464,17 +469,17 @@ const OGP_CSS = `
   transform: translateX(-50%);
   white-space: nowrap;
   pointer-events: none;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 9999px;
   font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
-  color: rgba(255, 248, 240, 0.95);
-  background: rgba(28, 16, 44, 0.72);
-  border: 1px solid rgba(255, 210, 175, 0.28);
-  backdrop-filter: blur(6px);
-  opacity: calc(0.42 + var(--ogp-lit) * 0.58);
-  box-shadow: 0 0 calc(var(--ogp-lit) * 14px) rgba(255, 134, 78, calc(var(--ogp-lit) * 0.35));
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: rgba(248, 247, 255, 0.96);
+  background: rgba(8, 10, 24, 0.78);
+  border: 1px solid rgba(255, 224, 180, 0.28);
+  backdrop-filter: blur(8px);
+  opacity: calc(0.48 + var(--ogp-lit) * 0.52);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   transition: opacity 220ms ease, box-shadow 320ms ease;
   animation: ogp-rack 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   animation-delay: calc(80ms + var(--i) * 115ms);
@@ -574,6 +579,7 @@ export function OnyxLitgraphPreloader({
   forceOpen = false,
   onComplete,
   onPhaseChange,
+  onHandoffStart,
   minOrbitMs = 2150,
   dissolveInPlace = false,
   className = "",
@@ -598,6 +604,8 @@ export function OnyxLitgraphPreloader({
   onCompleteRef.current = onComplete;
   const onPhaseRef = React.useRef(onPhaseChange);
   onPhaseRef.current = onPhaseChange;
+  const onHandoffStartRef = React.useRef(onHandoffStart);
+  onHandoffStartRef.current = onHandoffStart;
 
   React.useEffect(() => {
     onPhaseRef.current?.(phase);
@@ -743,6 +751,7 @@ export function OnyxLitgraphPreloader({
       setOrbDissolve(true);
     }
     setPhase("handoff");
+    onHandoffStartRef.current?.();
   }, [dissolveInPlace]);
 
   React.useEffect(() => {

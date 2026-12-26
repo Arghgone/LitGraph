@@ -610,18 +610,19 @@ export function ChatPanel({
     const el = orbAnchorRef.current;
     if (!from || !el || hideOrb) return;
     orbFromRectRef.current = null;
+    el.style.transformOrigin = "center center";
     const to = el.getBoundingClientRect();
     if (to.width < 4 || from.width < 4) return;
-    const dx = from.left + from.width * 0.5 - (to.left + to.width * 0.5);
-    const dy = from.top + from.height * 0.5 - (to.top + to.height * 0.5);
-    const s = Math.max(0.2, Math.min(3.5, from.width / to.width));
-    if (Math.hypot(dx, dy) < 2 && Math.abs(s - 1) < 0.02) return;
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    const scale = Math.max(0.2, Math.min(3.5, from.width / to.width));
+    if (Math.hypot(dx, dy) < 2 && Math.abs(scale - 1) < 0.02) return;
     const anim = el.animate(
       [
-        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${s})` },
+        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})` },
         { transform: "translate3d(0, 0, 0) scale(1)" },
       ],
-      { duration: 640, easing: "cubic-bezier(0.42, 0, 0.2, 1)" }
+      { duration: 600, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" }
     );
     return () => anim.cancel();
   }, [hideOrb, orbFromRectRef, messages.length]);
@@ -1304,8 +1305,8 @@ export function ChatPanel({
                   ref={orbAnchorRef}
                   data-orb-anchor="chat"
                   data-workbench-hero-orb="true"
-                  style={{ opacity: hideOrb ? 0 : 1 }}
-                  className="flex h-[144px] w-[144px] items-center justify-center will-change-transform"
+                  style={{ width: 144, height: 144, transformOrigin: "center center", opacity: hideOrb ? 0 : 1 }}
+                  className="relative inline-flex shrink-0 items-center justify-center will-change-transform"
                 >
                   {showHeroOrb && <ThermalOrb size={144} active={isStreaming} />}
                 </div>
@@ -1521,8 +1522,8 @@ export function ChatPanel({
                         <div
                           ref={orbAnchorRef}
                           data-orb-anchor="chat"
-                          style={{ opacity: hideOrb ? 0 : 1 }}
-                          className="flex h-[56px] w-[56px] items-center justify-center will-change-transform"
+                          style={{ width: 56, height: 56, transformOrigin: "center center", opacity: hideOrb ? 0 : 1 }}
+                          className="relative inline-flex shrink-0 items-center justify-center will-change-transform"
                         >
                           <ThermalOrb size={56} active={Boolean(m.isStreaming)} />
                         </div>

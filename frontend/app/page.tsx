@@ -972,6 +972,7 @@ export default function LitgraphWorkbench() {
   );
 
   const handleSwitchWorkspace = async (id: string) => {
+    setNoticeBanner(null);
     try {
       await switchWorkspace(id);
       setMessages([]);
@@ -986,11 +987,22 @@ export default function LitgraphWorkbench() {
   };
 
   const handleCreateWorkspace = async (name: string) => {
+    if (!backendReady) {
+      setNoticeBanner("Starting local engine — try again in a moment");
+      setTimeout(() => setNoticeBanner((cur) => (cur?.startsWith("Starting local engine") ? null : cur)), 2500);
+      return;
+    }
     if (creatingWorkspace) return;
     setCreatingWorkspace(true);
     setNoticeBanner(`Creating workspace “${name}”…`);
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await createWorkspace(name, "", true);
+      await Promise.race([
+        createWorkspace(name, "", true),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Timed out after 12s")), 12000);
+        }),
+      ]);
       setMessages([]);
       setOpenPdfTabs([]);
       setPdfTarget(null);
@@ -1001,11 +1013,17 @@ export default function LitgraphWorkbench() {
       setDraftQuote(null);
       await refreshAll();
       await refreshGraph();
-      setNoticeBanner(null);
-    } catch {
-      setNoticeBanner("Could not create workspace.");
-      setTimeout(() => setNoticeBanner(null), 2600);
+      setNoticeBanner("Workspace ready");
+      setTimeout(() => setNoticeBanner((cur) => (cur === "Workspace ready" ? null : cur)), 2500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not create workspace";
+      setNoticeBanner(`Failed to create workspace: ${msg}`);
+      setTimeout(
+        () => setNoticeBanner((cur) => (cur?.startsWith("Failed to create workspace") ? null : cur)),
+        2500
+      );
     } finally {
+      if (timer) clearTimeout(timer);
       setCreatingWorkspace(false);
     }
   };
@@ -1228,9 +1246,18 @@ export default function LitgraphWorkbench() {
         progress={bootProgress}
         forceOpen={replayBoot}
         onPhaseChange={setBootPhase}
+        onHandoffStart={() => setBootPhase("handoff")}
         onComplete={() => setReplayBoot(false)}
       />
 
+      {/* App Chrome Wrapper: invisible during preloader orbit/unify/reveal so zero UI bleeds behind launcher */}
+      <div
+        className={`relative flex min-h-0 flex-1 flex-col ${
+          bootPhase === "handoff" || bootPhase === "done"
+            ? "opacity-100 transition-opacity duration-500 ease-out"
+            : "pointer-events-none select-none opacity-0"
+        }`}
+      >
       {/* Minimal Floating Top Bar */}
       <header className="lg-glass-panel relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
         {/* Left: Brand serif Home button + active workspace badge */}
@@ -1523,6 +1550,7 @@ export default function LitgraphWorkbench() {
               workspaces={workspaces}
               activeWorkspace={activeWorkspace}
               profileName={profileName}
+              backendReady={backendReady}
               creatingWorkspace={creatingWorkspace}
               hideOrb={bootPhase !== "done"}
               orbFromRectRef={orbFromRectRef}
@@ -1916,6 +1944,9 @@ export default function LitgraphWorkbench() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      </div>
+      {/* End App Chrome Wrapper */}
 
       <BalloonArcheryIngest
         ingest={ingestTelemetry}

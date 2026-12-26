@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Atom,
@@ -46,6 +46,7 @@ export interface WorkspacesHomeProps {
   workspaces: WorkspaceInfo[];
   activeWorkspace: string;
   profileName: string;
+  backendReady?: boolean;
   creatingWorkspace?: boolean;
   hideOrb?: boolean;
   orbFromRectRef?: React.MutableRefObject<DOMRect | null>;
@@ -59,6 +60,7 @@ export function WorkspacesHome({
   workspaces,
   activeWorkspace,
   profileName,
+  backendReady = true,
   creatingWorkspace = false,
   hideOrb = false,
   orbFromRectRef,
@@ -67,33 +69,48 @@ export function WorkspacesHome({
   onCreateWorkspace,
   onDeleteWorkspace,
 }: WorkspacesHomeProps) {
-  const [editingProfile, setEditingProfile] = useState(!profileName.trim());
+  const [hydrated, setHydrated] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [nameDraft, setNameDraft] = useState(profileName);
   const [creatingWs, setCreatingWs] = useState(false);
   const [wsDraft, setWsDraft] = useState("");
   const [submittingWs, setSubmittingWs] = useState(false);
   const orbAnchorRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    setNameDraft(profileName);
+    if (profileName.trim()) {
+      setEditingProfile(false);
+    }
+  }, [profileName]);
+
   useLayoutEffect(() => {
     const from = orbFromRectRef?.current;
     const el = orbAnchorRef.current;
     if (!from || !el || hideOrb) return;
     orbFromRectRef.current = null;
+    el.style.transformOrigin = "center center";
     const to = el.getBoundingClientRect();
     if (to.width < 4 || from.width < 4) return;
-    const dx = from.left + from.width * 0.5 - (to.left + to.width * 0.5);
-    const dy = from.top + from.height * 0.5 - (to.top + to.height * 0.5);
-    const s = Math.max(0.2, Math.min(3.5, from.width / to.width));
-    if (Math.hypot(dx, dy) < 2 && Math.abs(s - 1) < 0.02) return;
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    const scale = Math.max(0.2, Math.min(3.5, from.width / to.width));
+    if (Math.hypot(dx, dy) < 2 && Math.abs(scale - 1) < 0.02) return;
     const anim = el.animate(
       [
-        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${s})` },
+        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})` },
         { transform: "translate3d(0, 0, 0) scale(1)" },
       ],
-      { duration: 640, easing: "cubic-bezier(0.42, 0, 0.2, 1)" }
+      { duration: 600, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" }
     );
     return () => anim.cancel();
   }, [hideOrb, orbFromRectRef]);
+
+  const showProfileInput = editingProfile || (hydrated && !profileName.trim());
 
   const threadCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -136,8 +153,8 @@ export function WorkspacesHome({
           <div
             ref={orbAnchorRef}
             data-orb-anchor="home"
-            style={{ opacity: hideOrb ? 0 : 1 }}
-            className="flex h-[96px] w-[96px] items-center justify-center will-change-transform"
+            style={{ width: 96, height: 96, transformOrigin: "center center", opacity: hideOrb ? 0 : 1 }}
+            className="relative inline-flex shrink-0 items-center justify-center will-change-transform"
           >
             <ThermalOrb size={96} active={false} />
           </div>
@@ -155,7 +172,7 @@ export function WorkspacesHome({
               {initial ?? <User className="h-5 w-5 text-[#cedffc]" />}
             </div>
 
-            {editingProfile ? (
+            {showProfileInput ? (
               <form onSubmit={commitProfile} className="flex flex-wrap items-center gap-2">
                 <input
                   autoFocus={!profileName.trim()}
@@ -203,12 +220,27 @@ export function WorkspacesHome({
           </div>
 
           <div className="font-mono text-xs text-[var(--text-muted)]">
-            {workspaces.length} workspace{workspaces.length === 1 ? "" : "s"}
+            {backendReady
+              ? `${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`
+              : "Connecting…"}
           </div>
         </motion.div>
 
         {/* Workspaces Grid */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {!backendReady && workspaces.length === 0 &&
+            [0, 1, 2].map((i) => (
+              <div
+                key={`ws-skel-${i}`}
+                className="lg-glass-card flex min-h-[148px] flex-col justify-between rounded-2xl p-5"
+              >
+                <div className="h-9 w-9 animate-pulse rounded-xl bg-white/10" />
+                <div className="mt-4 space-y-2">
+                  <div className="h-4 w-2/3 animate-pulse rounded bg-white/12" />
+                  <div className="h-3 w-1/2 animate-pulse rounded bg-white/8" />
+                </div>
+              </div>
+            ))}
           {workspaces.map((ws, idx) => {
             const Icon = iconForWorkspace(ws.id);
             const isActive = ws.id === activeWorkspace;
@@ -281,11 +313,28 @@ export function WorkspacesHome({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
             onClick={() => {
+              if (!backendReady) return;
               if (!creatingWs) setCreatingWs(true);
             }}
-            className="flex min-h-[148px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 p-5 text-center transition-colors hover:border-[#949cfe]/60 hover:bg-[var(--bg-subtle)]"
+            className={`flex min-h-[148px] flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/40 p-5 text-center transition-colors ${
+              backendReady
+                ? "cursor-pointer hover:border-[#949cfe]/60 hover:bg-[var(--bg-subtle)]"
+                : "cursor-not-allowed opacity-60"
+            }`}
           >
-            {creatingWs ? (
+            {!backendReady ? (
+              <>
+                <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 text-[#949cfe]">
+                  <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                </div>
+                <div className="text-sm font-medium text-[var(--text-primary)]">
+                  New Workspace
+                </div>
+                <div className="mt-0.5 text-xs font-light text-[var(--text-muted)]">
+                  Connecting to local library…
+                </div>
+              </>
+            ) : creatingWs ? (
               <form
                 onSubmit={commitCreateWorkspace}
                 onClick={(e) => e.stopPropagation()}
