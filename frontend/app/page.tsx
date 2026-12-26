@@ -60,7 +60,7 @@ import type {
 } from "@/lib/ui-types";
 
 import { OnyxLitgraphPreloader, type PreloaderPhase } from "@/components/onyx-litgraph-preloader";
-import { ThermalOrb } from "@/components/thermal-orb";
+import { LitgraphBrandMark } from "@/components/thermal-orb";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
 import { StagedFigurineShelf } from "@/components/staged-figurine-shelf";
@@ -909,9 +909,9 @@ export default function LitgraphWorkbench() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
             <div data-workbench-brand-orb="true">
-              <ThermalOrb size={30} active={isStreaming || ingestTelemetry.active} />
+              <LitgraphBrandMark size={26} />
             </div>
-            <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            <span className="font-serif text-sm font-medium tracking-tight text-[var(--text-primary)]">
               LitGraph
             </span>
           </div>

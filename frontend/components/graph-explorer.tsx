@@ -45,6 +45,8 @@ export function GraphExplorer({
   const nodesRef = useRef<SimNode[]>([]);
   const camRef = useRef({ x: 0, y: 0, zoom: 1 });
   const viewportRef = useRef({ w: 800, h: 600 });
+  const requestDrawRef = useRef<() => void>(() => {});
+  const reheatRef = useRef<(energy?: number) => void>(() => {});
   const dragRef = useRef<{
     mode: "none" | "pan" | "node";
     node: SimNode | null;
@@ -73,6 +75,7 @@ export function GraphExplorer({
     const cx = (minX + maxX) * 0.5;
     const cy = (minY + maxY) * 0.5;
     camRef.current = { x: -cx * zoom, y: -cy * zoom, zoom };
+    requestDrawRef.current();
   }, []);
 
   useEffect(() => {
@@ -134,109 +137,25 @@ export function GraphExplorer({
 
     let raf = 0;
     let tickCount = 0;
+    let alpha = 1.0;
     let didAutoFit = false;
-    const t0 = performance.now();
+    const MAX_STEP = 14;
+    const KE_EPSILON = 0.08;
+    const MAX_TICKS = 160;
 
-    const step = (now: number) => {
-      const t = (now - t0) / 1000;
-      tickCount += 1;
+    const draw = () => {
       const sel = selectedIdRef.current;
       const hov = hoveredIdRef.current;
-      const neighbors = sel ? adj.get(sel) ?? new Set<string>() : null;
 
-      // Force simulation (stronger repulsion + label-clearance collision)
-      for (let i = 0; i < simNodes.length; i++) {
-        const a = simNodes[i];
-        if (!a.pinned) {
-          a.vx -= a.x * 0.00075;
-          a.vy -= a.y * 0.00075;
-        }
-        for (let j = i + 1; j < simNodes.length; j++) {
-          const b = simNodes[j];
-          let dx = b.x - a.x;
-          let dy = b.y - a.y;
-          const d2 = dx * dx + dy * dy + 36;
-          const dist = Math.sqrt(d2);
-          const rep = 3800 / d2;
-          dx /= dist;
-          dy /= dist;
-          if (!a.pinned) {
-            a.vx -= dx * rep;
-            a.vy -= dy * rep;
-          }
-          if (!b.pinned) {
-            b.vx += dx * rep;
-            b.vy += dy * rep;
-          }
-          // Label-clearance collision push
-          const minSep =
-            a.raw.type === "paper" && b.raw.type === "paper"
-              ? 128
-              : a.raw.type === "paper" || b.raw.type === "paper"
-                ? 76
-                : 52;
-          if (dist < minSep) {
-            const push = (minSep - dist) * 0.028;
-            if (!a.pinned) {
-              a.vx -= dx * push;
-              a.vy -= dy * push;
-            }
-            if (!b.pinned) {
-              b.vx += dx * push;
-              b.vy += dy * push;
-            }
-          }
-        }
-      }
-
-      for (const e of edges) {
-        const dx = e.b.x - e.a.x;
-        const dy = e.b.y - e.a.y;
-        const dist = Math.max(1, Math.hypot(dx, dy));
-        const targetLen = e.raw.type === "CITES_PAPER" ? 210 : 165;
-        const force = (dist - targetLen) * 0.011;
-        const fx = (dx / dist) * force;
-        const fy = (dy / dist) * force;
-        if (!e.a.pinned) {
-          e.a.vx += fx;
-          e.a.vy += fy;
-        }
-        if (!e.b.pinned) {
-          e.b.vx -= fx;
-          e.b.vy -= fy;
-        }
-      }
-
-      for (const n of simNodes) {
-        if (!n.pinned) {
-          n.vx *= 0.85;
-          n.vy *= 0.85;
-          n.x += n.vx;
-          n.y += n.vy;
-        }
-        if (!sel) n.targetZ = n.raw.type === "paper" ? 0.92 : n.id === hov ? 0.95 : 0.62;
-        else if (n.id === sel || n.id === hov) n.targetZ = 1.0;
-        else if (neighbors?.has(n.id)) n.targetZ = 0.9;
-        else n.targetZ = 0.24;
-        n.z += (n.targetZ - n.z) * 0.12;
-      }
-
-      if (!didAutoFit && tickCount === 75) {
-        didAutoFit = true;
-        fitGraphView();
-      }
-
-      // Draw
       ctx.clearRect(0, 0, W, H);
       ctx.save();
       ctx.translate(W * 0.5 + camRef.current.x, H * 0.5 + camRef.current.y);
       ctx.scale(camRef.current.zoom, camRef.current.zoom);
 
-      // Edges + directional thermal CITES particle streams
+      // Edges
       for (let ei = 0; ei < edges.length; ei++) {
         const e = edges[ei];
-        const focused =
-          !sel || e.a.id === sel || e.b.id === sel;
+        const focused = !sel || e.a.id === sel || e.b.id === sel;
         const isCite = e.raw.type === "CITES_PAPER" || e.raw.type === "CITES_REF";
 
         ctx.strokeStyle = isCite
@@ -254,19 +173,6 @@ export function GraphExplorer({
         ctx.moveTo(e.a.x, e.a.y);
         ctx.quadraticCurveTo(mx, my, e.b.x, e.b.y);
         ctx.stroke();
-
-        // Flowing luminous indigo directional particle along CITES edges
-        if (isCite && focused) {
-          const speed = sel ? 0.58 : 0.32;
-          const u = (t * speed + ei * 0.23) % 1;
-          const inv = 1 - u;
-          const px = inv * inv * e.a.x + 2 * inv * u * mx + u * u * e.b.x;
-          const py = inv * inv * e.a.y + 2 * inv * u * my + u * u * e.b.y;
-          ctx.fillStyle = u > 0.65 ? "#f1f0ff" : u > 0.32 ? "#cedffc" : "#949cfe";
-          ctx.beginPath();
-          ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
       }
 
       // Draw nodes back-to-front by z-depth
@@ -274,25 +180,24 @@ export function GraphExplorer({
       for (const n of sorted) {
         const scale = 0.62 + n.z * 0.52;
         const r = n.radius * scale;
-        const alpha = 0.2 + n.z * 0.8;
+        const nodeAlpha = 0.2 + n.z * 0.8;
         const isPaper = n.raw.type === "paper";
         const isHovered = n.id === hov;
         const isSurvivor =
           isPaper &&
           survivorSet.has((n.raw.paper_id ?? n.raw.label).toLowerCase());
 
-        // Live retrieval survivor pulsing orbital halo
+        // Static soft luminous ring for active retrieval survivors (no pulse)
         if (isSurvivor) {
-          const pulseR = r + 7 + Math.sin(t * 4) * 2.5;
-          ctx.strokeStyle = "rgba(241, 240, 255, 0.78)";
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = "rgba(241, 240, 255, 0.72)";
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.arc(n.x, n.y, pulseR, 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, r + 6.5, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.strokeStyle = "rgba(148, 156, 254, 0.42)";
-          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = "rgba(148, 156, 254, 0.30)";
+          ctx.lineWidth = 3.5;
           ctx.beginPath();
-          ctx.arc(n.x, n.y, pulseR + 3, 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, r + 9.5, 0, Math.PI * 2);
           ctx.stroke();
         }
 
@@ -308,7 +213,7 @@ export function GraphExplorer({
           grad.addColorStop(1, "rgba(30, 34, 58, 0.75)");
         }
 
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = nodeAlpha;
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
@@ -324,8 +229,8 @@ export function GraphExplorer({
         if (isPaper || isHovered || n.id === sel) {
           const label = (n.raw.label || n.id).replace(/\.pdf$/i, "");
           const short = label.length > 26 ? `${label.slice(0, 24)}…` : label;
-          ctx.font = `${isPaper ? 500 : 400} ${isPaper ? 11 : 10}px Inter, system-ui, sans-serif`;
-          ctx.fillStyle = `rgba(241, 240, 255, ${(alpha * 0.94).toFixed(2)})`;
+          ctx.font = `${isPaper ? 500 : 400} ${isPaper ? 11 : 10}px Manrope, system-ui, sans-serif`;
+          ctx.fillStyle = `rgba(241, 240, 255, ${(nodeAlpha * 0.94).toFixed(2)})`;
           ctx.textAlign = "center";
           ctx.fillText(short, n.x, n.y + r + 14);
         }
@@ -333,15 +238,174 @@ export function GraphExplorer({
       }
 
       ctx.restore();
-      raf = requestAnimationFrame(step);
     };
 
-    raf = requestAnimationFrame(step);
+    const step = () => {
+      raf = 0;
+      const sel = selectedIdRef.current;
+      const hov = hoveredIdRef.current;
+      const neighbors = sel ? adj.get(sel) ?? new Set<string>() : null;
+      const draggingNode = dragRef.current.mode === "node";
+
+      let physicsActive = alpha > 0 || draggingNode;
+      let totalKE = 0;
+
+      if (physicsActive) {
+        tickCount += 1;
+        const energy = draggingNode ? Math.max(alpha, 0.25) : alpha;
+
+        // Force simulation (repulsion + label-clearance collision)
+        for (let i = 0; i < simNodes.length; i++) {
+          const a = simNodes[i];
+          if (!a.pinned) {
+            a.vx -= a.x * 0.00075 * energy;
+            a.vy -= a.y * 0.00075 * energy;
+          }
+          for (let j = i + 1; j < simNodes.length; j++) {
+            const b = simNodes[j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            const d2 = dx * dx + dy * dy + 36;
+            const dist = Math.sqrt(d2);
+            const rep = (3800 / d2) * energy;
+            dx /= dist;
+            dy /= dist;
+            if (!a.pinned) {
+              a.vx -= dx * rep;
+              a.vy -= dy * rep;
+            }
+            if (!b.pinned) {
+              b.vx += dx * rep;
+              b.vy += dy * rep;
+            }
+            const minSep =
+              a.raw.type === "paper" && b.raw.type === "paper"
+                ? 128
+                : a.raw.type === "paper" || b.raw.type === "paper"
+                  ? 76
+                  : 52;
+            if (dist < minSep) {
+              const push = (minSep - dist) * 0.028 * energy;
+              if (!a.pinned) {
+                a.vx -= dx * push;
+                a.vy -= dy * push;
+              }
+              if (!b.pinned) {
+                b.vx += dx * push;
+                b.vy += dy * push;
+              }
+            }
+          }
+        }
+
+        for (const e of edges) {
+          const dx = e.b.x - e.a.x;
+          const dy = e.b.y - e.a.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          const targetLen = e.raw.type === "CITES_PAPER" ? 210 : 165;
+          const force = (dist - targetLen) * 0.011 * energy;
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+          if (!e.a.pinned) {
+            e.a.vx += fx;
+            e.a.vy += fy;
+          }
+          if (!e.b.pinned) {
+            e.b.vx -= fx;
+            e.b.vy -= fy;
+          }
+        }
+
+        for (const n of simNodes) {
+          if (!n.pinned) {
+            n.vx *= 0.82;
+            n.vy *= 0.82;
+            const speed = Math.hypot(n.vx, n.vy);
+            if (speed > MAX_STEP) {
+              const scale = MAX_STEP / speed;
+              n.vx *= scale;
+              n.vy *= scale;
+            }
+            n.x += n.vx;
+            n.y += n.vy;
+            totalKE += n.vx * n.vx + n.vy * n.vy;
+          } else {
+            n.vx = 0;
+            n.vy = 0;
+          }
+        }
+
+        if (!draggingNode) {
+          alpha *= 0.968;
+          if (alpha < 0.006 || tickCount >= MAX_TICKS || (tickCount > 12 && totalKE < KE_EPSILON)) {
+            alpha = 0;
+            physicsActive = false;
+            for (const n of simNodes) {
+              n.vx = 0;
+              n.vy = 0;
+            }
+          }
+        }
+
+        if (!didAutoFit && (tickCount === 75 || alpha === 0)) {
+          didAutoFit = true;
+          fitGraphView();
+        }
+      }
+
+      // Smooth z-depth convergence for focus/hover transitions
+      let zMoving = false;
+      for (const n of simNodes) {
+        if (!sel) n.targetZ = n.raw.type === "paper" ? 0.92 : n.id === hov ? 0.95 : 0.62;
+        else if (n.id === sel || n.id === hov) n.targetZ = 1.0;
+        else if (neighbors?.has(n.id)) n.targetZ = 0.9;
+        else n.targetZ = 0.24;
+        const diff = n.targetZ - n.z;
+        if (Math.abs(diff) > 0.005) {
+          n.z += diff * 0.16;
+          zMoving = true;
+        } else {
+          n.z = n.targetZ;
+        }
+      }
+
+      draw();
+
+      if (physicsActive || zMoving) {
+        raf = requestAnimationFrame(step);
+      }
+    };
+
+    const scheduleStep = () => {
+      if (!raf) raf = requestAnimationFrame(step);
+    };
+
+    requestDrawRef.current = scheduleStep;
+    reheatRef.current = (energy = 0.45) => {
+      alpha = Math.max(alpha, energy);
+      tickCount = Math.min(tickCount, MAX_TICKS - 60);
+      scheduleStep();
+    };
+
+    const onResize = () => {
+      resize();
+      draw();
+    };
+    window.removeEventListener("resize", resize);
+    window.addEventListener("resize", onResize);
+
+    scheduleStep();
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", onResize);
+      requestDrawRef.current = () => {};
+      reheatRef.current = () => {};
     };
-  }, [graph, activeSurvivors]);
+  }, [graph, activeSurvivors, fitGraphView]);
+
+  useEffect(() => {
+    requestDrawRef.current();
+  }, [selectedId]);
 
   const screenToWorld = (clientX: number, clientY: number) => {
     const r = canvasRef.current?.getBoundingClientRect();
@@ -421,7 +485,11 @@ export function GraphExplorer({
           if (d.mode === "none") {
             const w = screenToWorld(e.clientX, e.clientY);
             const hit = hitTest(w.x, w.y);
+            const prevHover = hoveredIdRef.current;
             hoveredIdRef.current = hit?.id ?? null;
+            if (prevHover !== hoveredIdRef.current) {
+              requestDrawRef.current();
+            }
             if (hit && graph) {
               const rect = e.currentTarget.getBoundingClientRect();
               const deg = graph.edges.filter(
@@ -446,11 +514,13 @@ export function GraphExplorer({
             const w = screenToWorld(e.clientX, e.clientY);
             d.node.x = w.x;
             d.node.y = w.y;
+            reheatRef.current(0.42);
           } else if (d.mode === "pan") {
             camRef.current.x += dx;
             camRef.current.y += dy;
             d.startX = e.clientX;
             d.startY = e.clientY;
+            requestDrawRef.current();
           }
         }}
         onPointerUp={(e) => {
@@ -458,6 +528,7 @@ export function GraphExplorer({
           if (d.mode === "node" && d.node) {
             d.node.pinned = false;
             if (!d.moved) setSelectedId(d.node.id);
+            else reheatRef.current(0.28);
           } else if (d.mode === "pan" && !d.moved) {
             setSelectedId(null);
           }
@@ -472,9 +543,13 @@ export function GraphExplorer({
           e.preventDefault();
           const factor = e.deltaY < 0 ? 1.1 : 0.91;
           camRef.current.zoom = Math.max(0.35, Math.min(2.6, camRef.current.zoom * factor));
+          requestDrawRef.current();
         }}
         onPointerLeave={() => {
-          hoveredIdRef.current = null;
+          if (hoveredIdRef.current !== null) {
+            hoveredIdRef.current = null;
+            requestDrawRef.current();
+          }
           setHoveredInfo(null);
         }}
         className="h-full w-full cursor-grab active:cursor-grabbing"

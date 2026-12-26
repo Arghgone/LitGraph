@@ -284,7 +284,7 @@ const MemoizedAssistantMarkdown = React.memo(
     );
 
     return (
-      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-[14.5px] prose-p:leading-[1.74] prose-p:text-[var(--text-primary)] prose-li:text-[14.5px] prose-li:leading-[1.68] prose-headings:font-semibold prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-[13px]">
+      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-[14.5px] prose-p:leading-[1.74] prose-p:text-[var(--text-primary)] prose-li:text-[14.5px] prose-li:leading-[1.68] prose-headings:font-serif prose-headings:font-medium prose-headings:tracking-[-0.01em] prose-headings:text-[var(--text-primary)] prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-black/40 prose-table:text-[13px]">
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS}
@@ -820,7 +820,7 @@ export function ChatPanel({
                   className="space-y-1.5 transition-opacity duration-300"
                   style={{ opacity: preloaderCovering ? 0 : 1 }}
                 >
-                  <h1 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
+                  <h1 className="font-serif text-2xl font-normal tracking-[-0.015em] text-[var(--text-primary)]">
                     LitGraph Workbench
                   </h1>
                   <p className="mx-auto max-w-md text-[13px] leading-relaxed text-[var(--text-secondary)]">
@@ -987,6 +987,8 @@ export function ChatPanel({
                   }
                 }
 
+                const isLatestAssistant = idx === lastAssistantIdx;
+
                 return (
                   <motion.div
                     key={m.id}
@@ -998,151 +1000,165 @@ export function ChatPanel({
                       trueAbstain ? "guardrail-abstain-rim px-4 py-3.5" : ""
                     }`}
                   >
-                    {/* Minimal clean status indicator ONLY while waiting for first token (no LOCAL/minigraph clutter) */}
-                    {m.isStreaming && !m.content && (
-                      <div className="mb-2 flex items-center gap-2.5 text-[13px] text-[var(--text-secondary)]">
-                        <ThermalOrb size={20} active />
-                        <span>Searching loaded papers…</span>
+                    <div className="flex items-start gap-3">
+                      <div className="flex w-[58px] shrink-0 justify-center pt-0.5">
+                        {isLatestAssistant ? (
+                          <ThermalOrb size={58} active={Boolean(m.isStreaming)} />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="mt-2 h-2 w-2 rounded-full bg-[#6366f1]/70"
+                          />
+                        )}
                       </div>
-                    )}
 
-                    {!m.isStreaming && (
-                      <GuardrailBanner
-                        abstain={trueAbstain ? m.telemetry?.abstain : undefined}
-                        lowConfidence={effectiveLowConf}
-                      />
-                    )}
+                      <div className="min-w-0 flex-1">
+                        {/* Minimal clean status indicator ONLY while waiting for first token */}
+                        {m.isStreaming && !m.content && (
+                          <div className="flex min-h-[58px] items-center text-[13px] text-[var(--text-secondary)]">
+                            <span>Searching loaded papers…</span>
+                          </div>
+                        )}
 
-                    {m.content && (
-                      <div data-assistant-prose="true">
-                        <MemoizedAssistantMarkdown
-                          content={m.content}
-                          isStreaming={Boolean(m.isStreaming)}
-                          records={m.records}
-                          activePdfPaperId={activePdfPaperId}
-                          activePdfPage={activePdfPage}
-                          onCitationClick={onCitationClick}
-                        />
-                      </div>
-                    )}
+                        {!m.isStreaming && (
+                          <GuardrailBanner
+                            abstain={trueAbstain ? m.telemetry?.abstain : undefined}
+                            lowConfidence={effectiveLowConf}
+                          />
+                        )}
 
-                    {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions) */}
-                    {!m.isStreaming && !trueAbstain && (pdfSources.length > 0 || hasGraphContext) && (
-                      <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
-                        <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
-                          <span className="flex items-center gap-1.5">
-                            <BookOpen className="h-3.5 w-3.5 text-[#949cfe]" />
-                            <span>Sources ({pdfSources.length})</span>
-                          </span>
-                          {hasGraphContext && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] normal-case text-[#cedffc]">
-                              <Network className="h-3 w-3" /> Graph linked
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {pdfSources.slice(0, 8).map((rec) => {
-                            const pid = cleanPaperFilename(rec.paper_id);
-                            const openNow = isSourceOpen(pid, rec.page_no);
-                            return (
-                              <button
-                                key={`${rec.cid}-${rec.page_no}`}
-                                type="button"
-                                onClick={(e) =>
-                                  onCitationClick(
-                                    pid,
-                                    rec.page_no,
-                                    e.currentTarget.getBoundingClientRect(),
-                                    rec.text.slice(0, 160),
-                                    rec
-                                  )
-                                }
-                                className={`inline-flex max-w-[290px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left font-mono text-xs transition-colors ${
-                                  openNow
-                                    ? "border-[#949cfe]/85 bg-[#4949fe]/22 text-white shadow-[0_0_12px_rgba(73,73,254,0.28)]"
-                                    : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:border-[#949cfe]/65 hover:text-[var(--text-primary)]"
-                                }`}
-                                title={
-                                  rec.section
-                                    ? `${pid} · p.${rec.page_no} · ${rec.section}`
-                                    : `${pid} · p.${rec.page_no}`
-                                }
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                    openNow ? "bg-white" : "bg-[#949cfe]"
-                                  }`}
-                                />
-                                <span className="truncate">{pid.replace(/\.pdf$/i, "")}</span>
-                                <span className="shrink-0 text-[#cedffc]">p.{rec.page_no}</span>
-                                {rec.section && (
-                                  <span className="hidden truncate text-[var(--text-muted)] sm:inline">
-                                    · {rec.section}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                        {m.content && (
+                          <div data-assistant-prose="true">
+                            <MemoizedAssistantMarkdown
+                              content={m.content}
+                              isStreaming={Boolean(m.isStreaming)}
+                              records={m.records}
+                              activePdfPaperId={activePdfPaperId}
+                              activePdfPage={activePdfPage}
+                              onCitationClick={onCitationClick}
+                            />
+                          </div>
+                        )}
 
-                    {!m.isStreaming && m.content && (
-                      <div className="mt-3 flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(m)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                        >
-                          {copiedId === m.id ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" /> Copy
-                            </>
-                          )}
-                        </button>
+                        {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions) */}
+                        {!m.isStreaming && !trueAbstain && (pdfSources.length > 0 || hasGraphContext) && (
+                          <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+                            <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
+                              <span className="flex items-center gap-1.5">
+                                <BookOpen className="h-3.5 w-3.5 text-[#949cfe]" />
+                                <span>Sources ({pdfSources.length})</span>
+                              </span>
+                              {hasGraphContext && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] normal-case text-[#cedffc]">
+                                  <Network className="h-3 w-3" /> Graph linked
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {pdfSources.slice(0, 8).map((rec) => {
+                                const pid = cleanPaperFilename(rec.paper_id);
+                                const openNow = isSourceOpen(pid, rec.page_no);
+                                return (
+                                  <button
+                                    key={`${rec.cid}-${rec.page_no}`}
+                                    type="button"
+                                    onClick={(e) =>
+                                      onCitationClick(
+                                        pid,
+                                        rec.page_no,
+                                        e.currentTarget.getBoundingClientRect(),
+                                        rec.text.slice(0, 160),
+                                        rec
+                                      )
+                                    }
+                                    className={`inline-flex max-w-[290px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left font-mono text-xs transition-colors ${
+                                      openNow
+                                        ? "border-[#949cfe]/85 bg-[#4949fe]/22 text-white shadow-[0_0_12px_rgba(73,73,254,0.28)]"
+                                        : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:border-[#949cfe]/65 hover:text-[var(--text-primary)]"
+                                    }`}
+                                    title={
+                                      rec.section
+                                        ? `${pid} · p.${rec.page_no} · ${rec.section}`
+                                        : `${pid} · p.${rec.page_no}`
+                                    }
+                                  >
+                                    <span
+                                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                        openNow ? "bg-white" : "bg-[#949cfe]"
+                                      }`}
+                                    />
+                                    <span className="truncate">{pid.replace(/\.pdf$/i, "")}</span>
+                                    <span className="shrink-0 text-[#cedffc]">p.{rec.page_no}</span>
+                                    {rec.section && (
+                                      <span className="hidden truncate text-[var(--text-muted)] sm:inline">
+                                        · {rec.section}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => handleAuditDownload(m, idx)}
-                          disabled={auditingId === m.id}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:text-[var(--text-primary)] disabled:opacity-40"
-                        >
-                          <FileCheck2 className="h-3.5 w-3.5" />
-                          {auditingId === m.id ? "Exporting…" : "Audit .md"}
-                        </button>
-                      </div>
-                    )}
-
-                    {idx === lastAssistantIdx &&
-                      !m.isStreaming &&
-                      !trueAbstain &&
-                      m.followups &&
-                      m.followups.length > 0 && (
-                        <div className="mt-3.5 flex flex-wrap gap-2">
-                          {m.followups.map((q, fi) => (
-                            <motion.button
-                              key={`${m.id}-fu-${fi}`}
+                        {!m.isStreaming && m.content && (
+                          <div className="mt-3 flex items-center gap-2">
+                            <button
                               type="button"
-                              initial={{ opacity: 0, y: 6 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{
-                                duration: 0.28,
-                                delay: fi * 0.07,
-                                ease: [0.22, 1, 0.36, 1],
-                              }}
-                              onClick={() => launchPrompt(q)}
-                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-left text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                              onClick={() => handleCopy(m)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                             >
-                              <Sparkles className="h-3 w-3 shrink-0 text-[#949cfe]" />
-                              <span>{q}</span>
-                            </motion.button>
-                          ))}
-                        </div>
-                      )}
+                              {copiedId === m.id ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" /> Copy
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleAuditDownload(m, idx)}
+                              disabled={auditingId === m.id}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:text-[var(--text-primary)] disabled:opacity-40"
+                            >
+                              <FileCheck2 className="h-3.5 w-3.5" />
+                              {auditingId === m.id ? "Exporting…" : "Audit .md"}
+                            </button>
+                          </div>
+                        )}
+
+                        {isLatestAssistant &&
+                          !m.isStreaming &&
+                          !trueAbstain &&
+                          m.followups &&
+                          m.followups.length > 0 && (
+                            <div className="mt-3.5 flex flex-wrap gap-2">
+                              {m.followups.map((q, fi) => (
+                                <motion.button
+                                  key={`${m.id}-fu-${fi}`}
+                                  type="button"
+                                  initial={{ opacity: 0, y: 6 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  transition={{
+                                    duration: 0.28,
+                                    delay: fi * 0.07,
+                                    ease: [0.22, 1, 0.36, 1],
+                                  }}
+                                  onClick={() => launchPrompt(q)}
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-left text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                                >
+                                  <Sparkles className="h-3 w-3 shrink-0 text-[#949cfe]" />
+                                  <span>{q}</span>
+                                </motion.button>
+                              ))}
+                            </div>
+                          )}
+                      </div>
+                    </div>
                   </motion.div>
                 );
               });

@@ -10,6 +10,8 @@ export interface OrbLoaderProps extends React.HTMLAttributes<HTMLDivElement> {
   size?: number
   /** Playback speed. 1 = one heat cycle every 3 s, one shape cycle every 12 s. */
   speed?: number
+  /** Target frame rate cap for shader redraws. */
+  fps?: number
   /** Accessible label announced to screen readers. */
   label?: string
 }
@@ -127,7 +129,7 @@ float radius(float th) {
   return R * uScale * r;
 }
 
-const int N = 64;
+const int N = 32;
 const float TAU = 6.2831853;
 
 float shapeDist(vec2 p, float sc) {
@@ -201,6 +203,7 @@ function compile(gl: WebGLRenderingContext, type: number, src: string) {
 export function OrbLoader({
   size = 160,
   speed = 1,
+  fps = 30,
   label = "Loading",
   className,
   style,
@@ -208,6 +211,10 @@ export function OrbLoader({
 }: OrbLoaderProps) {
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const [fallback, setFallback] = React.useState(false)
+  const speedRef = React.useRef(speed)
+  speedRef.current = speed
+  const fpsRef = React.useRef(fps)
+  fpsRef.current = fps
 
   React.useEffect(() => {
     const canvas = canvasRef.current
@@ -251,7 +258,7 @@ export function OrbLoader({
     gl.uniform1i(gl.getUniformLocation(prog, "uLut"), 0)
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25)
     const px = Math.round(size * dpr)
     canvas.width = px
     canvas.height = px
@@ -259,35 +266,76 @@ export function OrbLoader({
 
     let raf = 0
     let visible = true
-    const start = performance.now()
+    let pageVisible = !document.hidden
+    let simTime = 0
+    let lastNow = performance.now()
+    let lastDraw = 0
+
+    const canAnimate = () => visible && pageVisible
+    const schedule = () => {
+      if (canAnimate() && !raf) raf = requestAnimationFrame(frame)
+    }
+
     const io = new IntersectionObserver(([e]) => {
       visible = e.isIntersecting
-      if (visible && !raf) raf = requestAnimationFrame(frame)
+      if (canAnimate()) {
+        lastNow = performance.now()
+        schedule()
+      } else if (raf) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      }
     })
     io.observe(canvas)
 
-    function frame(now: number) {
-      raf = 0
-      const t = ((now - start) / 1000) * Math.max(speed, 0.01) * (reduce ? 0.3 : 1)
-      const s = shapeAt(t)
+    const onVisibilityChange = () => {
+      pageVisible = !document.hidden
+      if (canAnimate()) {
+        lastNow = performance.now()
+        schedule()
+      } else if (raf) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+
+    function drawFrame(now: number) {
+      const dt = Math.min(0.1, Math.max(0, (now - lastNow) / 1000))
+      lastNow = now
+      simTime += dt * Math.max(speedRef.current, 0.01) * (reduce ? 0.3 : 1)
+      const s = shapeAt(simTime)
       gl!.uniform2f(uRes, px, px)
-      gl!.uniform1f(uTime, t)
-      gl!.uniform1f(uHeat, t / 3)
+      gl!.uniform1f(uTime, simTime)
+      gl!.uniform1f(uHeat, simTime / 3)
       gl!.uniform4f(uShape, s.n, s.rot, s.lobe, s.wob)
       gl!.uniform1f(uScale, s.s)
       gl!.drawArrays(gl!.TRIANGLES, 0, 3)
-      if (visible) raf = requestAnimationFrame(frame)
+      lastDraw = now
     }
-    raf = requestAnimationFrame(frame)
+
+    function frame(now: number) {
+      raf = 0
+      if (!canAnimate()) return
+      const minInterval = 1000 / Math.max(fpsRef.current, 1)
+      if (lastDraw === 0 || now - lastDraw >= minInterval) {
+        drawFrame(now)
+      }
+      if (canAnimate()) raf = requestAnimationFrame(frame)
+    }
+
+    drawFrame(performance.now())
+    schedule()
 
     return () => {
       cancelAnimationFrame(raf)
       io.disconnect()
+      document.removeEventListener("visibilitychange", onVisibilityChange)
       gl.deleteProgram(prog)
       gl.deleteBuffer(buf)
       gl.deleteTexture(tex)
     }
-  }, [size, speed])
+  }, [size])
 
   return (
     <div
