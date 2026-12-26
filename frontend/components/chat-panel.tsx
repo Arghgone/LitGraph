@@ -96,17 +96,6 @@ function formatSourcePaperLabel(rawId: string): string {
   return clean.length > 18 ? `${clean.slice(0, 17)}…` : clean;
 }
 
-interface SpeechRecLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
 function useLiveVoiceDictation(
   onCommit: (spoken: string) => void,
   disabled: boolean,
@@ -127,6 +116,8 @@ function useLiveVoiceDictation(
   }, []);
 
   const recorderRef = useRef<OfflineRecorderHandle | null>(null);
+  const finalAbortRef = useRef<AbortController | null>(null);
+  const stoppingVoiceRef = useRef(false);
   const latestPartialRef = useRef("");
   const onCommitRef = useRef(onCommit);
   onCommitRef.current = onCommit;
@@ -137,59 +128,94 @@ function useLiveVoiceDictation(
     setSupported(Boolean(navigator.mediaDevices?.getUserMedia));
     return () => {
       if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+      finalAbortRef.current?.abort();
       recorderRef.current?.cancel();
       recorderRef.current = null;
     };
   }, []);
 
-  const stop = useCallback(async (discard = false) => {
-    const rec = recorderRef.current;
-    recorderRef.current = null;
-    setListening(false);
+  const forceExitThinking = useCallback((commitPartial: boolean) => {
+    finalAbortRef.current?.abort();
+    finalAbortRef.current = null;
+    if (recorderRef.current) {
+      recorderRef.current.cancel();
+      recorderRef.current = null;
+    }
+    const partial = latestPartialRef.current.trim();
+    if (commitPartial && partial) {
+      onCommitRef.current(partial);
+      setErrorMsg(null);
+    }
+    stoppingVoiceRef.current = false;
+    latestPartialRef.current = "";
     audioLevelRef.current = 0;
-    if (!rec) {
-      setThinking(false);
-      return;
-    }
+    setTranscript("");
+    setListening(false);
+    setThinking(false);
+  }, []);
+
+  const stop = useCallback(async (discard = false) => {
     if (discard) {
-      rec.cancel();
-      latestPartialRef.current = "";
-      setTranscript("");
-      setThinking(false);
+      forceExitThinking(false);
       return;
     }
-    const fallbackPartial = latestPartialRef.current.trim();
+    if (stoppingVoiceRef.current) return;
+    stoppingVoiceRef.current = true;
+    setListening(false);
     setThinking(true);
-    if (!fallbackPartial) setTranscript("");
+    const abortCtrl = new AbortController();
+    finalAbortRef.current = abortCtrl;
     try {
-      const { wav, durationSec, peak } = await rec.stop();
-      let finalText = "";
-      if (wav.size > 44) {
-        const res = await transcribeAudioOffline(wav, {
-          model: sttModelRef.current,
-          partial: false,
-        });
-        finalText = (res.text ?? "").trim();
+      const rec = recorderRef.current;
+      recorderRef.current = null;
+      audioLevelRef.current = 0;
+
+      let finalText = latestPartialRef.current.trim();
+      let durationSec = 0;
+      let peak = 0;
+
+      if (rec) {
+        const stopped = await rec.stop();
+        durationSec = stopped.durationSec;
+        peak = stopped.peak;
+        if (stopped.wav.size > 44 && durationSec >= 0.15) {
+          try {
+            const res = await transcribeAudioOffline(stopped.wav, {
+              model: sttModelRef.current,
+              partial: false,
+              signal: abortCtrl.signal,
+            });
+            if (!abortCtrl.signal.aborted && !res?.skipped && res?.text?.trim()) {
+              finalText = res.text.trim();
+            }
+          } catch (err) {
+            if (!abortCtrl.signal.aborted) {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.error("[LitGraph STT final]", msg);
+              if (!finalText) showTransientError(`Offline STT failed: ${msg}`);
+            }
+          }
+        }
       }
-      const chosen = finalText || fallbackPartial;
-      if (chosen) {
-        onCommitRef.current(chosen);
-      } else {
+
+      if (finalText) {
+        onCommitRef.current(finalText);
+        setErrorMsg(null);
+      } else if (!abortCtrl.signal.aborted) {
         showTransientError(
           peak < 0.0005 || durationSec < 0.15
-            ? "No mic audio detected — select your microphone in Settings → Voice"
+            ? "No mic audio detected — check Settings → Voice → Microphone"
             : "Could not hear clear speech — try speaking closer to the mic"
         );
       }
-    } catch {
-      if (fallbackPartial) onCommitRef.current(fallbackPartial);
-      else showTransientError("Transcription error — check Settings → Voice");
     } finally {
+      if (finalAbortRef.current === abortCtrl) finalAbortRef.current = null;
+      stoppingVoiceRef.current = false;
       latestPartialRef.current = "";
       setTranscript("");
       setThinking(false);
     }
-  }, [showTransientError]);
+  }, [forceExitThinking, showTransientError]);
 
   const start = useCallback(async () => {
     if (disabled || listening || thinking) return;
@@ -219,7 +245,8 @@ function useLiveVoiceDictation(
             partial: true,
             signal,
           });
-          const txt = (res.text ?? "").trim();
+          if (res?.skipped) return;
+          const txt = (res?.text ?? "").trim();
           if (!signal.aborted && txt) {
             setErrorMsg(null);
             latestPartialRef.current = txt;
@@ -237,11 +264,22 @@ function useLiveVoiceDictation(
   }, [disabled, listening, thinking, showTransientError]);
 
   const toggle = useCallback(() => {
-    if (listening) void stop(false);
+    if (thinking) forceExitThinking(true);
+    else if (listening) void stop(false);
     else void start();
-  }, [listening, start, stop]);
+  }, [thinking, listening, forceExitThinking, start, stop]);
 
-  return { supported, listening, thinking, transcript, audioLevelRef, errorMsg, toggle, stop };
+  return {
+    supported,
+    listening,
+    thinking,
+    transcript,
+    audioLevelRef,
+    errorMsg,
+    toggle,
+    stop,
+    forceExitThinking,
+  };
 }
 
 interface MemoizedAssistantMarkdownProps {
@@ -1022,9 +1060,11 @@ export function ChatPanel({
     return () => window.removeEventListener("keydown", onShortcut, true);
   }, [composerDisabled, voice.supported, voice.listening, voice.toggle]);
 
-  // Capture-phase Enter listener while dictating offline: Enter stops & transcribes (2nd Enter sends); Escape cancels
+  // Capture-phase Enter/Escape listener during BOTH listening AND thinking (never trap the user!)
   const stopVoiceRef = useRef(() => {});
   const cancelVoiceRef = useRef(() => {});
+  const acceptThinkingRef = useRef(() => {});
+  const cancelThinkingRef = useRef(() => {});
   stopVoiceRef.current = () => {
     void voice.stop(false).then(() => {
       requestAnimationFrame(() => {
@@ -1041,9 +1081,24 @@ export function ChatPanel({
       requestAnimationFrame(() => textareaRef.current?.focus());
     });
   };
+  acceptThinkingRef.current = () => {
+    voice.forceExitThinking(true);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    });
+  };
+  cancelThinkingRef.current = () => {
+    voice.forceExitThinking(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
 
   useEffect(() => {
-    if (!voice.listening) return;
+    if (!voice.listening && !voice.thinking) return;
+    const isThinking = voice.thinking;
     const onWinKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         return; // Handled by global toggle above
@@ -1051,18 +1106,20 @@ export function ChatPanel({
       if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        stopVoiceRef.current();
+        if (isThinking) acceptThinkingRef.current();
+        else stopVoiceRef.current();
         return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        cancelVoiceRef.current();
+        if (isThinking) cancelThinkingRef.current();
+        else cancelVoiceRef.current();
       }
     };
     window.addEventListener("keydown", onWinKey, { capture: true });
     return () => window.removeEventListener("keydown", onWinKey, { capture: true });
-  }, [voice.listening]);
+  }, [voice.listening, voice.thinking]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionQuery !== null && mentionMatches.length > 0) {

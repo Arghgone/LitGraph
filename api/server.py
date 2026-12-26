@@ -2084,9 +2084,17 @@ async def api_voice_transcribe(
     if not data:
         raise HTTPException(status_code=400, detail="Empty audio upload")
     try:
-        return await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
+        result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
+        return {
+            "text": result.get("text", ""),
+            "model": result.get("model", ""),
+            "elapsed_ms": result.get("elapsed_ms", 0),
+            "skipped": bool(result.get("skipped", False)),
+            "peak": result.get("peak", 0.0),
+            "duration_s": result.get("duration_s", 0.0),
+        }
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}") from exc
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/api/voice/speak")

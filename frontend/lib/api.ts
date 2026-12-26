@@ -659,7 +659,14 @@ export async function transcribeAudioOffline(
   optsOrModel?:
     | string
     | { model?: string; partial?: boolean; signal?: AbortSignal }
-): Promise<{ text: string; model: string; elapsed_ms: number; peak?: number; duration_s?: number }> {
+): Promise<{
+  text: string;
+  model: string;
+  elapsed_ms: number;
+  skipped?: boolean;
+  peak?: number;
+  duration_s?: number;
+}> {
   const opts =
     typeof optsOrModel === "string"
       ? { model: optsOrModel, partial: false }
@@ -670,16 +677,31 @@ export async function transcribeAudioOffline(
     fd.append("model", opts.model);
   }
   fd.append("partial", opts.partial ? "true" : "false");
-  const res = await fetch(`${getApiBase()}/api/voice/transcribe`, {
-    method: "POST",
-    body: fd,
-    signal: opts.signal,
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => res.statusText);
-    throw new Error(`${res.status} ${res.statusText}: ${detail}`);
+
+  const timeoutMs = opts.partial ? 4500 : 8000;
+  const ctrl = new AbortController();
+  const onExternalAbort = () => ctrl.abort();
+  if (opts.signal) {
+    if (opts.signal.aborted) ctrl.abort();
+    else opts.signal.addEventListener("abort", onExternalAbort, { once: true });
   }
-  return res.json();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${getApiBase()}/api/voice/transcribe`, {
+      method: "POST",
+      body: fd,
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => res.statusText);
+      throw new Error(`${res.status} ${res.statusText}: ${detail}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onExternalAbort);
+  }
 }
 
 export async function synthesizeSpeechOffline(

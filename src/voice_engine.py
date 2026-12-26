@@ -76,30 +76,49 @@ def available_ram_gb() -> float:
     return 4.0
 
 
-def _is_stt_cached(tier: str) -> bool:
+def _find_local_stt_snapshot(tier: str) -> Path | None:
+    """Locate a downloaded local faster-whisper snapshot directory containing model.bin."""
     if not STT_CACHE_DIR.exists():
-        return False
+        return None
     slug = f"faster-whisper-{tier}"
-    return any(slug in p.name for p in STT_CACHE_DIR.iterdir())
+    for entry in STT_CACHE_DIR.iterdir():
+        if not entry.is_dir():
+            continue
+        if slug in entry.name:
+            if (entry / "model.bin").exists():
+                return entry
+            snaps = entry / "snapshots"
+            if snaps.is_dir():
+                for snap in sorted(snaps.iterdir(), reverse=True):
+                    if snap.is_dir() and (snap / "model.bin").exists():
+                        return snap
+    return None
+
+
+def _is_stt_cached(tier: str) -> bool:
+    return _find_local_stt_snapshot(tier) is not None
 
 
 def select_stt_tier(override: str | None = None) -> str:
     """Memory-aware faster-whisper CPU int8 tier selection (prefers cached local tiers for offline speed)."""
     if override and override in {"tiny.en", "base.en", "small.en"}:
+        if _is_stt_cached(override):
+            return override
+        for fb in ("base.en", "tiny.en", "small.en"):
+            if _is_stt_cached(fb):
+                return fb
         return override
     env_override = os.getenv("LITGRAPH_STT_MODEL", "").strip()
     if env_override in {"tiny.en", "base.en", "small.en"}:
         return env_override
 
     avail = available_ram_gb()
-    if avail < 2.0:
+    if avail < 2.0 and _is_stt_cached("tiny.en"):
         return "tiny.en"
-    # Always prefer already-cached base.en for fast live real-time partials (~200-350ms on CPU)
-    if _is_stt_cached("base.en"):
-        return "base.en"
-    if avail >= 8.0 and _is_stt_cached("small.en"):
-        return "small.en"
-    return "base.en"
+    for candidate in ("base.en", "tiny.en", "small.en"):
+        if _is_stt_cached(candidate):
+            return candidate
+    return "tiny.en" if avail < 2.0 else "base.en"
 
 
 def _select_kokoro_files() -> tuple[Path | None, Path | None, str]:
@@ -161,17 +180,18 @@ def _ensure_stt_loaded(model_override: str | None = None) -> tuple[Any, str]:
         _stt_model = None
         gc.collect()
         threads = max(2, min(6, (os.cpu_count() or 4) // 2))
-        cached = _is_stt_cached(tier)
-        try:
+        snap_dir = _find_local_stt_snapshot(tier)
+        if snap_dir is not None:
+            # Direct local path bypasses huggingface_hub completely (zero DNS / zero HTTP)
+            os.environ["HF_HUB_OFFLINE"] = "1"
             _stt_model = WhisperModel(
-                tier,
+                str(snap_dir),
                 device="cpu",
                 compute_type="int8",
                 cpu_threads=threads,
-                download_root=str(STT_CACHE_DIR),
-                local_files_only=cached,
+                local_files_only=True,
             )
-        except Exception:
+        else:
             _stt_model = WhisperModel(
                 tier,
                 device="cpu",
@@ -282,7 +302,23 @@ def transcribe_wav_bytes(
         gain = min(35.0, 0.85 / peak)
         audio = np.clip(audio * gain, -1.0, 1.0).astype(np.float32)
 
-    with _lock:
+    if partial:
+        acquired = _lock.acquire(blocking=False)
+        if not acquired:
+            return {
+                "text": "",
+                "skipped": True,
+                "model": _stt_model_name or select_stt_tier(model_override),
+                "elapsed_ms": 0,
+                "peak": round(peak, 5),
+                "duration_s": round(len(audio) / 16000.0, 2),
+            }
+    else:
+        acquired = _lock.acquire(timeout=8.0)
+        if not acquired:
+            raise TimeoutError("STT engine busy — please try again")
+
+    try:
         _maybe_evict_idle()
         model, tier = _ensure_stt_loaded(model_override)
         _stt_last_used = time.monotonic()
@@ -303,10 +339,13 @@ def transcribe_wav_bytes(
         if len(audio) < 16000 * 1.4 and _HALLUCINATION_RE.match(text):
             text = ""
         _stt_last_used = time.monotonic()
+    finally:
+        _lock.release()
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     return {
         "text": text,
+        "skipped": False,
         "model": tier,
         "elapsed_ms": elapsed_ms,
         "peak": round(peak, 5),
