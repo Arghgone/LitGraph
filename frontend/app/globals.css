@@ -9,28 +9,28 @@
 
 :root {
   color-scheme: light;
-  --bg-canvas: #f5f5fc;
-  --bg-surface: rgba(255, 255, 255, 0.88);
-  --bg-elevated: #ffffff;
-  --bg-subtle: rgba(73, 73, 254, 0.045);
-  --border-subtle: rgba(73, 73, 254, 0.12);
-  --border-strong: rgba(73, 73, 254, 0.22);
-  --text-primary: #0b0a1c;
-  --text-secondary: #373558;
-  --text-muted: #5b597d;
+  --bg-canvas: #ffffff;
+  --bg-surface: rgba(255, 255, 255, 0.72);
+  --bg-elevated: rgba(255, 255, 255, 0.88);
+  --bg-subtle: rgba(73, 73, 254, 0.055);
+  --border-subtle: rgba(73, 73, 254, 0.14);
+  --border-strong: rgba(73, 73, 254, 0.24);
+  --text-primary: #111022;
+  --text-secondary: #2d2b4e;
+  --text-muted: #524f75;
 }
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #050410;
-  --bg-surface: rgba(11, 10, 26, 0.78);
-  --bg-elevated: #0b0a1b;
-  --bg-subtle: rgba(140, 130, 255, 0.055);
-  --border-subtle: rgba(170, 160, 255, 0.11);
-  --border-strong: rgba(190, 185, 255, 0.20);
-  --text-primary: #f1f0ff;
-  --text-secondary: rgba(232, 230, 255, 0.82);
-  --text-muted: rgba(202, 200, 242, 0.66);
+  --bg-canvas: #000000;
+  --bg-surface: rgba(6, 12, 10, 0.66);
+  --bg-elevated: rgba(10, 18, 15, 0.86);
+  --bg-subtle: rgba(255, 255, 255, 0.06);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --text-primary: #f4f7f5;
+  --text-secondary: rgba(235, 245, 240, 0.86);
+  --text-muted: rgba(205, 224, 214, 0.68);
 }
 
 @layer base {
@@ -41,7 +41,7 @@
   }
 
   body {
-    background-color: var(--bg-canvas);
+    background-color: transparent;
     color: var(--text-primary);
     overflow: hidden;
   }
@@ -64,18 +64,14 @@
   }
 }
 
-/* Authentic Louis Studios cosmic indigo atmosphere (zero harsh red wash) */
+/* Shader background passes through cleanly */
 .thermal-canvas {
-  background-color: var(--bg-canvas);
-  background-image:
-    radial-gradient(52% 62% at 22% 48%, rgba(60, 54, 190, 0.22), rgba(60, 54, 190, 0) 70%),
-    radial-gradient(44% 52% at 96% 96%, rgba(120, 88, 220, 0.12), rgba(120, 88, 220, 0) 70%);
+  background-color: transparent;
+  background-image: none;
 }
 
 :root:not(.dark) .thermal-canvas {
-  background-image:
-    radial-gradient(50% 60% at 22% 48%, rgba(73, 73, 254, 0.06), transparent 70%),
-    radial-gradient(42% 52% at 98% 98%, rgba(148, 156, 254, 0.06), transparent 70%);
+  background-image: none;
 }
 
 @keyframes svg-perimeter-beam {

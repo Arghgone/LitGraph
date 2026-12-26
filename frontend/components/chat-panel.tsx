@@ -14,11 +14,7 @@ import { soundFX } from "@/lib/sound";
 import { buildDynamicGreeting } from "@/lib/profile-store";
 import type { ChatMessage } from "@/lib/ui-types";
 import { ThermalOrb } from "@/components/thermal-orb";
-import {
-  CrystallizingWordOverlay,
-  GlyphMoundBelowField,
-  useGlyphVoiceDictation,
-} from "@/components/ui/glyph-mound-voice-input";
+import GlyphMoundVoiceInput from "@/components/ui/glyph-mound-voice-input";
 import { ConversationMinimap } from "@/components/conversation-minimap";
 import {
   CITATION_REGEX,
@@ -84,6 +80,195 @@ const STARTER_CHIPS = [
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex];
+
+interface SpeechRecLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+function useLiveVoiceDictation(
+  onCommit: (spoken: string) => void,
+  disabled: boolean
+) {
+  const [supported, setSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [audioLevel, setAudioLevel] = useState(0);
+
+  const recRef = useRef<SpeechRecLike | null>(null);
+  const finalRef = useRef("");
+  const transcriptRef = useRef("");
+  const commitOnEndRef = useRef(true);
+  const thinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const levelRafRef = useRef(0);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecLike;
+      webkitSpeechRecognition?: new () => SpeechRecLike;
+    };
+    setSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+    return () => {
+      if (thinkingTimerRef.current) clearTimeout(thinkingTimerRef.current);
+      if (levelRafRef.current) cancelAnimationFrame(levelRafRef.current);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      audioCtxRef.current?.close().catch(() => {});
+      try {
+        recRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
+
+  const stopAudioMeter = useCallback(() => {
+    if (levelRafRef.current) {
+      cancelAnimationFrame(levelRafRef.current);
+      levelRafRef.current = 0;
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+    setAudioLevel(0);
+  }, []);
+
+  const startAudioMeter = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const loop = () => {
+        if (!streamRef.current) return;
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        setAudioLevel(Math.min(1, rms * 4.5));
+        levelRafRef.current = requestAnimationFrame(loop);
+      };
+      loop();
+    } catch {
+      /* optional meter */
+    }
+  }, []);
+
+  const stop = useCallback(
+    (discard = false) => {
+      commitOnEndRef.current = !discard;
+      stopAudioMeter();
+      try {
+        recRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+      recRef.current = null;
+      setListening(false);
+      if (discard) {
+        finalRef.current = "";
+        transcriptRef.current = "";
+        setTranscript("");
+        setThinking(false);
+        return;
+      }
+      const captured = transcriptRef.current.trim();
+      if (captured) {
+        setThinking(true);
+        if (thinkingTimerRef.current) clearTimeout(thinkingTimerRef.current);
+        thinkingTimerRef.current = setTimeout(() => {
+          setThinking(false);
+          onCommitRef.current(captured);
+          finalRef.current = "";
+          transcriptRef.current = "";
+          setTranscript("");
+        }, 550);
+      } else {
+        setThinking(false);
+      }
+    },
+    [stopAudioMeter]
+  );
+
+  const start = useCallback(() => {
+    if (disabled || listening) return;
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecLike;
+      webkitSpeechRecognition?: new () => SpeechRecLike;
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
+    if (thinkingTimerRef.current) {
+      clearTimeout(thinkingTimerRef.current);
+      thinkingTimerRef.current = null;
+    }
+    setThinking(false);
+    finalRef.current = "";
+    transcriptRef.current = "";
+    setTranscript("");
+    commitOnEndRef.current = true;
+
+    const rec = new Ctor();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = "en-US";
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const txt = res[0]?.transcript ?? "";
+        if (res.isFinal) finalRef.current += `${txt} `;
+        else interim += txt;
+      }
+      const full = `${finalRef.current}${interim}`.replace(/\s+/g, " ").trim();
+      transcriptRef.current = full;
+      setTranscript(full);
+    };
+    rec.onerror = () => {
+      stop(true);
+    };
+    rec.onend = () => {
+      stopAudioMeter();
+      setListening(false);
+    };
+    recRef.current = rec;
+    try {
+      rec.start();
+      setListening(true);
+      startAudioMeter();
+    } catch {
+      recRef.current = null;
+      setListening(false);
+    }
+  }, [disabled, listening, startAudioMeter, stop, stopAudioMeter]);
+
+  const toggle = useCallback(() => {
+    if (listening) stop(false);
+    else start();
+  }, [listening, start, stop]);
+
+  return { supported, listening, thinking, transcript, audioLevel, toggle, stop };
+}
 
 interface MemoizedAssistantMarkdownProps {
   content: string;
@@ -469,7 +654,23 @@ export function ChatPanel({
   const flownIdsRef = useRef<Set<string>>(new Set());
 
   const composerDisabled = isStreaming || !composerDocked || composerAirborne || composerStandby;
-  const voice = useGlyphVoiceDictation(input, setInput, composerDisabled);
+  const commitVoiceText = useCallback((spoken: string) => {
+    const clean = spoken.trim();
+    if (!clean) return;
+    const base = voiceBaseRef.current.trim();
+    const next = base ? `${base} ${clean}` : clean;
+    inputRef.current = next;
+    setInput(next);
+    voiceBaseRef.current = "";
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+      }
+    });
+  }, []);
+  const voice = useLiveVoiceDictation(commitVoiceText, composerDisabled);
 
   useEffect(() => {
     if (llmActive) setWaking(false);
@@ -1490,6 +1691,21 @@ export function ChatPanel({
 
       {/* Bottom Docked / Continuously Airborne Composer Card */}
       <div className="relative shrink-0 px-4 pb-4 pt-2 sm:px-8">
+        {(voice.listening || voice.thinking) && (
+          <div className="mb-3 flex justify-center">
+            <GlyphMoundVoiceInput
+              variant="glyph"
+              compact
+              liveMode
+              livePhase={voice.listening ? "listening" : "thinking"}
+              liveTranscript={voice.transcript}
+              liveAudioLevel={voice.audioLevel}
+              placeholder="Tap the key and speak"
+              listeningLabel="Listening…"
+              onLiveButtonPress={voice.toggle}
+            />
+          </div>
+        )}
         {incognito && (
           <div className="mx-auto mb-1.5 flex max-w-3xl justify-end">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#949cfe]/35 bg-[#4949fe]/12 px-2.5 py-0.5 font-mono text-[11px] text-[#cedffc]">
@@ -1618,48 +1834,38 @@ export function ChatPanel({
                 </>
               )}
               <div className="relative min-w-0 flex-1">
-                {voice.listening ? (
-                  <CrystallizingWordOverlay
-                    baseText={voiceBaseRef.current}
-                    words={voice.spokenWords}
-                    caretRatioRef={voice.caretRatioRef}
-                  />
-                ) : (
-                  <>
-                    <textarea
-                      ref={textareaRef}
-                      rows={1}
-                      value={input}
-                      disabled={composerDisabled}
-                      onChange={(e) => {
-                        setInput(e.target.value);
-                        updateMentionState(e.target.value, e.target.selectionStart ?? e.target.value.length);
-                      }}
-                      onClick={(e) => {
-                        const t = e.currentTarget;
-                        updateMentionState(t.value, t.selectionStart ?? t.value.length);
-                      }}
-                      onKeyDown={handleKeyDown}
-                      aria-label="Ask LitGraph (type @ to scope to a paper)"
-                      className="block max-h-[148px] w-full resize-none bg-transparent py-0.5 text-[14px] leading-[1.55] text-[var(--text-primary)] outline-none disabled:cursor-pointer"
-                    />
-                    {!input && (
-                      <div className="pointer-events-none absolute inset-0 flex items-center overflow-hidden">
-                        <AnimatePresence mode="wait">
-                          <motion.span
-                            key={activePlaceholder}
-                            initial={{ opacity: 0, y: 4 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -4 }}
-                            transition={{ duration: 0.28 }}
-                            className="truncate text-[14px] text-[var(--text-muted)]"
-                          >
-                            {activePlaceholder}
-                          </motion.span>
-                        </AnimatePresence>
-                      </div>
-                    )}
-                  </>
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={input}
+                  disabled={composerDisabled}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    updateMentionState(e.target.value, e.target.selectionStart ?? e.target.value.length);
+                  }}
+                  onClick={(e) => {
+                    const t = e.currentTarget;
+                    updateMentionState(t.value, t.selectionStart ?? t.value.length);
+                  }}
+                  onKeyDown={handleKeyDown}
+                  aria-label="Ask LitGraph (type @ to scope to a paper)"
+                  className="block max-h-[148px] w-full resize-none bg-transparent py-0.5 text-[14px] leading-[1.55] text-[var(--text-primary)] outline-none disabled:cursor-pointer"
+                />
+                {!input && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center overflow-hidden">
+                    <AnimatePresence mode="wait">
+                      <motion.span
+                        key={activePlaceholder}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.28 }}
+                        className="truncate text-[14px] text-[var(--text-muted)]"
+                      >
+                        {activePlaceholder}
+                      </motion.span>
+                    </AnimatePresence>
+                  </div>
                 )}
               </div>
 
@@ -1724,8 +1930,6 @@ export function ChatPanel({
                 )}
               </div>
             </div>
-
-            <GlyphMoundBelowField voice={voice} />
           </div>
         </div>
       </div>

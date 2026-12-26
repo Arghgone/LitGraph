@@ -102,7 +102,7 @@ export function WorkspacesHome({
   };
 
   return (
-    <div className="flex h-full w-full flex-col overflow-y-auto px-6 py-10 sm:px-12">
+    <div className="flex h-full w-full flex-col overflow-y-auto bg-transparent px-6 py-10 sm:px-12">
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-10">
         {/* Profile Bar */}
         <motion.div

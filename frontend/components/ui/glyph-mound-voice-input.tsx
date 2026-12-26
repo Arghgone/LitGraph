@@ -1,446 +1,799 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { soundFX } from "@/lib/sound";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
-const GLYPHS = ["·", ":", "-", "+", "*", "#", "%", "@"];
+export type GlyphMoundVariant = "glyph" | "dots";
 
-export interface SpokenMorphWord {
-  id: string;
-  word: string;
-  bornAt: number;
+export interface GlyphMoundVoiceInputProps {
+  /** "glyph": the mound is drawn in shimmering monospace characters. "dots": a dot matrix whose dot size follows the level. */
+  variant?: GlyphMoundVariant;
+  /** The words the input "hears". Split on ordinary spaces only, so a no-break space keeps two words together. */
+  phrase?: string;
+  /** Shown while the field is empty. */
+  placeholder?: string;
+  /** Shown from the tap until the first word lands. */
+  listeningLabel?: string;
+  /** Loop the whole take (tap, dictate, think, clear) without interaction (demo mode). */
+  autoPlay?: boolean;
+  /** Height of the stage the card is centred in (ignored when compact=true). */
+  height?: string | number;
+  className?: string;
+  /** Called once a demo take finishes, with the full transcript. */
+  onTranscript?: (text: string) => void;
+  /** Live dictation integration mode (used by LitGraph ChatPanel). */
+  liveMode?: boolean;
+  livePhase?: "idle" | "listening" | "thinking" | "done";
+  liveTranscript?: string;
+  liveAudioLevel?: number;
+  onLiveButtonPress?: () => void;
+  /** When true, renders only the 440x136 card without a fullscreen wrapper. */
+  compact?: boolean;
 }
 
-export interface GlyphVoiceState {
-  listening: boolean;
-  supported: boolean;
-  spokenWords: SpokenMorphWord[];
-  bandsRef: React.RefObject<Float32Array>;
-  ampRef: React.RefObject<number>;
-  caretRatioRef: React.RefObject<number>;
-  launchSparksRef: React.RefObject<
-    Array<{ x: number; y: number; vx: number; vy: number; ch: string; life: number; color: string }>
-  >;
-  toggle: () => void;
-  stop: (silent?: boolean) => void;
+type Phase = "idle" | "listening" | "thinking" | "done" | "clearing";
+
+export const T = {
+  firstWord: 1.4,
+  perWord: 0.3,
+  flight: 0.62,
+  resolve: 0.5,
+  thinkAfter: 0.3,
+  think: 2.3,
+  hold: 3.1,
+  clearStagger: 0.02,
+  clearDur: 0.4,
+  emptyGap: 0.45,
+  restBeforeTap: 1.0,
+};
+
+export interface Timeline {
+  preClear: boolean;
+  tap: number;
+  spawns: number[];
+  fall: number;
+  think: number;
+  done: number;
+  clear: number;
+  placeholder: number;
+  next: number;
 }
 
-interface SpeechRecLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult:
-    | ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void)
-    | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort?: () => void;
+export function clearSpan(words: number) {
+  return (words - 1) * T.clearStagger + T.clearDur;
 }
 
-export function useGlyphVoiceDictation(
-  currentValue: string,
-  onValueChange: (nextValue: string) => void,
-  disabled = false
-): GlyphVoiceState {
-  const [listening, setListening] = useState(false);
-  const [supported, setSupported] = useState(true);
-  const [spokenWords, setSpokenWords] = useState<SpokenMorphWord[]>([]);
+export function makeTimeline(words: number, tap: number, preClear: boolean, loop: boolean): Timeline {
+  const spawns = Array.from({ length: words }, (_, i) => tap + T.firstWord + i * T.perWord);
+  const last = spawns[spawns.length - 1] ?? tap + T.firstWord;
+  const think = last + T.thinkAfter;
+  const done = think + T.think;
+  const clear = loop ? done + T.hold : Infinity;
+  const placeholder = clear + clearSpan(words) + T.emptyGap;
+  return { preClear, tap, spawns, fall: think - 0.9, think, done, clear, placeholder, next: placeholder + T.restBeforeTap };
+}
 
-  const recRef = useRef<SpeechRecLike | null>(null);
-  const stoppedRef = useRef(true);
-  const baseTextRef = useRef("");
-  const prevWordCountRef = useRef(0);
-  const currentValueRef = useRef(currentValue);
-  currentValueRef.current = currentValue;
-  const onValueChangeRef = useRef(onValueChange);
-  onValueChangeRef.current = onValueChange;
+export function phaseAt(tl: Timeline, t: number): Phase {
+  if (t < tl.tap) return tl.preClear ? "clearing" : "idle";
+  if (t < tl.think) return "listening";
+  if (t < tl.done) return "thinking";
+  if (t < tl.clear) return "done";
+  if (t < tl.placeholder) return "clearing";
+  return "idle";
+}
 
-  const bandsRef = useRef<Float32Array>(new Float32Array(54));
-  const ampRef = useRef(0.24);
-  const caretRatioRef = useRef(0.18);
-  const launchSparksRef = useRef<
-    Array<{ x: number; y: number; vx: number; vy: number; ch: string; life: number; color: string }>
-  >([]);
-  const audioCleanupRef = useRef<(() => void) | null>(null);
+export function stopEarly(tl: Timeline, t: number, loop: boolean): Timeline {
+  if (t < tl.tap || t >= tl.think) return tl;
+  const spawns = tl.spawns.map((s, i) => {
+    if (s <= t) return s;
+    const k = tl.spawns.slice(0, i).filter((x) => x > t).length;
+    return t + 0.05 + k * 0.07;
+  });
+  const last = spawns[spawns.length - 1];
+  const think = Math.max(t + 0.05, last + 0.15);
+  const done = think + T.think;
+  const clear = loop ? done + T.hold : Infinity;
+  const placeholder = clear + clearSpan(spawns.length) + T.emptyGap;
+  return { ...tl, spawns, fall: Math.min(tl.fall, t), think, done, clear, placeholder, next: placeholder + T.restBeforeTap };
+}
 
-  const stop = useCallback((silent = false) => {
-    const wasListening = !stoppedRef.current;
-    stoppedRef.current = true;
-    const rec = recRef.current;
-    recRef.current = null;
-    if (rec) {
-      // Detach handlers BEFORE stopping so no late onresult callback can refill cleared input!
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try {
-        if (rec.abort) rec.abort();
-        else rec.stop();
-      } catch {
-        /* ignore */
-      }
-    }
-    audioCleanupRef.current?.();
-    audioCleanupRef.current = null;
-    setListening(false);
-    setSpokenWords([]);
-    prevWordCountRef.current = 0;
-    if (wasListening && !silent) soundFX.playMicStop();
+const hn = (a: number, b: number, c: number) => {
+  const s = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453;
+  return s - Math.floor(s);
+};
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smooth = (v: number) => {
+  const x = clamp01(v);
+  return x * x * (3 - 2 * x);
+};
+
+const TIER_FAINT = ".,:;~-=+'";
+const TIER_LOW = "()/|1?ijltfrxvnuczj";
+const TIER_MID = "JUYXCLQ0Zmwqpdbkhao";
+const TIER_HIGH = "*#%&8$BMW@";
+
+function pickChar(v: number) {
+  const tier = v < 0.12 ? TIER_FAINT : v < 0.38 ? TIER_LOW : v < 0.62 ? TIER_MID : TIER_HIGH;
+  return tier[(Math.random() * tier.length) | 0];
+}
+
+interface Particle {
+  word: number;
+  born: number;
+  dur: number;
+  x0: number;
+  y0: number;
+  cx: number;
+  cy: number;
+  x1: number;
+  y1: number;
+  size: number;
+}
+
+export default function GlyphMoundVoiceInput({
+  variant = "glyph",
+  phrase = "Remind me to send Client\u00a01 the case study, then book a quiet call with Client\u00a02 on Friday.",
+  placeholder = "Tap the key and speak",
+  listeningLabel = "Listening…",
+  autoPlay = true,
+  height = "100svh",
+  className = "",
+  onTranscript,
+  liveMode = false,
+  livePhase = "idle",
+  liveTranscript = "",
+  liveAudioLevel = 0,
+  onLiveButtonPress,
+  compact = false,
+}: GlyphMoundVoiceInputProps) {
+  const activeText = liveMode ? liveTranscript : phrase;
+  const words = useMemo(() => activeText.trim().split(/[ \t\r\n]+/).filter(Boolean), [activeText]);
+
+  const cardRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const idlePhRef = useRef<HTMLSpanElement>(null);
+  const listenPhRef = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  const [phase, setPhase] = useState<Phase>(liveMode ? livePhase : "idle");
+  const [seconds, setSeconds] = useState(0);
+
+  const eng = useRef({
+    clock: 0,
+    tl: null as Timeline | null,
+    t0: 0,
+    spawned: 0,
+    particles: [] as Particle[],
+    chars: [] as string[],
+    color: "244,244,244",
+    dark: true,
+    phase: "idle" as Phase,
+    seconds: -1,
+    reported: false,
+    reduced: false,
+    // Live dictation tracking
+    prevLivePhase: "idle" as Phase,
+    liveStartClock: 0,
+    liveEnv: 0,
+    liveWordBorn: [] as number[],
+  });
+
+  const propsRef = useRef({
+    autoPlay,
+    onTranscript,
+    words,
+    variant,
+    liveMode,
+    livePhase,
+    liveAudioLevel,
+  });
+  propsRef.current = { autoPlay, onTranscript, words, variant, liveMode, livePhase, liveAudioLevel };
+
+  const begin = useCallback((preClear: boolean, tap: number) => {
+    const e = eng.current;
+    e.t0 = e.clock;
+    e.tl = makeTimeline(propsRef.current.words.length, tap, preClear, propsRef.current.autoPlay);
+    e.spawned = 0;
+    e.particles = [];
+    e.reported = false;
   }, []);
 
   useEffect(() => {
-    const w = window as unknown as Record<string, unknown>;
-    if (!w.SpeechRecognition && !w.webkitSpeechRecognition) {
-      setSupported(false);
-    }
-    return () => stop(true);
-  }, [stop]);
-
-  const triggerWordLaunch = useCallback((count: number) => {
-    const colors = ["#4949fe", "#949cfe", "#fe5f14", "#fffe71", "#ffffff"];
-    const originX = 16 + caretRatioRef.current * (680 - 32);
-    soundFX.playGlyphTick();
-    for (let k = 0; k < Math.min(18, count * 7); k++) {
-      launchSparksRef.current.push({
-        x: originX + (Math.random() - 0.5) * 46,
-        y: 44 + Math.random() * 14,
-        vx: (Math.random() - 0.5) * 24,
-        vy: -135 - Math.random() * 90,
-        ch: GLYPHS[Math.floor(Math.random() * GLYPHS.length)],
-        life: 1,
-        color: colors[k % colors.length],
-      });
-    }
-  }, []);
-
-  const toggle = useCallback(async () => {
-    if (disabled || !supported) return;
-    if (!stoppedRef.current) {
-      stop(false);
+    if (liveMode) {
+      eng.current.tl = null;
       return;
     }
+    if (autoPlay) begin(false, 0.55);
+    else eng.current.tl = null;
+  }, [autoPlay, words, begin, liveMode]);
 
-    const w = window as unknown as Record<string, unknown>;
-    const SpeechRec = (w.SpeechRecognition || w.webkitSpeechRecognition) as
-      | (new () => SpeechRecLike)
-      | undefined;
-
-    if (!SpeechRec) return;
-
-    stoppedRef.current = false;
-    baseTextRef.current = currentValueRef.current.trim();
-    setSpokenWords([]);
-    prevWordCountRef.current = 0;
-    caretRatioRef.current = baseTextRef.current ? 0.35 : 0.14;
-    soundFX.playMicStart();
-
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (stoppedRef.current) {
-          stream.getTracks().forEach((tr) => tr.stop());
-          return;
-        }
-        const ac = new AudioContext();
-        const src = ac.createMediaStreamSource(stream);
-        const analyser = ac.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.72;
-        src.connect(analyser);
-        const data = new Uint8Array(analyser.frequencyBinCount);
-        let active = true;
-        const sample = () => {
-          if (!active) return;
-          analyser.getByteFrequencyData(data);
-          let sum = 0;
-          const bands = bandsRef.current;
-          for (let i = 0; i < bands.length; i++) {
-            const distFromCenter = Math.abs(i - bands.length / 2) / (bands.length / 2);
-            const bin = Math.min(data.length - 1, Math.floor(distFromCenter * (data.length * 0.55)));
-            const v = data[bin] / 255;
-            bands[i] = v;
-            sum += v;
-          }
-          ampRef.current = 0.18 + Math.min(0.95, (sum / bands.length) * 2.1);
-          requestAnimationFrame(sample);
-        };
-        sample();
-        audioCleanupRef.current = () => {
-          active = false;
-          stream.getTracks().forEach((tr) => tr.stop());
-          ac.close().catch(() => {});
-        };
-      } catch {
-        ampRef.current = 0.4;
-      }
+  // Reset live word tracker if transcript is cleared
+  useEffect(() => {
+    if (!liveMode) return;
+    if (words.length < eng.current.liveWordBorn.length) {
+      eng.current.liveWordBorn = eng.current.liveWordBorn.slice(0, words.length);
+      eng.current.spawned = Math.min(eng.current.spawned, words.length);
     }
+  }, [liveMode, words.length]);
 
-    if (stoppedRef.current) return;
-
-    const rec = new SpeechRec();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = "en-US";
-    rec.onresult = (ev) => {
-      if (stoppedRef.current) return;
-      let finalStr = "";
-      let interimStr = "";
-      for (let i = 0; i < ev.results.length; i++) {
-        const r = ev.results[i];
-        const txt = r[0]?.transcript ?? "";
-        if (r.isFinal) finalStr += txt + " ";
-        else interimStr += txt;
-      }
-      const spoken = `${finalStr}${interimStr}`.replace(/\s+/g, " ").trim();
-      const words = spoken ? spoken.split(" ") : [];
-      const now = performance.now();
-
-      if (words.length > prevWordCountRef.current) {
-        triggerWordLaunch(words.length - prevWordCountRef.current);
-      }
-      prevWordCountRef.current = words.length;
-
-      setSpokenWords((prev) =>
-        words.map((word, idx) => {
-          const existing = prev[idx];
-          if (existing && existing.word === word) return existing;
-          return { id: `${idx}-${word}`, word, bornAt: now };
-        })
-      );
-
-      const nextFull = baseTextRef.current ? `${baseTextRef.current} ${spoken}` : spoken;
-      onValueChangeRef.current(nextFull.trim());
-    };
-    rec.onerror = () => stop(true);
-    rec.onend = () => stop(true);
-    recRef.current = rec;
-    setListening(true);
-    try {
-      rec.start();
-    } catch {
-      stop(true);
+  const onPress = () => {
+    if (liveMode) {
+      onLiveButtonPress?.();
+      return;
     }
-  }, [disabled, supported, stop, triggerWordLaunch]);
-
-  return {
-    listening,
-    supported,
-    spokenWords,
-    bandsRef,
-    ampRef,
-    caretRatioRef,
-    launchSparksRef,
-    toggle,
-    stop,
+    const e = eng.current;
+    const t = e.clock - e.t0;
+    const p = e.tl ? phaseAt(e.tl, t) : "idle";
+    if (p === "listening" && e.tl) {
+      e.tl = stopEarly(e.tl, t, propsRef.current.autoPlay);
+      return;
+    }
+    if (p === "thinking") return;
+    const hasText = p === "done" || p === "clearing";
+    begin(hasText, hasText ? clearSpan(propsRef.current.words.length) + 0.25 : 0.12);
   };
-}
-
-function CrystallizingWord({ word, bornAt }: { word: string; bornAt: number }) {
-  const [rendered, setRendered] = useState(() =>
-    word.replace(/\S/g, (_, idx) => GLYPHS[idx % GLYPHS.length])
-  );
 
   useEffect(() => {
+    const card = cardRef.current;
+    const canvas = canvasRef.current;
+    if (!card || !canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const e = eng.current;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    e.reduced = mq.matches;
+    const onMq = () => (e.reduced = mq.matches);
+    mq.addEventListener?.("change", onMq);
+
+    let w = 0;
+    let h = 0;
+    let dpr = 1;
+    const resize = () => {
+      const r = card.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      w = r.width;
+      h = r.height;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(card);
+
+    e.color = "244,244,244";
+    e.dark = true;
+
+    let visible = true;
+    const io = new IntersectionObserver(([en]) => (visible = en.isIntersecting));
+    io.observe(card);
+
     let raf = 0;
-    const dur = 480;
+    let last = performance.now();
+
+    const moundCentre = (t: number) => w * (0.52 + 0.035 * Math.sin(t * 0.9) + 0.02 * Math.sin(t * 2.3 + 1));
+
+    const shape = (x: number, t: number, still: boolean, boost = 0) => {
+      const c = still ? w * 0.52 : moundCentre(t);
+      const dx = Math.abs(x - c) / (w * 0.33);
+      const tri = dx < 1 ? (1 - dx) ** 1.15 : 0;
+      const gau = Math.exp(-(((x - c) / (w * 0.15)) ** 2));
+      const so = still ? w * 0.08 : w * 0.1 * Math.sin(t * 1.3 + 1);
+      const sec = 0.3 * Math.exp(-(((x - c - so) / (w * 0.06)) ** 2));
+      const so2 = still ? -w * 0.12 : -w * 0.14 * Math.sin(t * 0.7 + 2);
+      const third = still ? 0 : 0.22 * Math.max(0, Math.sin(t * 1.9)) * Math.exp(-(((x - c - so2) / (w * 0.05)) ** 2));
+      const baseLoud = still
+        ? 1
+        : 0.7 +
+          0.22 * (0.5 + 0.5 * Math.sin(t * 8.3)) * (0.5 + 0.5 * Math.sin(t * 2.9 + 1)) +
+          0.08 * Math.sin(t * 11.3 + x * 0.035);
+      const loud = Math.min(1.32, baseLoud + boost * 0.45);
+      return ((0.6 * tri + 0.4 * gau + sec + third) / 1.05) * loud;
+    };
+
     const tick = (now: number) => {
-      const p = Math.min(1, (now - bornAt) / dur);
-      const locked = Math.floor(p * word.length);
-      let out = "";
-      for (let i = 0; i < word.length; i++) {
-        if (i < locked) out += word[i];
-        else out += GLYPHS[(i * 5 + Math.floor(now / 32)) % GLYPHS.length];
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (!visible || document.hidden) return;
+      e.clock += dt;
+
+      const { autoPlay: loop, words: ws, variant: v, onTranscript: report, liveMode: isLive, livePhase: lPhase, liveAudioLevel: audioLv } =
+        propsRef.current;
+
+      const reduced = e.reduced;
+      let t = 0;
+      let env = 0;
+
+      if (isLive) {
+        t = e.clock;
+        if (lPhase !== e.prevLivePhase) {
+          if (lPhase === "listening") {
+            e.liveStartClock = e.clock;
+            e.spawned = 0;
+            e.liveWordBorn = [];
+            e.particles = [];
+          }
+          e.prevLivePhase = lPhase;
+        }
+        if (lPhase !== e.phase) {
+          e.phase = lPhase;
+          setPhase(lPhase);
+        }
+        const secs = lPhase === "listening" ? Math.floor(Math.max(0, e.clock - e.liveStartClock)) : 0;
+        if (secs !== e.seconds) {
+          e.seconds = secs;
+          setSeconds(secs);
+        }
+
+        const targetEnv = lPhase === "listening" ? 1 : lPhase === "thinking" ? 0.24 : 0;
+        const rate = targetEnv > e.liveEnv ? 1.8 : 2.6;
+        e.liveEnv += (targetEnv - e.liveEnv) * Math.min(1, dt * rate * 2.5);
+        env = e.liveEnv;
+
+        const hasWords = ws.length > 0;
+        if (idlePhRef.current) idlePhRef.current.style.opacity = lPhase === "idle" && !hasWords ? "1" : "0";
+        if (listenPhRef.current) listenPhRef.current.style.opacity = lPhase === "listening" && !hasWords ? "1" : "0";
+
+        // Spawn particles for newly arrived spoken words
+        const cr = card.getBoundingClientRect();
+        const base = h - 6;
+        while (e.spawned < ws.length) {
+          const i = e.spawned++;
+          e.liveWordBorn[i] = t;
+          const el = wordRefs.current[i];
+          if (el && !reduced && w > 0) {
+            const r = el.getBoundingClientRect();
+            const tx = r.left - cr.left;
+            const ty = r.top - cr.top + r.height / 2;
+            const n = Math.min(26, 12 + Math.round(ws[i].length * 1.8));
+            const c = moundCentre(t);
+            for (let k = 0; k < n; k++) {
+              const sx = c + (Math.random() - 0.5) * w * 0.13;
+              const sy = base - Math.max(0.25, env) * 62 * shape(sx, t, false, audioLv) + 4;
+              const x1 = tx + Math.random() * Math.max(8, r.width);
+              const y1 = ty + (Math.random() - 0.5) * Math.max(8, r.height) * 0.7;
+              e.particles.push({
+                word: i,
+                born: t + Math.random() * 0.14,
+                dur: 0.34 + Math.random() * 0.18,
+                x0: sx,
+                y0: sy,
+                cx: (sx + x1) / 2 + (Math.random() - 0.3) * 44,
+                cy: Math.min(sy, y1) - 6 - Math.random() * 22,
+                x1,
+                y1,
+                size: v === "glyph" ? 1.5 + Math.random() * 1.1 : 0.9 + Math.random() * 0.8,
+              });
+            }
+          }
+        }
+
+        // Resolve each live word as its particles arrive
+        for (let i = 0; i < ws.length; i++) {
+          const el = wordRefs.current[i];
+          if (!el) continue;
+          const born = e.liveWordBorn[i] ?? 0;
+          const p = reduced ? 1 : clamp01((t - born - 0.18) / 0.36);
+          const op = p <= 0 ? 0.15 : 0.3 + 0.7 * smooth(p);
+          const blur = reduced ? 0 : 6 * (1 - smooth(p));
+          el.style.opacity = op.toFixed(3);
+          el.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "none";
+          el.style.transform = "";
+        }
+      } else {
+        // Standalone ditto demo timeline
+        let tl = e.tl;
+        t = e.clock - e.t0;
+        if (tl && loop && t >= tl.next) {
+          begin(false, 0);
+          tl = e.tl;
+          t = 0;
+        }
+        const ph: Phase = tl ? phaseAt(tl, t) : "idle";
+        if (ph !== e.phase) {
+          e.phase = ph;
+          setPhase(ph);
+          if (ph === "done" && !e.reported) {
+            e.reported = true;
+            report?.(ws.join(" "));
+          }
+        }
+        const secs = tl && ph === "listening" ? Math.floor(Math.max(0, t - tl.tap)) : 0;
+        if (secs !== e.seconds) {
+          e.seconds = secs;
+          setSeconds(secs);
+        }
+
+        const idleOp = !tl
+          ? 1
+          : t < tl.tap
+            ? tl.preClear
+              ? 0
+              : 1 - smooth((t - (tl.tap - 0.12)) / 0.12)
+            : smooth((t - tl.placeholder) / 0.4);
+        const firstSpawn = tl ? tl.spawns[0] ?? tl.think : 0;
+        const listenOp =
+          tl && t >= tl.tap && t < tl.think + 0.3
+            ? smooth((t - tl.tap - 0.12) / 0.15) * (1 - smooth((t - firstSpawn - 0.05) / 0.3))
+            : 0;
+        if (idlePhRef.current) idlePhRef.current.style.opacity = String(idleOp);
+        if (listenPhRef.current) listenPhRef.current.style.opacity = String(listenOp);
+
+        for (let i = 0; i < ws.length; i++) {
+          const el = wordRefs.current[i];
+          if (!el) continue;
+          let op = 0;
+          let blur = 0;
+          let lift = 0;
+          if (tl) {
+            if (t < tl.tap) {
+              if (tl.preClear) {
+                const c = clamp01((t - i * T.clearStagger) / T.clearDur);
+                op = 1 - c;
+                blur = 6 * c;
+              }
+            } else if (t >= tl.clear) {
+              const c = clamp01((t - tl.clear - i * T.clearStagger) / T.clearDur);
+              op = 1 - smooth(c);
+              blur = 6 * c;
+              lift = -3 * smooth(c);
+            } else {
+              const land = tl.spawns[i] + (reduced ? 0 : T.flight);
+              const p = clamp01((t - land + 0.1) / T.resolve);
+              op = reduced ? smooth(p * 2) : p <= 0 ? 0 : 0.3 + 0.7 * smooth(p);
+              blur = reduced ? 0 : 7 * (1 - smooth(p));
+            }
+          }
+          el.style.opacity = op.toFixed(3);
+          el.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "none";
+          el.style.transform = lift < -0.05 ? `translateY(${lift.toFixed(2)}px)` : "";
+        }
+
+        if (buttonRef.current && tl && !reduced) {
+          const k = Math.exp(-(((t - tl.tap) / 0.07) ** 2));
+          buttonRef.current.style.transform = k > 0.01 ? `scale(${(1 - 0.08 * k).toFixed(3)})` : "";
+        }
+
+        if (tl) {
+          if (t >= tl.tap && t < tl.done) {
+            env = smooth((t - tl.tap - 0.05) / 1.0) * (1 - 0.76 * smooth((t - tl.fall) / 1.1));
+          } else if (t >= tl.done) {
+            env = 0.24 * (1 - smooth((t - tl.done) / 0.6));
+          }
+
+          if (!reduced) {
+            const base = h - 6;
+            while (e.spawned < ws.length && t >= tl.spawns[e.spawned]) {
+              const i = e.spawned++;
+              const el = wordRefs.current[i];
+              if (!el) continue;
+              const cr = card.getBoundingClientRect();
+              const r = el.getBoundingClientRect();
+              const tx = r.left - cr.left;
+              const ty = r.top - cr.top + r.height / 2;
+              const n = Math.min(30, 14 + Math.round(ws[i].length * 2));
+              const c = moundCentre(t);
+              for (let k = 0; k < n; k++) {
+                const sx = c + (Math.random() - 0.5) * w * 0.13;
+                const sy = base - env * 62 * shape(sx, t, false) + 4;
+                const x1 = tx + Math.random() * r.width;
+                const y1 = ty + (Math.random() - 0.5) * r.height * 0.7;
+                e.particles.push({
+                  word: i,
+                  born: tl.spawns[i] + Math.random() * 0.3,
+                  dur: 0.42 + Math.random() * 0.22,
+                  x0: sx,
+                  y0: sy,
+                  cx: (sx + x1) / 2 + (Math.random() - 0.3) * 50,
+                  cy: Math.min(sy, y1) - 6 - Math.random() * 26,
+                  x1,
+                  y1,
+                  size: v === "glyph" ? 1.5 + Math.random() * 1.1 : 0.9 + Math.random() * 0.8,
+                });
+              }
+            }
+          }
+        }
       }
-      setRendered(out);
-      if (p < 1) raf = requestAnimationFrame(tick);
-      else setRendered(word);
+
+      // ---- Canvas ----
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      if (w === 0) return;
+
+      const col = e.color;
+      const still = reduced;
+      const base = h - 6;
+      const boost = isLive ? audioLv : 0;
+
+      if (env > 0.005) {
+        if (v === "glyph") {
+          const cw = 5.0;
+          const rh = 7.6;
+          const cols = Math.floor((w - 8) / cw);
+          const x0 = (w - cols * cw) / 2;
+          const rows = 12;
+          if (e.chars.length !== cols * rows) e.chars = new Array(cols * rows).fill("");
+          ctx.font = `500 7.8px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const c = still ? w * 0.52 : moundCentre(t);
+          for (let ci = 0; ci < cols; ci++) {
+            const x = x0 + (ci + 0.5) * cw;
+            const hp = env * 62 * shape(x, t, still, boost);
+            const floor = env * Math.exp(-(((x - c) / (w * 0.33)) ** 8));
+            for (let r = 0; r < rows; r++) {
+              const yc = r * rh + rh / 2;
+              const d = hp - yc;
+              let lv = d > 0 ? clamp01(d / (30 * Math.max(0.45, env)) + 0.3) : -1;
+              if (r === 0 && floor > 0.2) lv = Math.max(lv, 0.18 + 0.3 * floor);
+              let alpha: number;
+              if (lv < 0) {
+                if (d < -14 || still || Math.abs(x - c) > w * 0.34) continue;
+                const idx = ci * rows + r;
+                const seed = Math.sin(idx * 12.9898 + Math.floor(t * 9) * 78.233) * 43758.5453;
+                if (seed - Math.floor(seed) > 0.1 * env) continue;
+                lv = 0.05;
+                alpha = 0.32 * env;
+              } else {
+                const n = still ? 0.7 : hn(ci, r, Math.floor(t * 12));
+                if (r > 0 && n < 0.1 * (1 - lv)) continue;
+                lv = clamp01(lv * (0.75 + 0.4 * n));
+                alpha = (0.22 + 0.78 * lv) * Math.min(1, env * 3);
+              }
+              const idx = ci * rows + r;
+              if (!e.chars[idx] || (!still && Math.random() < 0.32)) e.chars[idx] = pickChar(lv);
+              ctx.fillStyle = `rgba(${col},${alpha.toFixed(3)})`;
+              ctx.fillText(e.chars[idx], x, base - yc + 2);
+            }
+          }
+        } else {
+          const pitch = 4.8;
+          const cols = Math.floor((w - 8) / pitch);
+          const x0 = (w - cols * pitch) / 2;
+          const rows = 18;
+          const c = still ? w * 0.52 : moundCentre(t);
+          for (let ci = 0; ci < cols; ci++) {
+            const x = x0 + (ci + 0.5) * pitch;
+            const hp = env * 62 * shape(x, t, still, boost);
+            const floor = env * Math.exp(-(((x - c) / (w * 0.33)) ** 8));
+            for (let r = 0; r < rows; r++) {
+              const yc = r * pitch + pitch / 2;
+              const d = hp - yc;
+              let lv = d > 0 ? clamp01(d / (30 * Math.max(0.45, env)) + 0.12) : -1;
+              if (r === 0 && floor > 0.2) lv = Math.max(lv, 0.1 + 0.35 * floor * (0.6 + 0.4 * Math.sin(ci * 1.7 + t * 6)));
+              let rad: number;
+              let alpha: number;
+              if (lv < 0) {
+                if (d < -10 || still || Math.abs(x - c) > w * 0.34) continue;
+                const seed = Math.sin((ci * rows + r) * 12.9898 + Math.floor(t * 9) * 78.233) * 43758.5453;
+                if (seed - Math.floor(seed) > 0.12 * env) continue;
+                rad = 0.5;
+                alpha = 0.35 * env;
+              } else {
+                const n = still ? 0.7 : hn(ci, r, Math.floor(t * 12));
+                if (r > 0 && n < 0.34 * (1 - lv)) continue;
+                const q = clamp01(lv * (0.3 + 0.95 * n));
+                rad = 0.45 + 1.75 * q ** 1.25;
+                alpha = (0.3 + 0.7 * q) * Math.min(1, env * 3);
+              }
+              ctx.fillStyle = `rgba(${col},${alpha.toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(x, base - yc + 2, rad, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+      }
+
+      // ---- Particles ----
+      if (!reduced && e.particles.length > 0) {
+        const at = (p: Particle, u: number) => {
+          const q = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
+          const a = 1 - q;
+          return [a * a * p.x0 + 2 * a * q * p.cx + q * q * p.x1, a * a * p.y0 + 2 * a * q * p.cy + q * q * p.y1];
+        };
+        const keep: Particle[] = [];
+        for (const p of e.particles) {
+          const age = t - p.born;
+          if (age < 0) {
+            keep.push(p);
+            continue;
+          }
+          const u = age / p.dur;
+          if (u > 1.45) continue;
+          keep.push(p);
+          const fade = u <= 1 ? 1 : 1 - (u - 1) / 0.45;
+          const [x, y] = at(p, Math.min(1, u));
+          const jx = u > 1 ? (Math.random() - 0.5) * 1.6 : 0;
+          const jy = u > 1 ? (Math.random() - 0.5) * 1.6 : 0;
+          if (u > 0.04 && u < 1) {
+            const [bx, by] = at(p, Math.max(0, u - 0.07));
+            const g = ctx.createLinearGradient(bx, by, x, y);
+            g.addColorStop(0, `rgba(${col},0)`);
+            g.addColorStop(1, `rgba(${col},${(0.4 * fade).toFixed(3)})`);
+            ctx.strokeStyle = g;
+            ctx.lineWidth = p.size * 0.7;
+            ctx.beginPath();
+            ctx.moveTo(bx, by);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+          }
+          ctx.fillStyle = `rgba(${col},${(0.95 * fade).toFixed(3)})`;
+          if (v === "glyph") ctx.fillRect(x + jx - p.size / 2, y + jy - p.size / 2, p.size, p.size);
+          else {
+            ctx.beginPath();
+            ctx.arc(x + jx, y + jy, p.size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        e.particles = keep;
+      }
+
+      // ---- Glow pass ----
+      if ("filter" in ctx && (env > 0.005 || e.particles.length > 0)) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = e.dark ? "lighter" : "source-over";
+        ctx.globalAlpha = e.dark ? 0.7 : 0.22;
+        ctx.filter = `blur(${(3 * dpr).toFixed(1)}px)`;
+        ctx.drawImage(canvas, 0, 0);
+        ctx.restore();
+      }
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [word, bornAt]);
 
-  return (
-    <motion.span
-      initial={{ opacity: 0, y: 18, scale: 0.84, filter: "blur(3px)" }}
-      animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-      transition={{ duration: 0.44, ease: [0.22, 1, 0.36, 1] }}
-      className="inline-block text-[13.5px] leading-[1.55] text-[var(--text-primary)]"
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      io.disconnect();
+      mq.removeEventListener?.("change", onMq);
+    };
+  }, [begin]);
+
+  const live = phase === "listening" || phase === "thinking";
+  const statusRef = useRef("0:00");
+  if (phase === "thinking") statusRef.current = "thinking";
+  else if (phase === "listening") statusRef.current = `0:${String(Math.min(59, seconds)).padStart(2, "0")}`;
+  const status = statusRef.current;
+  const label = phase === "listening" ? "Stop dictation" : phase === "thinking" ? "Transcribing" : "Start dictation";
+
+  const icon = (on: boolean) =>
+    `absolute inset-0 grid place-items-center transition-[opacity,transform] motion-reduce:transition-none ${
+      on ? "opacity-100 scale-100 duration-200 delay-[120ms]" : "opacity-0 scale-75 duration-[140ms] delay-0"
+    }`;
+
+  const tokenStyle: CSSProperties = {
+    "--color-background": "#0b0b0b",
+    "--color-foreground": "#f4f4f4",
+    "--color-muted-foreground": "#8a8a8a",
+    colorScheme: "dark",
+  } as CSSProperties;
+
+  const cardEl = (
+    <div
+      ref={cardRef}
+      className="relative w-full overflow-hidden"
+      style={{
+        ...tokenStyle,
+        maxWidth: 440,
+        height: 136,
+        color: "var(--color-foreground)",
+        borderRadius: 22,
+        background: "color-mix(in oklab, var(--color-foreground) 7%, var(--color-background))",
+        boxShadow:
+          "inset 0 1px 0 color-mix(in oklab, var(--color-foreground) 6%, transparent), 0 0 0 1px color-mix(in oklab, var(--color-foreground) 5%, transparent), 0 24px 48px -16px color-mix(in oklab, black 45%, transparent)",
+      }}
     >
-      {rendered}
-    </motion.span>
+      <div
+        className="absolute select-none"
+        style={{ left: 18, top: 15, right: 92, fontSize: 14, lineHeight: "19.5px", maxHeight: 78, overflow: "hidden" }}
+        aria-live="polite"
+      >
+        <span
+          ref={idlePhRef}
+          aria-hidden={phase !== "idle"}
+          className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
+          style={{ opacity: 1, color: "var(--color-muted-foreground)" }}
+        >
+          {placeholder}
+        </span>
+        <span
+          ref={listenPhRef}
+          aria-hidden
+          className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
+          style={{ opacity: 0, color: "var(--color-muted-foreground)" }}
+        >
+          {listeningLabel}
+        </span>
+        <p className="relative m-0" style={{ color: "color-mix(in oklab, var(--color-foreground) 92%, transparent)" }}>
+          {words.map((wd, i) => (
+            <Fragment key={`${i}-${wd}`}>
+              <span
+                ref={(el) => {
+                  wordRefs.current[i] = el;
+                }}
+                className="inline-block"
+                style={{ opacity: 0 }}
+              >
+                {wd}
+              </span>
+              {i < words.length - 1 ? " " : null}
+            </Fragment>
+          ))}
+        </p>
+      </div>
+
+      <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute left-0 top-0" />
+
+      <div
+        className={`absolute flex items-center gap-[5px] transition-opacity duration-300 motion-reduce:transition-none ${
+          live ? "opacity-100" : "opacity-0"
+        }`}
+        style={{ right: 19, top: 15, height: 19.5, fontSize: 11, fontVariantNumeric: "tabular-nums", color: "var(--color-muted-foreground)" }}
+        aria-hidden={!live}
+      >
+        <span
+          className={`block rounded-full ${status === "thinking" ? "gmv-pulse motion-reduce:animate-none" : ""}`}
+          style={{ background: "var(--color-foreground)", width: 5, height: 5 }}
+        />
+        <span>{status}</span>
+      </div>
+
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={onPress}
+        aria-label={label}
+        className="absolute grid place-items-center rounded-full outline-none transition-[background-color] duration-200 focus-visible:ring-2 focus-visible:ring-white/40 active:scale-95 motion-reduce:transition-none"
+        style={{
+          right: 14,
+          bottom: 21,
+          width: 41,
+          height: 41,
+          background: "color-mix(in oklab, var(--color-foreground) 14%, var(--color-background))",
+          color: "var(--color-foreground)",
+        }}
+      >
+        <span className={icon(!live)}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <rect x="9" y="2.5" width="6" height="12" rx="3" />
+            <path d="M5 11a7 7 0 0 0 14 0" />
+            <path d="M12 18v3.5" />
+          </svg>
+        </span>
+        <span className={icon(phase === "listening")}>
+          <span className="block" style={{ background: "var(--color-foreground)", width: 11, height: 11, borderRadius: 2.5 }} />
+        </span>
+        <span className={icon(phase === "thinking")}>
+          <span className="flex gap-[3px]">
+            {[0, 1, 2].map((d) => (
+              <span key={d} className="block rounded-full" style={{ background: "var(--color-foreground)", width: 3.5, height: 3.5 }} />
+            ))}
+          </span>
+        </span>
+      </button>
+
+      <style>{`
+        @keyframes gmv-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.3 } }
+        .gmv-pulse { animation: gmv-pulse 1.1s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) { .gmv-pulse { animation: none; } }
+      `}</style>
+    </div>
   );
-}
 
-export function CrystallizingWordOverlay({
-  baseText,
-  words,
-  caretRatioRef,
-}: {
-  baseText: string;
-  words: SpokenMorphWord[];
-  caretRatioRef: React.RefObject<number>;
-}) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const caretRef = useRef<HTMLSpanElement | null>(null);
-
-  useEffect(() => {
-    const box = containerRef.current;
-    const marker = caretRef.current;
-    if (!box || !marker) return;
-    const br = box.getBoundingClientRect();
-    const mr = marker.getBoundingClientRect();
-    if (br.width > 20) {
-      const ratio = (mr.left - br.left) / br.width;
-      caretRatioRef.current = Math.max(0.1, Math.min(0.9, ratio));
-    }
-  }, [baseText, words, caretRatioRef]);
+  if (compact) {
+    return <div className={`w-full max-w-[440px] ${className}`}>{cardEl}</div>;
+  }
 
   return (
     <div
-      ref={containerRef}
-      className="pointer-events-none flex min-h-[24px] flex-wrap items-baseline gap-x-1.5 gap-y-0.5 py-0.5 text-[13.5px] leading-[1.55]"
+      className={`relative flex w-full items-center justify-center px-4 ${className}`}
+      style={{ ...tokenStyle, width: "100%", height, minHeight: 200, background: "var(--color-background)" }}
     >
-      {baseText && <span className="text-[var(--text-secondary)]">{baseText}</span>}
-      {words.map((w) => (
-        <CrystallizingWord key={w.id} word={w.word} bornAt={w.bornAt} />
-      ))}
-      <span
-        ref={caretRef}
-        className="inline-block h-3.5 w-[2px] translate-y-0.5 rounded-full bg-[#949cfe] animate-pulse"
-      />
-      {words.length === 0 && (
-        <span className="font-mono text-xs text-[var(--text-muted)]">
-          Speak — glyphs crystallize right here · Enter to send
-        </span>
-      )}
+      {cardEl}
     </div>
-  );
-}
-
-export function GlyphMoundBelowField({ voice }: { voice: GlyphVoiceState }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    if (!voice.listening) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const W = 680;
-    const H = 54;
-    canvas.width = W * dpr;
-    canvas.height = H * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    let raf = 0;
-    const t0 = performance.now();
-    let last = t0;
-    const cols = 54;
-    const rows = 6;
-    const colHeights = new Float32Array(cols);
-    let smoothCrestU = voice.caretRatioRef.current;
-
-    const draw = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      const t = (now - t0) / 1000;
-      ctx.clearRect(0, 0, W, H);
-      ctx.font = "600 10px JetBrains Mono, ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-
-      smoothCrestU += (voice.caretRatioRef.current - smoothCrestU) * Math.min(1, dt * 5.2);
-
-      const bands = voice.bandsRef.current;
-      const amp = voice.ampRef.current;
-
-      for (let c = 0; c < cols; c++) {
-        const u = c / (cols - 1);
-        const caretPeak = Math.exp(-Math.pow((u - smoothCrestU) * 4.4, 2));
-        const baseSwell = 0.28 * Math.exp(-Math.pow((u - 0.5) * 2.4, 2));
-        const env = Math.min(1, caretPeak * 0.86 + baseSwell);
-
-        const liveBand = bands[c] || 0;
-        const organicWave =
-          0.54 +
-          0.26 * Math.sin(t * 6.2 + c * 0.38) +
-          0.2 * Math.cos(t * 4.0 - c * 0.25);
-        const targetH = env * (1.0 + (amp * 3.1 + liveBand * 4.4) * organicWave);
-        colHeights[c] += (targetH - colHeights[c]) * 0.25;
-
-        const litRows = Math.min(rows, Math.max(1, Math.round(colHeights[c])));
-        const x = 14 + u * (W - 28);
-
-        for (let r = 0; r < litRows; r++) {
-          const y = H - 5 - r * 8.2;
-          const heat = r / Math.max(1, rows - 1);
-          const glyphIdx = Math.min(
-            GLYPHS.length - 1,
-            Math.floor(
-              (heat * 0.72 + caretPeak * 0.28 + ((c + Math.floor(t * 11)) % 3) * 0.08) *
-                GLYPHS.length
-            )
-          );
-          const ch = GLYPHS[glyphIdx];
-
-          if (heat > 0.8) ctx.fillStyle = "#ffffff";
-          else if (heat > 0.6) ctx.fillStyle = "#fffe71";
-          else if (heat > 0.4) ctx.fillStyle = "#fe5f14";
-          else if (heat > 0.2) ctx.fillStyle = "#949cfe";
-          else ctx.fillStyle = "#4949fe";
-
-          ctx.globalAlpha = 0.24 + env * 0.76;
-          ctx.fillText(ch, x, y);
-        }
-      }
-
-      const sparks = voice.launchSparksRef.current;
-      for (let i = sparks.length - 1; i >= 0; i--) {
-        const sp = sparks[i];
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
-        sp.life -= dt * 2.1;
-        if (sp.life <= 0 || sp.y < -8) {
-          sparks.splice(i, 1);
-          continue;
-        }
-        ctx.globalAlpha = sp.life;
-        ctx.fillStyle = sp.color;
-        ctx.fillText(sp.ch, sp.x, sp.y);
-      }
-
-      ctx.globalAlpha = 1;
-      raf = requestAnimationFrame(draw);
-    };
-
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, [voice.listening, voice.bandsRef, voice.ampRef, voice.caretRatioRef, voice.launchSparksRef]);
-
-  return (
-    <AnimatePresence initial={false}>
-      {voice.listening && (
-        <motion.div
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: "auto" }}
-          exit={{ opacity: 0, height: 0 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="overflow-hidden"
-        >
-          <div className="-mt-1.5 px-3 pb-1.5 pt-0">
-            <canvas
-              ref={canvasRef}
-              style={{ width: "100%", height: 54 }}
-              className="block w-full"
-            />
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
   );
 }

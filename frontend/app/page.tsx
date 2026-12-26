@@ -83,6 +83,7 @@ import type {
 } from "@/lib/ui-types";
 
 import { OnyxLitgraphPreloader, type PreloaderPhase } from "@/components/onyx-litgraph-preloader";
+import ThemeShaderBackground from "@/components/theme-shader-background";
 import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
 import { SettingsDrawer } from "@/components/settings-drawer";
 import { ShortcutsModal } from "@/components/shortcuts-modal";
@@ -1200,7 +1201,8 @@ export default function LitgraphWorkbench() {
   const rightPanelExpanded = rightPinned || rightHoverOpen || pdfExpanded;
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden thermal-canvas">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-transparent">
+      <ThemeShaderBackground />
       <OnyxLitgraphPreloader
         progress={bootProgress}
         forceOpen={replayBoot}
@@ -1210,7 +1212,7 @@ export default function LitgraphWorkbench() {
       />
 
       {/* Minimal Floating Top Bar */}
-      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-xl">
+      <header className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 backdrop-blur-md">
         {/* Left: Brand serif Home button + active workspace badge */}
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -1495,7 +1497,7 @@ export default function LitgraphWorkbench() {
 
       {/* Main Spatial Workbench */}
       {viewMode === "home" ? (
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
           <PaneErrorBoundary name="Workspaces Home">
             <WorkspacesHome
               workspaces={workspaces}
@@ -1519,7 +1521,7 @@ export default function LitgraphWorkbench() {
         </div>
       ) : (
       <div
-        className={`relative flex min-h-0 flex-1 ${
+        className={`relative z-10 flex min-h-0 flex-1 ${
           balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"
         }`}
       >
