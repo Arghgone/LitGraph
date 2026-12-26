@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Atom,
@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { WorkspaceInfo } from "@/lib/api";
 import { loadWorkspaceThreads } from "@/lib/chat-store";
+import { ThermalOrb } from "@/components/thermal-orb";
 
 const ICON_POOL = [
   BookOpen,
@@ -46,6 +47,8 @@ export interface WorkspacesHomeProps {
   activeWorkspace: string;
   profileName: string;
   creatingWorkspace?: boolean;
+  hideOrb?: boolean;
+  orbFromRectRef?: React.MutableRefObject<DOMRect | null>;
   onSaveProfileName: (name: string) => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: (name: string) => Promise<void> | void;
@@ -57,6 +60,8 @@ export function WorkspacesHome({
   activeWorkspace,
   profileName,
   creatingWorkspace = false,
+  hideOrb = false,
+  orbFromRectRef,
   onSaveProfileName,
   onSelectWorkspace,
   onCreateWorkspace,
@@ -67,6 +72,28 @@ export function WorkspacesHome({
   const [creatingWs, setCreatingWs] = useState(false);
   const [wsDraft, setWsDraft] = useState("");
   const [submittingWs, setSubmittingWs] = useState(false);
+  const orbAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const from = orbFromRectRef?.current;
+    const el = orbAnchorRef.current;
+    if (!from || !el || hideOrb) return;
+    orbFromRectRef.current = null;
+    const to = el.getBoundingClientRect();
+    if (to.width < 4 || from.width < 4) return;
+    const dx = from.left + from.width * 0.5 - (to.left + to.width * 0.5);
+    const dy = from.top + from.height * 0.5 - (to.top + to.height * 0.5);
+    const s = Math.max(0.2, Math.min(3.5, from.width / to.width));
+    if (Math.hypot(dx, dy) < 2 && Math.abs(s - 1) < 0.02) return;
+    const anim = el.animate(
+      [
+        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${s})` },
+        { transform: "translate3d(0, 0, 0) scale(1)" },
+      ],
+      { duration: 640, easing: "cubic-bezier(0.42, 0, 0.2, 1)" }
+    );
+    return () => anim.cancel();
+  }, [hideOrb, orbFromRectRef]);
 
   const threadCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -103,7 +130,19 @@ export function WorkspacesHome({
 
   return (
     <div className="flex h-full w-full flex-col overflow-y-auto bg-transparent px-6 py-10 sm:px-12">
-      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-10">
+      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-8">
+        {/* Continuous living orb anchor for Launcher -> Home -> Chat */}
+        <div className="flex justify-center">
+          <div
+            ref={orbAnchorRef}
+            data-orb-anchor="home"
+            style={{ opacity: hideOrb ? 0 : 1 }}
+            className="flex h-[96px] w-[96px] items-center justify-center will-change-transform"
+          >
+            <ThermalOrb size={96} active={false} />
+          </div>
+        </div>
+
         {/* Profile Bar */}
         <motion.div
           initial={{ opacity: 0, y: 10 }}

@@ -42,6 +42,8 @@ export interface ChatPanelProps {
   backendReady?: boolean;
   hideEmptyState?: boolean;
   hideTopRightPill?: boolean;
+  hideOrb?: boolean;
+  orbFromRectRef?: React.MutableRefObject<DOMRect | null>;
   incognito?: boolean;
   profileName?: string;
   activeWorkspace?: string;
@@ -563,6 +565,8 @@ export function ChatPanel({
   backendReady = true,
   hideEmptyState = false,
   hideTopRightPill = false,
+  hideOrb = false,
+  orbFromRectRef,
   incognito = false,
   profileName = "",
   activeWorkspace = "default",
@@ -599,6 +603,28 @@ export function ChatPanel({
   const [scrollArrowsHovered, setScrollArrowsHovered] = useState(false);
   const scrollStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const orbAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const from = orbFromRectRef?.current;
+    const el = orbAnchorRef.current;
+    if (!from || !el || hideOrb) return;
+    orbFromRectRef.current = null;
+    const to = el.getBoundingClientRect();
+    if (to.width < 4 || from.width < 4) return;
+    const dx = from.left + from.width * 0.5 - (to.left + to.width * 0.5);
+    const dy = from.top + from.height * 0.5 - (to.top + to.height * 0.5);
+    const s = Math.max(0.2, Math.min(3.5, from.width / to.width));
+    if (Math.hypot(dx, dy) < 2 && Math.abs(s - 1) < 0.02) return;
+    const anim = el.animate(
+      [
+        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${s})` },
+        { transform: "translate3d(0, 0, 0) scale(1)" },
+      ],
+      { duration: 640, easing: "cubic-bezier(0.42, 0, 0.2, 1)" }
+    );
+    return () => anim.cancel();
+  }, [hideOrb, orbFromRectRef, messages.length]);
 
   const mentionMatches = useMemo(() => {
     if (mentionQuery === null || corpus.length === 0) return [];
@@ -1274,14 +1300,15 @@ export function ChatPanel({
                 transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                 className="inset-0 mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-3 text-center"
               >
-                <motion.div
-                  layout
-                  transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+                <div
+                  ref={orbAnchorRef}
+                  data-orb-anchor="chat"
                   data-workbench-hero-orb="true"
-                  className="flex h-[144px] w-[144px] items-center justify-center"
+                  style={{ opacity: hideOrb ? 0 : 1 }}
+                  className="flex h-[144px] w-[144px] items-center justify-center will-change-transform"
                 >
                   {showHeroOrb && <ThermalOrb size={144} active={isStreaming} />}
-                </motion.div>
+                </div>
 
                 <div
                   className="space-y-1.5 transition-opacity duration-300"
@@ -1491,7 +1518,14 @@ export function ChatPanel({
                     {/* Dedicated left gutter outside the glass card for the Active Reply Companion Orb */}
                     <div className="flex w-[60px] shrink-0 justify-center pt-1">
                       {isLatestAssistant ? (
-                        <ThermalOrb size={56} active={Boolean(m.isStreaming)} />
+                        <div
+                          ref={orbAnchorRef}
+                          data-orb-anchor="chat"
+                          style={{ opacity: hideOrb ? 0 : 1 }}
+                          className="flex h-[56px] w-[56px] items-center justify-center will-change-transform"
+                        >
+                          <ThermalOrb size={56} active={Boolean(m.isStreaming)} />
+                        </div>
                       ) : (
                         <span
                           aria-hidden="true"

@@ -181,6 +181,14 @@ export default function LitgraphWorkbench() {
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [balloonStageActive, setBalloonStageActive] = useState(false);
   const [viewMode, setViewMode] = useState<"home" | "chat">("home");
+  const orbFromRectRef = useRef<DOMRect | null>(null);
+  const transitionViewMode = useCallback((next: "home" | "chat" | ((v: "home" | "chat") => "home" | "chat")) => {
+    if (typeof document !== "undefined") {
+      orbFromRectRef.current =
+        document.querySelector<HTMLElement>("[data-orb-anchor]")?.getBoundingClientRect() ?? null;
+    }
+    setViewMode(next);
+  }, []);
   const [incognito, setIncognito] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1219,7 +1227,6 @@ export default function LitgraphWorkbench() {
       <OnyxLitgraphPreloader
         progress={bootProgress}
         forceOpen={replayBoot}
-        dissolveInPlace={viewMode === "home"}
         onPhaseChange={setBootPhase}
         onComplete={() => setReplayBoot(false)}
       />
@@ -1230,7 +1237,7 @@ export default function LitgraphWorkbench() {
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setViewMode((v) => (v === "home" ? "chat" : "home"))}
+            onClick={() => transitionViewMode((v) => (v === "home" ? "chat" : "home"))}
             className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
             title={viewMode === "home" ? "Return to chat" : "Workspaces home"}
           >
@@ -1317,7 +1324,7 @@ export default function LitgraphWorkbench() {
                       type="button"
                       onClick={() => {
                         setWsDropdownOpen(false);
-                        setViewMode("home");
+                        transitionViewMode("home");
                       }}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                     >
@@ -1517,14 +1524,24 @@ export default function LitgraphWorkbench() {
               activeWorkspace={activeWorkspace}
               profileName={profileName}
               creatingWorkspace={creatingWorkspace}
+              hideOrb={bootPhase !== "done"}
+              orbFromRectRef={orbFromRectRef}
               onSaveProfileName={handleSaveProfileName}
               onSelectWorkspace={async (wsId) => {
+                if (typeof document !== "undefined") {
+                  orbFromRectRef.current =
+                    document.querySelector<HTMLElement>("[data-orb-anchor]")?.getBoundingClientRect() ?? null;
+                }
                 if (wsId !== activeWorkspace) {
                   await handleSwitchWorkspace(wsId);
                 }
                 setViewMode("chat");
               }}
               onCreateWorkspace={async (name) => {
+                if (typeof document !== "undefined") {
+                  orbFromRectRef.current =
+                    document.querySelector<HTMLElement>("[data-orb-anchor]")?.getBoundingClientRect() ?? null;
+                }
                 await handleCreateWorkspace(name);
                 setViewMode("chat");
               }}
@@ -1673,6 +1690,8 @@ export default function LitgraphWorkbench() {
                 onWakeLlm={handleWakeLlm}
                 hideEmptyState={balloonStageActive || ingestTelemetry.active}
                 hideTopRightPill={menuOpen}
+                hideOrb={bootPhase !== "done"}
+                orbFromRectRef={orbFromRectRef}
                 incognito={incognito}
                 profileName={profileName}
                 activeWorkspace={activeWorkspace}

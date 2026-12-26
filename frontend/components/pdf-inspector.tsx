@@ -112,6 +112,7 @@ function mergeContiguousRects(rects: NormRect[]): NormRect[] {
 
 const MAX_CACHED_PDF_DOCS = 8;
 const pdfDocCache = new Map<string, PdfDocLike>();
+const inflightPdfDocs = new Map<string, Promise<PdfDocLike>>();
 
 function isPdfDocAlive(doc: PdfDocLike | null | undefined): doc is PdfDocLike {
   if (!doc) return false;
@@ -155,6 +156,40 @@ function setCachedPdfDoc(key: string, doc: PdfDocLike): void {
   }
 }
 
+async function loadPdfDocument(
+  pdfjs: { getDocument: (opts: Record<string, unknown>) => { promise: Promise<unknown> } },
+  url: string
+): Promise<PdfDocLike> {
+  const cached = getCachedPdfDoc(url);
+  if (cached) return cached;
+
+  const existing = inflightPdfDocs.get(url);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    const res = await fetch(url, { cache: "force-cache" });
+    if (!res.ok) throw new Error(`PDF fetch failed (${res.status})`);
+    const buf = await res.arrayBuffer();
+    const task = pdfjs.getDocument({
+      data: new Uint8Array(buf),
+      verbosity: 0,
+      disableAutoFetch: false,
+      disableStream: true,
+    });
+    const doc = (await task.promise) as unknown as PdfDocLike;
+    if (!isPdfDocAlive(doc)) {
+      throw new Error("PDF transport closed");
+    }
+    setCachedPdfDoc(url, doc);
+    return doc;
+  })().finally(() => {
+    inflightPdfDocs.delete(url);
+  });
+
+  inflightPdfDocs.set(url, promise);
+  return promise;
+}
+
 export function PdfInspector({
   target,
   openTabs = [],
@@ -176,13 +211,35 @@ export function PdfInspector({
   const tabStripRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const flipCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const flipShadowRef = useRef<HTMLDivElement | null>(null);
   const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const flipLockRef = useRef(false);
   const renderedPageRef = useRef<number | null>(null);
   const renderedUrlRef = useRef<string>("");
+  const latestTargetRef = useRef(target);
+  latestTargetRef.current = target;
   const pdfDocRef = useRef<PdfDocLike | null>(null);
   const loadingTaskRef = useRef<{ destroy?: () => Promise<void> } | null>(null);
+  const dragTurnRef = useRef<{
+    active: boolean;
+    dir: 0 | 1 | -1;
+    startX: number;
+    startTime: number;
+    progress: number;
+    ready: boolean;
+    basePage: number;
+    targetPage: number;
+  }>({
+    active: false,
+    dir: 0,
+    startX: 0,
+    startTime: 0,
+    progress: 0,
+    ready: false,
+    basePage: 1,
+    targetPage: 1,
+  });
 
   const topTaskRef = useRef<RenderTaskLike | null>(null);
   const rightTaskRef = useRef<RenderTaskLike | null>(null);
@@ -283,6 +340,7 @@ export function PdfInspector({
 
   const paperId = target?.paperId ?? null;
   const pdfUrlOverride = target?.pdfUrlOverride;
+  const resolvedUrl = paperId ? (pdfUrlOverride ?? pdfUrl(paperId)) : "";
   const page = target?.page ?? 1;
   const compareChoices = useMemo(() => {
     const set = new Set<string>();
@@ -654,31 +712,39 @@ export function PdfInspector({
     wrap.scrollTop += dy;
   }, [zoom, displayW, displayH]);
 
-  // Load PDF document (with module-level LRU cache for instant tab switching)
+  // Load PDF document strictly keyed on resolvedUrl (deduplicated fetch + ArrayBuffer + LRU cache)
   useEffect(() => {
-    if (!paperId) {
+    if (!resolvedUrl) {
       if (loadingTaskRef.current) {
         loadingTaskRef.current.destroy?.().catch(() => {});
         loadingTaskRef.current = null;
       }
       setPageDims({ w: 0, h: 0 });
       setRenderedPageKey("");
+      renderedUrlRef.current = "";
+      renderedPageRef.current = null;
       pdfDocRef.current = null;
       setNumPages(0);
+      setLoadingDoc(false);
       return;
     }
 
-    const resolvedUrl = pdfUrlOverride ?? pdfUrl(paperId);
     const cached = getCachedPdfDoc(resolvedUrl);
     if (cached) {
       let cancelled = false;
       setError(null);
-      setLoadingDoc(false);
       pdfDocRef.current = cached;
       setNumPages(cached.numPages);
+      const desiredPage = Math.min(Math.max(1, latestTargetRef.current?.page ?? 1), cached.numPages);
+      if (desiredPage !== (latestTargetRef.current?.page ?? 1)) {
+        onPageChange(desiredPage);
+      }
+      if (renderedUrlRef.current !== resolvedUrl || pageDims.w === 0) {
+        setLoadingDoc(true);
+      }
       if (isPdfDocAlive(cached)) {
         Promise.resolve()
-          .then(() => cached.getPage(Math.max(1, Math.min(cached.numPages, page))))
+          .then(() => cached.getPage(desiredPage))
           .then((p) => {
             if (cancelled) return;
             const ptVp = p.getViewport({ scale: 1 });
@@ -687,20 +753,22 @@ export function PdfInspector({
               Math.abs(prev.w - nextPt.w) > 0.5 || Math.abs(prev.h - nextPt.h) > 0.5 ? nextPt : prev
             );
             const wrap = scrollWrapRef.current;
-            const nextFit = computeFitZoom(
-              wrap?.offsetWidth ?? 0,
-              wrap?.offsetHeight ?? 0,
-              nextPt.w,
-              nextPt.h
-            );
+            const wrapW = wrap?.offsetWidth ?? 0;
+            const wrapH = wrap?.offsetHeight ?? 0;
+            const nextFit = computeFitZoom(wrapW, wrapH, nextPt.w, nextPt.h);
             prevFitZoomRef.current = nextFit;
             setZoom(nextFit);
             setDebouncedZoom(nextFit);
+            setViewportSize((prev) =>
+              prev.w === wrapW && prev.h === wrapH ? prev : { w: wrapW, h: wrapH }
+            );
+            setLoadingDoc(false);
           })
           .catch((err) => {
             if (isTransportError(err)) {
               pdfDocCache.delete(resolvedUrl);
             }
+            if (!cancelled) setLoadingDoc(false);
           });
       }
       return () => {
@@ -710,40 +778,27 @@ export function PdfInspector({
 
     setPageDims({ w: 0, h: 0 });
     setRenderedPageKey("");
+    renderedUrlRef.current = "";
+    renderedPageRef.current = null;
 
     let cancelled = false;
-    let resolvedIntoCache = false;
-    let activeTask: { destroy?: () => Promise<void> } | null = null;
     setLoadingDoc(true);
     setError(null);
-
-    if (loadingTaskRef.current) {
-      loadingTaskRef.current.destroy?.().catch(() => {});
-      loadingTaskRef.current = null;
-    }
 
     (async () => {
       try {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjs.getDocument({ url: resolvedUrl, verbosity: 0 });
-        activeTask = loadingTask as unknown as { destroy?: () => Promise<void> };
-        loadingTaskRef.current = activeTask;
-        const doc = (await loadingTask.promise) as unknown as PdfDocLike;
-        if (cancelled) {
-          // Only destroy an uncached document from an abandoned load
-          return;
-        }
-        if (!isPdfDocAlive(doc)) {
-          throw new Error("PDF transport closed");
-        }
-        setCachedPdfDoc(resolvedUrl, doc);
-        resolvedIntoCache = true;
-        loadingTaskRef.current = null;
+        const doc = await loadPdfDocument(
+          pdfjs as unknown as { getDocument: (opts: Record<string, unknown>) => { promise: Promise<unknown> } },
+          resolvedUrl
+        );
+        if (cancelled) return;
 
-        let firstPage: PdfPageLike;
+        const desiredPage = Math.min(Math.max(1, latestTargetRef.current?.page ?? 1), doc.numPages);
+        let targetPageObj: PdfPageLike;
         try {
-          firstPage = await doc.getPage(1);
+          targetPageObj = await doc.getPage(desiredPage);
         } catch (err) {
           if (isTransportError(err)) {
             pdfDocCache.delete(resolvedUrl);
@@ -752,7 +807,7 @@ export function PdfInspector({
           throw err;
         }
         if (cancelled) return;
-        const ptVp = firstPage.getViewport({ scale: 1 });
+        const ptVp = targetPageObj.getViewport({ scale: 1 });
         const nextPt = { w: ptVp.width, h: ptVp.height };
         setPagePtSize((prev) =>
           Math.abs(prev.w - nextPt.w) > 0.5 || Math.abs(prev.h - nextPt.h) > 0.5 ? nextPt : prev
@@ -769,6 +824,9 @@ export function PdfInspector({
         );
         pdfDocRef.current = doc;
         setNumPages(doc.numPages);
+        if (desiredPage !== (latestTargetRef.current?.page ?? 1)) {
+          onPageChange(desiredPage);
+        }
       } catch (err) {
         if (!cancelled) {
           if (isTransportError(err)) {
@@ -776,21 +834,16 @@ export function PdfInspector({
           } else {
             setError(err instanceof Error ? err.message : "Failed to load PDF");
           }
+          setLoadingDoc(false);
         }
-      } finally {
-        if (!cancelled) setLoadingDoc(false);
       }
     })();
 
     return () => {
       cancelled = true;
-      // Never destroy a loadingTask whose doc resolved into the LRU cache
-      if (!resolvedIntoCache && activeTask && loadingTaskRef.current === activeTask) {
-        activeTask.destroy?.().catch(() => {});
-        loadingTaskRef.current = null;
-      }
     };
-  }, [paperId, pdfUrlOverride]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedUrl]);
 
   // Keep the active PDF tab scrolled into view
   useEffect(() => {
@@ -825,7 +878,11 @@ export function PdfInspector({
         renderedPageRef.current = leftPage;
         renderedUrlRef.current = currentUrl;
         setError(null);
+        setLoadingDoc(false);
         setPageDims({ w: dims.w, h: dims.h });
+        if (latestTargetRef.current?.bbox || latestTargetRef.current?.subBboxesNorm?.length) {
+          requestAnimationFrame(() => setSpotlightVisible(true));
+        }
         setPagePtSize((prev) =>
           Math.abs(prev.w - dims.ptW) > 0.5 || Math.abs(prev.h - dims.ptH) > 0.5
             ? { w: dims.ptW, h: dims.ptH }
@@ -929,6 +986,7 @@ export function PdfInspector({
       if (!isSpreadMode && isPdfDocAlive(doc)) {
         const baseCanvas = canvasRef.current;
         const flipCanvas = flipCanvasRef.current;
+        const flipShadow = flipShadowRef.current;
         if (!baseCanvas || !flipCanvas || baseCanvas.width === 0) {
           onPageChange(next);
           return;
@@ -964,14 +1022,25 @@ export function PdfInspector({
             const anim = flipCanvas.animate(
               [
                 { transform: "rotateY(0deg)", opacity: 1, filter: "brightness(1)" },
-                { transform: "rotateY(-65deg)", opacity: 1, filter: "brightness(0.82)", offset: 0.55 },
-                { transform: "rotateY(-118deg)", opacity: 0.15, filter: "brightness(0.65)" },
+                { transform: "rotateY(-62deg)", opacity: 1, filter: "brightness(0.84)", offset: 0.55 },
+                { transform: "rotateY(-92deg)", opacity: 0.92, filter: "brightness(0.72)", offset: 0.82 },
+                { transform: "rotateY(-108deg)", opacity: 0.18, filter: "brightness(0.62)" },
               ],
-              { duration: 300, easing: "cubic-bezier(0.25, 0.85, 0.35, 1)", fill: "forwards" }
+              { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+            );
+            const shadowAnim = flipShadow?.animate(
+              [
+                { opacity: 0 },
+                { opacity: 0.55, offset: 0.5 },
+                { opacity: 0 },
+              ],
+              { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
             );
             await anim.finished.catch(() => {});
             flipCanvas.style.visibility = "hidden";
+            if (flipShadow) flipShadow.style.opacity = "0";
             anim.cancel();
+            shadowAnim?.cancel();
             onPageChange(next);
           } else {
             // Backward turn (cur -> prev): render prev to hidden flipCanvas, swing it left-to-right onto baseCanvas
@@ -979,16 +1048,26 @@ export function PdfInspector({
             syncFlipSize();
             await renderPageToCanvas(doc, next, flipCanvas, debouncedZoom, "under").catch(() => null);
             flipCanvas.style.transformOrigin = "left center";
-            flipCanvas.style.transform = "rotateY(-118deg)";
+            flipCanvas.style.transform = "rotateY(-108deg)";
             flipCanvas.style.opacity = "0.2";
             flipCanvas.style.visibility = "visible";
 
             const anim = flipCanvas.animate(
               [
-                { transform: "rotateY(-118deg)", opacity: 0.2, filter: "brightness(0.68)" },
+                { transform: "rotateY(-108deg)", opacity: 0.2, filter: "brightness(0.62)" },
+                { transform: "rotateY(-92deg)", opacity: 0.92, filter: "brightness(0.72)", offset: 0.18 },
+                { transform: "rotateY(-52deg)", opacity: 1, filter: "brightness(0.86)", offset: 0.52 },
                 { transform: "rotateY(0deg)", opacity: 1, filter: "brightness(1)" },
               ],
-              { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+              { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+            );
+            const shadowAnim = flipShadow?.animate(
+              [
+                { opacity: 0 },
+                { opacity: 0.55, offset: 0.5 },
+                { opacity: 0 },
+              ],
+              { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
             );
             await anim.finished.catch(() => {});
 
@@ -1002,11 +1081,14 @@ export function PdfInspector({
             renderedPageRef.current = next;
             renderedUrlRef.current = currentUrl;
             flipCanvas.style.visibility = "hidden";
+            if (flipShadow) flipShadow.style.opacity = "0";
             anim.cancel();
+            shadowAnim?.cancel();
             onPageChange(next);
           }
         } finally {
           flipCanvas.style.visibility = "hidden";
+          if (flipShadow) flipShadow.style.opacity = "0";
           flipLockRef.current = false;
           setAnimatingTurn(false);
         }
@@ -1063,7 +1145,7 @@ export function PdfInspector({
   }, [fitZoom]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || animatingTurn || textSelectActive) return;
+    if (e.button !== 0 || animatingTurn || flipLockRef.current || textSelectActive) return;
     const wrap = scrollWrapRef.current;
     dragRef.current = {
       active: true,
@@ -1075,6 +1157,16 @@ export function PdfInspector({
       startTime: performance.now(),
       previewedPage: null,
     };
+    dragTurnRef.current = {
+      active: true,
+      dir: 0,
+      startX: e.clientX,
+      startTime: performance.now(),
+      progress: 0,
+      ready: false,
+      basePage: page,
+      targetPage: page,
+    };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -1083,16 +1175,16 @@ export function PdfInspector({
     if (!d.active) return;
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
+    const atFitZoom = zoom <= fitZoom * 1.03;
 
     if (d.axis === "undecided" && Math.hypot(dx, dy) > 8) {
       const wrap = scrollWrapRef.current;
       const overflows = wrap
         ? wrap.scrollWidth > wrap.clientWidth + 2 || wrap.scrollHeight > wrap.clientHeight + 2
         : false;
-      const isZoomedIn = zoom > fitZoom + 0.02;
-      if (!isZoomedIn && Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1) {
+      if (atFitZoom && !textSelectActive && !expanded && Math.abs(dx) > Math.abs(dy) * 1.1 && numPages > 1) {
         d.axis = "turn";
-      } else if (isZoomedIn && overflows) {
+      } else if (!atFitZoom && overflows) {
         d.axis = "pan";
       } else {
         d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1 ? "turn" : "pan";
@@ -1109,6 +1201,74 @@ export function PdfInspector({
     }
 
     if (d.axis === "turn") {
+      // Interactive flipCanvas drag-turn in collapsed single-page mode
+      if (!isSpreadMode && !expanded && atFitZoom) {
+        const dt = dragTurnRef.current;
+        const baseCanvas = canvasRef.current;
+        const flipCanvas = flipCanvasRef.current;
+        const flipShadow = flipShadowRef.current;
+        const doc = pdfDocRef.current;
+        if (!baseCanvas || !flipCanvas || !doc || !isPdfDocAlive(doc) || baseCanvas.width === 0) return;
+
+        if (dt.dir === 0 && Math.abs(dx) > 10) {
+          const dir: 1 | -1 = dx < 0 ? 1 : -1;
+          const targetPage = dir === 1 ? page + 1 : page - 1;
+          if (targetPage < 1 || targetPage > numPages) return;
+          dt.dir = dir;
+          dt.basePage = page;
+          dt.targetPage = targetPage;
+          dt.ready = false;
+
+          flipCanvas.width = baseCanvas.width;
+          flipCanvas.height = baseCanvas.height;
+          flipCanvas.style.width = baseCanvas.style.width;
+          flipCanvas.style.height = baseCanvas.style.height;
+          flipCanvas.style.transformOrigin = "left center";
+
+          if (dir === 1) {
+            const fctx = flipCanvas.getContext("2d");
+            fctx?.clearRect(0, 0, flipCanvas.width, flipCanvas.height);
+            fctx?.drawImage(baseCanvas, 0, 0);
+            flipCanvas.style.transform = "rotateY(0deg)";
+            flipCanvas.style.opacity = "1";
+            flipCanvas.style.visibility = "visible";
+            dt.ready = true;
+            // Render incoming next page behind flipCanvas
+            renderPageToCanvas(doc, targetPage, baseCanvas, debouncedZoom, "top").catch(() => {});
+          } else {
+            flipCanvas.style.visibility = "hidden";
+            renderPageToCanvas(doc, targetPage, flipCanvas, debouncedZoom, "under")
+              .then(() => {
+                if (!dragTurnRef.current.active || dragTurnRef.current.dir !== -1) return;
+                dragTurnRef.current.ready = true;
+                flipCanvas.style.visibility = "visible";
+              })
+              .catch(() => {});
+          }
+        }
+
+        if (dt.dir !== 0) {
+          const span = Math.max(180, (displayW || pageDims.w || 320) * 0.72);
+          const p = Math.max(0, Math.min(1, Math.abs(dx) / span));
+          dt.progress = p;
+          if (dt.ready) {
+            const deg = dt.dir === 1 ? -108 * p : -108 * (1 - p);
+            const absDeg = Math.abs(deg);
+            const opacity = absDeg > 92 ? Math.max(0.18, 1 - (absDeg - 92) / 16) : 1;
+            const brightness = 1 - (absDeg / 108) * 0.36;
+            flipCanvas.style.transform = `rotateY(${deg}deg)`;
+            flipCanvas.style.opacity = String(opacity);
+            flipCanvas.style.filter = `brightness(${brightness})`;
+            flipCanvas.style.visibility = "visible";
+          }
+          if (flipShadow) {
+            flipShadow.style.opacity = String(Math.sin(p * Math.PI) * 0.55);
+          }
+        }
+        return;
+      }
+
+      // Expanded 2-page spread drag preview
       const wantPage = dx < 0 ? page + 1 : page - 1;
       const valid = wantPage >= 1 && wantPage <= numPages;
       if (valid && d.previewedPage !== wantPage && pdfDocRef.current && underCanvasRef.current) {
@@ -1127,8 +1287,10 @@ export function PdfInspector({
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
+    const dt = dragTurnRef.current;
     if (!d.active) return;
     d.active = false;
+    dt.active = false;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -1137,8 +1299,108 @@ export function PdfInspector({
     if (d.axis !== "turn") return;
 
     const dx = e.clientX - d.startX;
-    const dt = Math.max(16, performance.now() - d.startTime);
-    const vel = Math.abs(dx) / dt;
+    const elapsed = Math.max(16, performance.now() - d.startTime);
+    const vel = Math.abs(dx) / elapsed;
+
+    // Complete or spring back interactive single-page flipCanvas drag-turn
+    if (!isSpreadMode && !expanded && dt.dir !== 0) {
+      const baseCanvas = canvasRef.current;
+      const flipCanvas = flipCanvasRef.current;
+      const flipShadow = flipShadowRef.current;
+      const doc = pdfDocRef.current;
+      const currentUrl = pdfUrlOverride ?? (paperId ? pdfUrl(paperId) : "");
+      const shouldCommit = dt.progress >= 0.16 || (Math.abs(dx) > 24 && vel > 0.42);
+      const dir = dt.dir;
+      const targetPage = dt.targetPage;
+      const basePage = dt.basePage;
+      const startDeg = dir === 1 ? -108 * dt.progress : -108 * (1 - dt.progress);
+      dt.dir = 0;
+
+      if (!baseCanvas || !flipCanvas) return;
+      flipLockRef.current = true;
+      setAnimatingTurn(true);
+
+      const finish = async () => {
+        try {
+          if (shouldCommit) {
+            soundFX.playPageTurn();
+            const endDeg = dir === 1 ? -108 : 0;
+            const endOpacity = dir === 1 ? 0.18 : 1;
+            const endBrightness = dir === 1 ? 0.64 : 1;
+            const anim = flipCanvas.animate(
+              [
+                {
+                  transform: `rotateY(${startDeg}deg)`,
+                  opacity: Number(flipCanvas.style.opacity || 1),
+                  filter: flipCanvas.style.filter || "brightness(1)",
+                },
+                {
+                  transform: `rotateY(${endDeg}deg)`,
+                  opacity: endOpacity,
+                  filter: `brightness(${endBrightness})`,
+                },
+              ],
+              { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+            );
+            const shadowAnim = flipShadow?.animate(
+              [{ opacity: Math.sin(dt.progress * Math.PI) * 0.55 }, { opacity: 0 }],
+              { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+            );
+            await anim.finished.catch(() => {});
+            if (dir === -1 && flipCanvas.width > 0 && flipCanvas.height > 0) {
+              const bctx = baseCanvas.getContext("2d");
+              baseCanvas.width = flipCanvas.width;
+              baseCanvas.height = flipCanvas.height;
+              bctx?.clearRect(0, 0, baseCanvas.width, baseCanvas.height);
+              bctx?.drawImage(flipCanvas, 0, 0);
+            }
+            renderedPageRef.current = targetPage;
+            renderedUrlRef.current = currentUrl;
+            flipCanvas.style.visibility = "hidden";
+            if (flipShadow) flipShadow.style.opacity = "0";
+            anim.cancel();
+            shadowAnim?.cancel();
+            onPageChange(targetPage);
+          } else {
+            // Spring back to base page
+            const endDeg = dir === 1 ? 0 : -108;
+            const anim = flipCanvas.animate(
+              [
+                {
+                  transform: `rotateY(${startDeg}deg)`,
+                  opacity: Number(flipCanvas.style.opacity || 1),
+                },
+                {
+                  transform: `rotateY(${endDeg}deg)`,
+                  opacity: dir === 1 ? 1 : 0.18,
+                },
+              ],
+              { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" }
+            );
+            await anim.finished.catch(() => {});
+            if (dir === 1 && flipCanvas.width > 0 && flipCanvas.height > 0) {
+              const bctx = baseCanvas.getContext("2d");
+              baseCanvas.width = flipCanvas.width;
+              baseCanvas.height = flipCanvas.height;
+              bctx?.clearRect(0, 0, baseCanvas.width, baseCanvas.height);
+              bctx?.drawImage(flipCanvas, 0, 0);
+            } else if (dir === 1 && doc && isPdfDocAlive(doc)) {
+              await renderPageToCanvas(doc, basePage, baseCanvas, debouncedZoom, "top").catch(() => {});
+            }
+            flipCanvas.style.visibility = "hidden";
+            if (flipShadow) flipShadow.style.opacity = "0";
+            anim.cancel();
+          }
+        } finally {
+          flipCanvas.style.visibility = "hidden";
+          if (flipShadow) flipShadow.style.opacity = "0";
+          flipLockRef.current = false;
+          setAnimatingTurn(false);
+        }
+      };
+      void finish();
+      return;
+    }
 
     if ((dx < -55 || (dx < -25 && vel > 0.45)) && page < numPages) {
       setAnimatingTurn(true);
@@ -1740,9 +2002,19 @@ export function PdfInspector({
                   height: displayH ?? "auto",
                   visibility: "hidden",
                   transformOrigin: "left center",
-                  backfaceVisibility: "hidden",
+                  backfaceVisibility: "visible",
+                  willChange: "transform, opacity, filter",
                 }}
                 className="pointer-events-none absolute inset-0 z-30 block rounded-lg bg-white shadow-2xl"
+              />
+              <div
+                ref={flipShadowRef}
+                style={{
+                  opacity: 0,
+                  background:
+                    "linear-gradient(90deg, rgba(4,5,14,0.48) 0%, rgba(4,5,14,0.18) 28%, rgba(255,255,255,0.16) 52%, transparent 78%)",
+                }}
+                className="pointer-events-none absolute inset-0 z-[35] rounded-lg"
               />
 
               {isSpreadMode && rightPage !== null && (
