@@ -820,9 +820,11 @@ export function OnyxLitgraphPreloader({
 
   React.useEffect(() => {
     if (phase === "done") return;
+    const IGNORED_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Tab"]);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
+      if (IGNORED_KEYS.has(e.key)) return;
+      e.preventDefault();
+      if (phase !== "handoff") {
         beginHandoff();
       }
     };

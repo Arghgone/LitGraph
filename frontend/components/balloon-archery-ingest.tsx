@@ -6,6 +6,8 @@ import type { IngestTelemetryState } from "@/lib/ui-types";
 
 export interface BalloonArcheryIngestProps {
   ingest: IngestTelemetryState;
+  backgrounded?: boolean;
+  onBackground?: () => void;
   llmOnline: boolean;
   statusLoaded: boolean;
   workbenchActive: boolean;
@@ -215,6 +217,8 @@ function drawGlossyTeardrop(
 
 export function BalloonArcheryIngest({
   ingest,
+  backgrounded = false,
+  onBackground,
   llmOnline,
   statusLoaded,
   workbenchActive,
@@ -247,15 +251,19 @@ export function BalloonArcheryIngest({
   }, [stageVisible]);
 
   useEffect(() => {
-    if (ingest.active) {
+    if (ingest.active && !backgrounded) {
       setStandbyActive(false);
       setFadingOut(false);
       setStageEntered(false);
       setStageVisible(true);
       onDockedRef.current(false);
       requestAnimationFrame(() => requestAnimationFrame(() => setStageEntered(true)));
+    } else if (ingest.active && backgrounded) {
+      if (composerShellRef.current) composerShellRef.current.style.transform = "";
+      setStageVisible(false);
+      onDockedRef.current(true);
     }
-  }, [ingest.active]);
+  }, [ingest.active, backgrounded, composerShellRef]);
 
   useEffect(() => {
     if (stageVisible || !statusLoaded) return;
@@ -1706,6 +1714,7 @@ export function BalloonArcheryIngest({
                 if (composerShellRef.current) composerShellRef.current.style.transform = "";
                 setStageVisible(false);
                 onComposerDockedChange(true);
+                onBackground?.();
               }}
               className="absolute right-4 top-3 z-40 cursor-pointer rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/88 px-3.5 py-1.5 font-mono text-[10.5px] tracking-wider text-[#cedffc] shadow-lg backdrop-blur-md transition-colors hover:border-[#cedffc]/60 hover:bg-[#1a1838]"
             >

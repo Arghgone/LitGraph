@@ -85,7 +85,7 @@ const DEFAULT_FIT_ZOOM = 1.0;
 
 function computeFitZoom(wrapW: number, wrapH: number, ptW: number, ptH: number): number {
   if (wrapW > 40 && wrapH > 40 && ptW > 0 && ptH > 0) {
-    return +Math.min((wrapW - 10) / ptW, (wrapH - 10) / ptH).toFixed(4);
+    return +Math.min((wrapW - 12) / ptW, (wrapH - 12) / ptH).toFixed(4);
   }
   return DEFAULT_FIT_ZOOM;
 }
@@ -190,6 +190,37 @@ async function loadPdfDocument(
 
   inflightPdfDocs.set(url, promise);
   return promise;
+}
+
+let workerWarmed = false;
+export async function warmupPdfWorker(): Promise<void> {
+  if (workerWarmed || typeof window === "undefined") return;
+  workerWarmed = true;
+  try {
+    const pdfjs = await import("pdfjs-dist");
+    pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+  } catch {
+    /* ignore */
+  }
+}
+
+export function prefetchPdfUrl(url: string): void {
+  if (!url || typeof window === "undefined") return;
+  if (getCachedPdfDoc(url) || inflightPdfDocs.has(url)) return;
+  void (async () => {
+    try {
+      const pdfjs = await import("pdfjs-dist");
+      pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+      await loadPdfDocument(
+        pdfjs as unknown as {
+          getDocument: (opts: Record<string, unknown>) => { promise: Promise<unknown> };
+        },
+        url
+      );
+    } catch {
+      /* best-effort prefetch */
+    }
+  })();
 }
 
 export function PdfInspector({
@@ -1488,11 +1519,8 @@ export function PdfInspector({
 
     readyFiredRef.current = triggerId;
 
-    if (spotlightRects.length > 0 && pageDims.h > 0) {
-      const first = spotlightRects[0];
-      const targetY = first.y0 * pageDims.h - wrap.clientHeight * 0.32;
-      wrap.scrollTo({ top: Math.max(0, targetY), behavior: "auto" });
-    }
+    // Keep PDF centered at full fit (no off-center BBox auto-pan)
+    wrap.scrollTo({ top: 0, left: 0, behavior: "auto" });
 
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
@@ -1538,13 +1566,12 @@ export function PdfInspector({
     };
   }, [bboxVisible, sparkLandedId, target?.spotlightTriggerId]);
 
+  // Keep PDF centered cleanly at top-left fit on page/citation load (no off-center auto-pan)
   useEffect(() => {
     const wrap = scrollWrapRef.current;
-    if (!wrap || !spotlightRects.length || !pageDims.h) return;
-    const first = spotlightRects[0];
-    const targetY = first.y0 * pageDims.h - wrap.clientHeight * 0.32;
-    wrap.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
-  }, [paperId, page, spotlightRects, pageDims.h]);
+    if (!wrap) return;
+    wrap.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  }, [paperId, page]);
 
   useEffect(() => {
     if (!expanded) return;

@@ -222,18 +222,86 @@ export function GraphExplorer({
 
     let W = 800;
     let H = 600;
+    let lastLayoutW = 0;
+    let lastLayoutH = 0;
+
+    const computeSettledLayout = (cssW: number, cssH: number) => {
+      const spreadX = Math.max(110, cssW * 0.34);
+      const spreadY = Math.max(110, cssH * 0.34);
+      const nCount = Math.max(1, simNodes.length);
+      for (let i = 0; i < simNodes.length; i++) {
+        const ang = (i / nCount) * Math.PI * 2;
+        simNodes[i].baseX = Math.cos(ang) * spreadX * (0.72 + (i % 3) * 0.14);
+        simNodes[i].baseY = Math.sin(ang) * spreadY * (0.72 + ((i + 1) % 3) * 0.14);
+        simNodes[i].vx = 0;
+        simNodes[i].vy = 0;
+      }
+      for (let iter = 0; iter < 120; iter++) {
+        for (let i = 0; i < simNodes.length; i++) {
+          for (let j = i + 1; j < simNodes.length; j++) {
+            const a = simNodes[i];
+            const b = simNodes[j];
+            const dx = b.baseX - a.baseX;
+            const dy = b.baseY - a.baseY;
+            const d2 = dx * dx + dy * dy + 1;
+            const d = Math.sqrt(d2);
+            const minD = Math.max(68, Math.min(130, Math.min(cssW, cssH) * 0.24));
+            if (d < minD) {
+              const push = ((minD - d) / d) * 0.22;
+              a.baseX -= dx * push;
+              a.baseY -= dy * push;
+              b.baseX += dx * push;
+              b.baseY += dy * push;
+            }
+          }
+        }
+        for (const e of edges) {
+          const dx = e.b.baseX - e.a.baseX;
+          const dy = e.b.baseY - e.a.baseY;
+          const d = Math.sqrt(dx * dx + dy * dy) || 1;
+          const targetD = Math.min(cssW, cssH) * 0.32;
+          const pull = ((d - targetD) / d) * 0.04;
+          e.a.baseX += dx * pull;
+          e.a.baseY += dy * pull;
+          e.b.baseX -= dx * pull;
+          e.b.baseY -= dy * pull;
+        }
+        for (const sn of simNodes) {
+          sn.baseX *= 0.96;
+          sn.baseY *= 0.96;
+          sn.x = sn.baseX;
+          sn.y = sn.baseY;
+        }
+      }
+      lastLayoutW = cssW;
+      lastLayoutH = cssH;
+    };
+
     const resize = () => {
-      const r = canvas.getBoundingClientRect();
+      const host = canvas.parentElement ?? canvas;
+      const r = host.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = Math.max(300, r.width);
-      H = Math.max(300, r.height);
-      viewportRef.current = { w: W, h: H };
-      canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
+      const cssW = Math.max(200, Math.round(r.width));
+      const cssH = Math.max(200, Math.round(r.height));
+      W = cssW;
+      H = cssH;
+      viewportRef.current = { w: cssW, h: cssH };
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (Math.abs(cssW - lastLayoutW) > 12 || Math.abs(cssH - lastLayoutH) > 12) {
+        computeSettledLayout(cssW, cssH);
+      }
     };
     resize();
-    window.addEventListener("resize", resize);
+    const ro = new ResizeObserver(() => {
+      resize();
+      fitGraphView();
+      draw();
+    });
+    if (canvas.parentElement) ro.observe(canvas.parentElement);
 
     let raf = 0;
     let lastDraw = 0;
@@ -446,8 +514,9 @@ export function GraphExplorer({
     scheduleStep();
     return () => {
       cancelAnimationFrame(raf);
+      ro.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", onResize);
       requestDrawRef.current = () => {};
       reheatRef.current = () => {};
     };
@@ -480,45 +549,37 @@ export function GraphExplorer({
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
-      {/* Floating minimal controls with merged Expand / PDF / Close */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 px-3.5 py-1.5 font-mono text-[11px] text-[var(--text-secondary)] backdrop-blur-xl">
+      {/* Single compact top bar: stats left, [PDF] [Refresh] [Expand] [Close] right */}
+      <div className="z-20 flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3">
+        <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-secondary)]">
           <span>{graph?.stats.papers ?? 0} papers</span>
           <span className="text-[var(--text-muted)]">·</span>
           <span>{graph?.stats.edges ?? 0} links</span>
-          <button
-            type="button"
-            onClick={fitGraphView}
-            className="text-[var(--text-muted)] hover:text-[#cedffc] cursor-pointer"
-            title="Fit view"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="text-[var(--text-muted)] hover:text-[#cedffc] cursor-pointer"
-            title="Refresh graph"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
         </div>
-        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 p-1 backdrop-blur-xl">
+        <div className="flex items-center gap-0.5">
           {onSwitchToPdf && hasPdfTabs && (
             <button
               type="button"
               onClick={onSwitchToPdf}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
               title="Switch to PDF Reader"
             >
               <FileText className="h-3.5 w-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+            title="Refresh graph"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
           {onToggleExpand && (
             <button
               type="button"
               onClick={onToggleExpand}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
               title={expanded ? "Restore split pane" : "Expand graph"}
             >
               {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -528,7 +589,7 @@ export function GraphExplorer({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
               title="Close panel"
             >
               <X className="h-3.5 w-3.5" />

@@ -190,14 +190,25 @@ export function LitgraphSidebar({
       ref={wrapperRef}
       onPointerDownCapture={() => setEngaged(true)}
       onFocusCapture={() => setEngaged(true)}
-      className="h-full shrink-0"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => {
+        if (!lockedOpen) setOpen(false);
+      }}
+      className="relative h-full w-12 shrink-0"
     >
+      <div
+        className={`transition-[width] duration-200 ease-out ${
+          effectiveOpen
+            ? "absolute bottom-0 left-0 top-0 z-40 w-[272px] shadow-2xl"
+            : "relative h-full w-12"
+        }`}
+      >
       <AceternitySidebar
         open={effectiveOpen}
         setOpen={lockedOpen ? () => {} : setOpen}
-        animate
+        animate={false}
       >
-        <SidebarBody className="lg-glass-panel !h-full !justify-between overflow-x-hidden border-r !px-2.5 !py-3">
+        <SidebarBody className="lg-glass-panel !h-full !w-full !justify-between overflow-x-hidden border-r !px-2.5 !py-3">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
             {effectiveOpen ? (
               <>
@@ -403,20 +414,6 @@ export function LitgraphSidebar({
                       </button>
 
                       <div className="ml-2 flex items-center gap-1.5">
-                        {onAddPdfs && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onAddPdfs();
-                            }}
-                            title="Add PDFs to corpus"
-                            aria-label="Add PDFs to corpus"
-                            className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--text-primary)]"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={onSyncCache}
@@ -756,6 +753,7 @@ export function LitgraphSidebar({
           </div>
         </SidebarBody>
       </AceternitySidebar>
+      </div>
     </div>
   );
 }

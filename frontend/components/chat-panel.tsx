@@ -119,6 +119,7 @@ function useLiveVoiceDictation(
   const [audioLevel, setAudioLevel] = useState(0);
 
   const recorderRef = useRef<OfflineRecorderHandle | null>(null);
+  const latestPartialRef = useRef("");
   const onCommitRef = useRef(onCommit);
   onCommitRef.current = onCommit;
   const sttModelRef = useRef(sttModel);
@@ -143,22 +144,30 @@ function useLiveVoiceDictation(
     }
     if (discard) {
       rec.cancel();
+      latestPartialRef.current = "";
       setTranscript("");
       setThinking(false);
       return;
     }
+    const fallbackPartial = latestPartialRef.current;
     setThinking(true);
-    setTranscript("Transcribing locally…");
+    if (!fallbackPartial) setTranscript("Transcribing locally…");
     try {
       const wav = await rec.stop();
+      let finalText = "";
       if (wav.size > 44) {
-        const res = await transcribeAudioOffline(wav, sttModelRef.current);
-        const text = (res.text ?? "").trim();
-        if (text) onCommitRef.current(text);
+        const res = await transcribeAudioOffline(wav, {
+          model: sttModelRef.current,
+          partial: false,
+        });
+        finalText = (res.text ?? "").trim();
       }
+      const chosen = finalText || fallbackPartial;
+      if (chosen) onCommitRef.current(chosen);
     } catch {
-      /* gracefully return to composer */
+      if (fallbackPartial) onCommitRef.current(fallbackPartial);
     } finally {
+      latestPartialRef.current = "";
       setTranscript("");
       setThinking(false);
     }
@@ -166,10 +175,26 @@ function useLiveVoiceDictation(
 
   const start = useCallback(async () => {
     if (disabled || listening || thinking) return;
+    latestPartialRef.current = "";
     setTranscript("");
     setAudioLevel(0);
     try {
-      const handle = await startOfflineMicRecorder((lv) => setAudioLevel(lv));
+      const handle = await startOfflineMicRecorder({
+        onLevel: (lv) => setAudioLevel(lv),
+        partialIntervalMs: 750,
+        onPartialAudio: async (wav, signal) => {
+          const res = await transcribeAudioOffline(wav, {
+            model: sttModelRef.current,
+            partial: true,
+            signal,
+          });
+          const txt = (res.text ?? "").trim();
+          if (!signal.aborted && txt) {
+            latestPartialRef.current = txt;
+            setTranscript(txt);
+          }
+        },
+      });
       recorderRef.current = handle;
       setListening(true);
     } catch {
@@ -964,28 +989,47 @@ export function ChatPanel({
     return () => window.removeEventListener("keydown", onShortcut, true);
   }, [composerDisabled, voice.supported, voice.listening, voice.toggle]);
 
-  // While dictating offline: Enter stops & transcribes into composer (pressing Enter again sends); Escape cancels
+  // Capture-phase Enter listener while dictating offline: Enter stops & transcribes (2nd Enter sends); Escape cancels
+  const stopVoiceRef = useRef(() => {});
+  const cancelVoiceRef = useRef(() => {});
+  stopVoiceRef.current = () => {
+    void voice.stop(false).then(() => {
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+    });
+  };
+  cancelVoiceRef.current = () => {
+    void voice.stop(true).then(() => {
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    });
+  };
+
   useEffect(() => {
     if (!voice.listening) return;
     const onWinKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         return; // Handled by global toggle above
       }
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        e.stopPropagation();
-        void voice.stop(false);
+        e.stopImmediatePropagation();
+        stopVoiceRef.current();
         return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        void voice.stop(true);
-        setTimeout(() => textareaRef.current?.focus(), 20);
+        e.stopImmediatePropagation();
+        cancelVoiceRef.current();
       }
     };
-    window.addEventListener("keydown", onWinKey, true);
-    return () => window.removeEventListener("keydown", onWinKey, true);
-  }, [voice.listening, voice.stop]);
+    window.addEventListener("keydown", onWinKey, { capture: true });
+    return () => window.removeEventListener("keydown", onWinKey, { capture: true });
+  }, [voice.listening]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionQuery !== null && mentionMatches.length > 0) {

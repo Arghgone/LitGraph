@@ -41,6 +41,7 @@ import {
   listChatExports,
   listWorkspaces,
   locatePdfSnippet,
+  pdfUrl,
   startLlm,
   stopLlm,
   streamChat,
@@ -90,7 +91,7 @@ import { ShortcutsModal } from "@/components/shortcuts-modal";
 import { WorkspacesHome } from "@/components/workspaces-home";
 import { StagedFigurineShelf } from "@/components/staged-figurine-shelf";
 import { ChatPanel, REFUSAL_TEXT_RE } from "@/components/chat-panel";
-import { PdfInspector } from "@/components/pdf-inspector";
+import { PdfInspector, prefetchPdfUrl, warmupPdfWorker } from "@/components/pdf-inspector";
 import { GraphExplorer } from "@/components/graph-explorer";
 import { CitationSpark } from "@/components/citation-spark";
 import { CommandPalette } from "@/components/command-palette";
@@ -182,6 +183,11 @@ export default function LitgraphWorkbench() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [balloonStageActive, setBalloonStageActive] = useState(false);
+  const [ingestBackgrounded, setIngestBackgrounded] = useState(false);
+  const [ingestPillOpen, setIngestPillOpen] = useState(false);
+  const prevIngestActiveRef = useRef(false);
+  const prevLlmOnlineRef = useRef(false);
+  const postIngestRefreshPendingRef = useRef(false);
   const [viewMode, setViewMode] = useState<"home" | "chat">("home");
   const orbFromRectRef = useRef<DOMRect | null>(null);
   const transitionViewMode = useCallback((next: "home" | "chat" | ((v: "home" | "chat") => "home" | "chat")) => {
@@ -1008,6 +1014,74 @@ export default function LitgraphWorkbench() {
     }
   };
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void warmupPdfWorker();
+    }, 1200);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  // Staggered prefetch of first 2 unique cited PDFs from latest assistant turn
+  useEffect(() => {
+    if (isStreaming || messages.length === 0) return;
+    const lastAsst = [...messages].reverse().find((m) => m.role === "assistant" && !m.isStreaming);
+    if (!lastAsst?.records?.length) return;
+    const uniq: string[] = [];
+    for (const r of lastAsst.records) {
+      const pid = (r.paper_id ?? "").trim();
+      if (pid && pid.toLowerCase().endsWith(".pdf") && !uniq.includes(pid)) {
+        uniq.push(pid);
+        if (uniq.length >= 2) break;
+      }
+    }
+    const timers = uniq.map((pid, idx) =>
+      window.setTimeout(() => prefetchPdfUrl(pdfUrl(pid)), idx * 250)
+    );
+    return () => timers.forEach((id) => window.clearTimeout(id));
+  }, [isStreaming, messages]);
+
+  // Clear background flag & auto-refresh Corpus/Graph when ingest finishes or LLM comes back online post-ingest
+  useEffect(() => {
+    const wasActive = prevIngestActiveRef.current;
+    const isNowActive = ingestTelemetry.active;
+    prevIngestActiveRef.current = isNowActive;
+    if (wasActive && !isNowActive) {
+      setIngestBackgrounded(false);
+      setIngestPillOpen(false);
+      postIngestRefreshPendingRef.current = true;
+      void (async () => {
+        await refreshAll();
+        await refreshGraph();
+        setNoticeBanner("Indexed PDFs are now visible in Corpus & Graph");
+        setTimeout(
+          () => setNoticeBanner((cur) => (cur?.startsWith("Indexed PDFs") ? null : cur)),
+          4000
+        );
+      })();
+      const safety = window.setTimeout(() => {
+        void refreshAll();
+        void refreshGraph();
+      }, 1200);
+      return () => window.clearTimeout(safety);
+    }
+  }, [ingestTelemetry.active, refreshAll, refreshGraph]);
+
+  useEffect(() => {
+    const wasOnline = prevLlmOnlineRef.current;
+    const isOnline = Boolean(status?.llm_online);
+    prevLlmOnlineRef.current = isOnline;
+    if (!wasOnline && isOnline && postIngestRefreshPendingRef.current) {
+      postIngestRefreshPendingRef.current = false;
+      void refreshAll();
+      void refreshGraph();
+      setNoticeBanner("Indexing & model reload complete — Corpus & Graph updated");
+      setTimeout(
+        () => setNoticeBanner((cur) => (cur?.startsWith("Indexing & model reload") ? null : cur)),
+        4000
+      );
+    }
+  }, [status?.llm_online, refreshAll, refreshGraph]);
+
   const handleCreateWorkspace = async (name: string) => {
     if (!backendReady) {
       setNoticeBanner("Starting local engine — try again in a moment");
@@ -1020,23 +1094,17 @@ export default function LitgraphWorkbench() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       await Promise.race([
-        createWorkspace(name, "", true),
+        createWorkspace(name, "", false),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error("Timed out after 12s")), 12000);
         }),
       ]);
-      setMessages([]);
-      setOpenPdfTabs([]);
-      setPdfTarget(null);
-      setPdfOpen(false);
-      setPdfExpanded(false);
-      setRightPinned(false);
-      setRightHoverOpen(false);
-      setDraftQuote(null);
       await refreshAll();
-      await refreshGraph();
-      setNoticeBanner(`Created ${name}`);
-      setTimeout(() => setNoticeBanner((cur) => (cur === `Created ${name}` ? null : cur)), 2500);
+      setNoticeBanner(`Created workspace "${name}"`);
+      setTimeout(
+        () => setNoticeBanner((cur) => (cur === `Created workspace "${name}"` ? null : cur)),
+        2500
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not create workspace";
       setNoticeBanner(`Failed to create ${name}: ${msg}`);
@@ -1416,28 +1484,80 @@ export default function LitgraphWorkbench() {
 
         {/* Right: Background Ingest Pill · LLM Status · 3-Dots Menu */}
         <div className="flex shrink-0 items-center gap-1.5">
-          {((ingestTelemetry.active && !balloonStageActive) || indexedFlash) && (
-            <button
-              type="button"
-              onClick={() => {
-                if (ingestTelemetry.active) setBalloonStageActive(true);
-              }}
-              className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/40 bg-[#4949fe]/12 px-2.5 py-1 font-mono text-[11px] text-[#4949fe] dark:text-[#cedffc] sm:flex"
-              title={ingestTelemetry.active ? "Show indexing stage" : "Indexing complete"}
-            >
-              {ingestTelemetry.active ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>
-                    {ingestTelemetry.phase === "llm_restore"
-                      ? "Restoring LLM…"
-                      : `Indexing ${Object.keys(ingestTelemetry.papers).length}/${Math.max(1, ingestTelemetry.files.length)}…`}
-                  </span>
-                </>
-              ) : (
-                <span>Indexed ✓</span>
+          {((ingestTelemetry.active && ingestBackgrounded) || (ingestTelemetry.active && !balloonStageActive) || indexedFlash) && (
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => {
+                  if (ingestTelemetry.active) setIngestPillOpen((v) => !v);
+                }}
+                className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/40 bg-[#4949fe]/12 px-2.5 py-1 font-mono text-[11px] text-[#4949fe] dark:text-[#cedffc]"
+                title={ingestTelemetry.active ? "View indexing progress" : "Indexing complete"}
+              >
+                {ingestTelemetry.active ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>
+                      {ingestTelemetry.phase === "llm_restore"
+                        ? "Restoring LLM…"
+                        : `Indexing ${Object.keys(ingestTelemetry.papers).length}/${Math.max(1, ingestTelemetry.files.length)}…`}
+                    </span>
+                  </>
+                ) : (
+                  <span>Indexed ✓</span>
+                )}
+              </button>
+
+              {ingestTelemetry.active && ingestPillOpen && (
+                <div className="absolute right-0 top-full z-[90] mt-2 w-72 rounded-xl border border-[var(--border-strong)] bg-white p-3 shadow-2xl dark:bg-[#0d0c1e]">
+                  <div className="mb-2 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <span>{ingestTelemetry.phase || "Indexing"}</span>
+                    <span>
+                      {Object.keys(ingestTelemetry.papers).length}/{Math.max(1, ingestTelemetry.files.length)}
+                    </span>
+                  </div>
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5 text-xs">
+                    {ingestTelemetry.files.map((f) => {
+                      const doneStats = ingestTelemetry.papers[f.name];
+                      const statusLabel = doneStats
+                        ? "Indexed ✓"
+                        : ingestTelemetry.phase === "odl_parse" || ingestTelemetry.phase === "ast_build"
+                          ? "Parsing"
+                          : ingestTelemetry.phase === "embed_index"
+                            ? "Indexing"
+                            : "Queued";
+                      return (
+                        <div
+                          key={f.name}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-subtle)] px-2 py-1"
+                        >
+                          <span className="truncate font-mono text-[11px] text-[var(--text-primary)]">
+                            {f.name}
+                          </span>
+                          <span
+                            className={`shrink-0 font-mono text-[10px] ${
+                              doneStats ? "text-emerald-500" : "text-[#949cfe]"
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIngestPillOpen(false);
+                      setIngestBackgrounded(false);
+                    }}
+                    className="mt-2.5 flex w-full cursor-pointer items-center justify-center rounded-lg border border-[#949cfe]/45 bg-[#4949fe]/15 px-3 py-1.5 font-mono text-[11px] text-[#4949fe] transition-colors hover:bg-[#4949fe]/25 dark:text-[#cedffc]"
+                  >
+                    Show Archery Theatre
+                  </button>
+                </div>
               )}
-            </button>
+            </div>
           )}
 
           <button
@@ -1602,12 +1722,7 @@ export default function LitgraphWorkbench() {
                 setViewMode("chat");
               }}
               onCreateWorkspace={async (name) => {
-                if (typeof document !== "undefined") {
-                  orbFromRectRef.current =
-                    document.querySelector<HTMLElement>("[data-orb-anchor]")?.getBoundingClientRect() ?? null;
-                }
                 await handleCreateWorkspace(name);
-                setViewMode("chat");
               }}
               onDeleteWorkspace={handleDeleteWorkspace}
             />
@@ -1777,6 +1892,8 @@ export default function LitgraphWorkbench() {
             </PaneErrorBoundary>
             <BalloonArcheryIngest
               ingest={ingestTelemetry}
+              backgrounded={ingestBackgrounded}
+              onBackground={() => setIngestBackgrounded(true)}
               llmOnline={Boolean(status?.llm_online)}
               statusLoaded={statusLoaded}
               workbenchActive={viewMode === "chat" && !pdfExpanded && messages.length === 0}
@@ -1786,7 +1903,7 @@ export default function LitgraphWorkbench() {
               onStartLlm={handleWakeLlm}
             />
 
-            {/* Right Sidebar: Hover-to-peek 44px icon rail + Auto-dock on interaction */}
+            {/* Right Sidebar: fixed 44px rail in flow + absolute overlay hover-peek (zero reflow!) */}
             <div
               onMouseEnter={() => {
                 if (!rightPinned) setRightHoverOpen(true);
@@ -1794,22 +1911,29 @@ export default function LitgraphWorkbench() {
               onMouseLeave={() => {
                 if (!rightPinned) setRightHoverOpen(false);
               }}
-              onPointerDownCapture={() => {
-                if (rightHoverOpen && !rightPinned) setRightPinned(true);
-              }}
-              onWheelCapture={() => {
-                if (rightHoverOpen && !rightPinned) setRightPinned(true);
-              }}
               className={
                 pdfExpanded
                   ? "absolute inset-0 z-40 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
                   : rightPinned
                     ? "lg-glass-panel relative flex h-full w-[49%] min-w-[520px] max-w-[860px] shrink-0 flex-col overflow-hidden border-l transition-[width] duration-200"
-                    : rightHoverOpen
-                      ? "lg-glass-panel absolute inset-y-0 right-0 z-30 flex h-full w-[49%] min-w-[520px] max-w-[820px] flex-col overflow-hidden border-l transition-[width] duration-200"
-                      : "lg-glass-panel relative flex h-full w-[44px] shrink-0 flex-col items-center gap-2 border-l py-3"
+                    : "relative h-full w-[44px] shrink-0"
               }
             >
+              <div
+                onPointerDownCapture={() => {
+                  if (rightHoverOpen && !rightPinned) setRightPinned(true);
+                }}
+                onWheelCapture={() => {
+                  if (rightHoverOpen && !rightPinned) setRightPinned(true);
+                }}
+                className={
+                  pdfExpanded || rightPinned
+                    ? "flex h-full w-full flex-col overflow-hidden"
+                    : rightHoverOpen
+                      ? "lg-glass-panel absolute bottom-0 right-0 top-0 z-40 flex h-full w-[49vw] min-w-[520px] max-w-[820px] flex-col overflow-hidden border-l shadow-2xl"
+                      : "lg-glass-panel flex h-full w-[44px] flex-col items-center gap-2 border-l py-3"
+                }
+              >
               {!rightPanelExpanded ? (
                 <>
                   <button
@@ -1915,6 +2039,7 @@ export default function LitgraphWorkbench() {
                   )}
                 </div>
               )}
+              </div>
             </div>
           </main>
         </div>

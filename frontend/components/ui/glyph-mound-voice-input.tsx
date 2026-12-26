@@ -153,10 +153,13 @@ export default function GlyphMoundVoiceInput({
   const [isDark, setIsDark] = useState(true);
 
   const cardRef = useRef<HTMLDivElement>(null);
+  const textWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const idlePhRef = useRef<HTMLSpanElement>(null);
   const listenPhRef = useRef<HTMLSpanElement>(null);
+  const listenLabelRef = useRef(listeningLabel);
+  listenLabelRef.current = listeningLabel;
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   const [phase, setPhase] = useState<Phase>(liveMode ? livePhase : "idle");
@@ -212,12 +215,17 @@ export default function GlyphMoundVoiceInput({
     else eng.current.tl = null;
   }, [autoPlay, words, begin, liveMode]);
 
-  // Reset live word tracker if transcript is cleared
+  // Reset live word tracker if transcript is cleared & keep wordRefs trimmed
   useEffect(() => {
+    wordRefs.current.length = words.length;
     if (!liveMode) return;
     if (words.length < eng.current.liveWordBorn.length) {
       eng.current.liveWordBorn = eng.current.liveWordBorn.slice(0, words.length);
+      eng.current.liveWordTexts = eng.current.liveWordTexts.slice(0, words.length);
       eng.current.spawned = Math.min(eng.current.spawned, words.length);
+    }
+    if (textWrapRef.current && words.length > 0) {
+      textWrapRef.current.scrollTop = textWrapRef.current.scrollHeight;
     }
   }, [liveMode, words.length]);
 
@@ -346,18 +354,31 @@ export default function GlyphMoundVoiceInput({
 
         const hasWords = ws.length > 0;
         if (idlePhRef.current) idlePhRef.current.style.opacity = lPhase === "idle" && !hasWords ? "1" : "0";
-        if (listenPhRef.current) listenPhRef.current.style.opacity = lPhase === "listening" && !hasWords ? "1" : "0";
+        if (listenPhRef.current) {
+          if (!hasWords && lPhase === "thinking") {
+            listenPhRef.current.textContent = "Transcribing locally…";
+            listenPhRef.current.style.opacity = "1";
+          } else if (!hasWords && lPhase === "listening") {
+            listenPhRef.current.textContent = listenLabelRef.current;
+            listenPhRef.current.style.opacity = "1";
+          } else {
+            listenPhRef.current.style.opacity = "0";
+          }
+        }
 
-        // Spawn particles for newly arrived spoken words
+        // Spawn particles for newly arrived spoken words (wait until word span is laid out!)
         const cr = card.getBoundingClientRect();
         const base = h - 6;
         while (e.spawned < ws.length) {
-          const i = e.spawned++;
+          const i = e.spawned;
+          const el = wordRefs.current[i];
+          if (!el) break;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0) break;
+          e.spawned++;
           e.liveWordBorn[i] = t;
           e.liveWordTexts[i] = ws[i];
-          const el = wordRefs.current[i];
-          if (el && !reduced && w > 0) {
-            const r = el.getBoundingClientRect();
+          if (!reduced && w > 0) {
             const tx = r.left - cr.left;
             const ty = r.top - cr.top + r.height / 2;
             const n = Math.min(26, 12 + Math.round(ws[i].length * 1.8));
@@ -725,8 +746,9 @@ export default function GlyphMoundVoiceInput({
       }
     >
       <div
-        className="absolute select-none"
-        style={{ left: 18, top: 15, right: 92, fontSize: 14, lineHeight: "19.5px", maxHeight: 78, overflow: "hidden" }}
+        ref={textWrapRef}
+        className="no-scrollbar absolute overflow-y-auto select-none"
+        style={{ left: 18, top: 15, right: 92, fontSize: 14, lineHeight: "19.5px", maxHeight: 78 }}
         aria-live="polite"
       >
         <span

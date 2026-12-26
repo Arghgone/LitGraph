@@ -80,8 +80,8 @@ def select_stt_tier(override: str | None = None) -> str:
         return env_override
 
     avail = available_ram_gb()
-    # Prefer locally cached tiers first if offline and tight on RAM
-    if avail >= 4.5:
+    # Prefer locally cached tiers first if offline and tight on RAM; keep base.en default for fast ~200-300ms partials
+    if avail >= 8.0:
         return "small.en" if _is_stt_cached("small.en") or not _is_stt_cached("base.en") else "base.en"
     if avail >= 2.2:
         return "base.en"
@@ -201,7 +201,11 @@ def _decode_pcm_wav_16k(wav_bytes: bytes) -> np.ndarray:
     return audio
 
 
-def transcribe_wav_bytes(wav_bytes: bytes, model_override: str | None = None) -> dict[str, Any]:
+def transcribe_wav_bytes(
+    wav_bytes: bytes,
+    model_override: str | None = None,
+    partial: bool = False,
+) -> dict[str, Any]:
     """Run 100% offline faster-whisper CPU int8 transcription on 16kHz PCM WAV."""
     global _stt_model, _stt_model_name, _stt_last_used
 
@@ -245,8 +249,9 @@ def transcribe_wav_bytes(wav_bytes: bytes, model_override: str | None = None) ->
             language="en",
             beam_size=1,
             best_of=1,
+            without_timestamps=True,
             vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 350},
+            vad_parameters={"min_silence_duration_ms": 250 if partial else 350},
             condition_on_previous_text=False,
         )
         text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()

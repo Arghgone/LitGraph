@@ -648,16 +648,24 @@ export function getVoiceStatus(): Promise<VoiceStatus> {
 
 export async function transcribeAudioOffline(
   wav: Blob,
-  modelOverride?: string
+  optsOrModel?:
+    | string
+    | { model?: string; partial?: boolean; signal?: AbortSignal }
 ): Promise<{ text: string; model: string; elapsed_ms: number }> {
+  const opts =
+    typeof optsOrModel === "string"
+      ? { model: optsOrModel, partial: false }
+      : (optsOrModel ?? {});
   const fd = new FormData();
   fd.append("audio", wav, "dictation.wav");
-  if (modelOverride && modelOverride !== "auto") {
-    fd.append("model", modelOverride);
+  if (opts.model && opts.model !== "auto") {
+    fd.append("model", opts.model);
   }
+  fd.append("partial", opts.partial ? "true" : "false");
   const res = await fetch(`${getApiBase()}/api/voice/transcribe`, {
     method: "POST",
     body: fd,
+    signal: opts.signal,
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => res.statusText);

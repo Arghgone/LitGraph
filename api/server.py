@@ -595,7 +595,12 @@ def serve_pdf(paper_id: str) -> FileResponse:
     target = (raw_pdfs / safe_name).resolve()
     if target.parent != raw_pdfs.resolve() or not target.exists() or target.suffix.lower() != ".pdf":
         raise HTTPException(status_code=404, detail=f"PDF not found: {safe_name}")
-    return FileResponse(path=str(target), media_type="application/pdf", filename=safe_name)
+    return FileResponse(
+        path=str(target),
+        media_type="application/pdf",
+        filename=safe_name,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 def _locate_quote_sub_bboxes(
@@ -2060,12 +2065,13 @@ def api_voice_status() -> dict[str, Any]:
 async def api_voice_transcribe(
     audio: UploadFile = File(...),
     model: str | None = Form(None),
+    partial: bool = Form(False),
 ) -> dict[str, Any]:
     data = await audio.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty audio upload")
     try:
-        return await asyncio.to_thread(transcribe_wav_bytes, data, model)
+        return await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}") from exc
 
