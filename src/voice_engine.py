@@ -27,6 +27,11 @@ DEFAULT_KOKORO_VOICES = [
     {"id": "bm_george", "label": "George (UK Male)", "lang": "en-gb"},
 ]
 
+_HALLUCINATION_RE = re.compile(
+    r"^(?:thank you\.?|thanks for watching\.?|thanks\.?|you\.?|bye\.?|\.+|\[blank_audio\]|\(blank audio\))$",
+    re.IGNORECASE,
+)
+
 _lock = threading.RLock()
 _stt_model: Any = None
 _stt_model_name: str | None = None
@@ -71,8 +76,15 @@ def available_ram_gb() -> float:
     return 4.0
 
 
+def _is_stt_cached(tier: str) -> bool:
+    if not STT_CACHE_DIR.exists():
+        return False
+    slug = f"faster-whisper-{tier}"
+    return any(slug in p.name for p in STT_CACHE_DIR.iterdir())
+
+
 def select_stt_tier(override: str | None = None) -> str:
-    """Memory-aware faster-whisper CPU int8 tier selection."""
+    """Memory-aware faster-whisper CPU int8 tier selection (prefers cached local tiers for offline speed)."""
     if override and override in {"tiny.en", "base.en", "small.en"}:
         return override
     env_override = os.getenv("LITGRAPH_STT_MODEL", "").strip()
@@ -80,19 +92,14 @@ def select_stt_tier(override: str | None = None) -> str:
         return env_override
 
     avail = available_ram_gb()
-    # Prefer locally cached tiers first if offline and tight on RAM; keep base.en default for fast ~200-300ms partials
-    if avail >= 8.0:
-        return "small.en" if _is_stt_cached("small.en") or not _is_stt_cached("base.en") else "base.en"
-    if avail >= 2.2:
+    if avail < 2.0:
+        return "tiny.en"
+    # Always prefer already-cached base.en for fast live real-time partials (~200-350ms on CPU)
+    if _is_stt_cached("base.en"):
         return "base.en"
-    return "tiny.en"
-
-
-def _is_stt_cached(tier: str) -> bool:
-    if not STT_CACHE_DIR.exists():
-        return False
-    slug = f"faster-whisper-{tier}"
-    return any(slug in p.name for p in STT_CACHE_DIR.iterdir())
+    if avail >= 8.0 and _is_stt_cached("small.en"):
+        return "small.en"
+    return "base.en"
 
 
 def _select_kokoro_files() -> tuple[Path | None, Path | None, str]:
@@ -144,6 +151,48 @@ def unload_voice_models() -> None:
         gc.collect()
 
 
+def _ensure_stt_loaded(model_override: str | None = None) -> tuple[Any, str]:
+    global _stt_model, _stt_model_name, _stt_last_used
+    from faster_whisper import WhisperModel  # type: ignore
+
+    tier = select_stt_tier(model_override)
+    STT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    if _stt_model is None or _stt_model_name != tier:
+        _stt_model = None
+        gc.collect()
+        threads = max(2, min(6, (os.cpu_count() or 4) // 2))
+        cached = _is_stt_cached(tier)
+        try:
+            _stt_model = WhisperModel(
+                tier,
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=threads,
+                download_root=str(STT_CACHE_DIR),
+                local_files_only=cached,
+            )
+        except Exception:
+            _stt_model = WhisperModel(
+                tier,
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=threads,
+                download_root=str(STT_CACHE_DIR),
+            )
+        _stt_model_name = tier
+    _stt_last_used = time.monotonic()
+    return _stt_model, tier
+
+
+def warmup_stt(model_override: str | None = None) -> dict[str, Any]:
+    """Pre-load faster-whisper into RAM on mic open so the first live partial is instant."""
+    t0 = time.perf_counter()
+    with _lock:
+        _maybe_evict_idle()
+        _model, tier = _ensure_stt_loaded(model_override)
+    return {"model": tier, "elapsed_ms": int((time.perf_counter() - t0) * 1000)}
+
+
 def voice_status() -> dict[str, Any]:
     with _lock:
         _maybe_evict_idle()
@@ -193,7 +242,6 @@ def _decode_pcm_wav_16k(wav_bytes: bytes) -> np.ndarray:
         audio = audio.reshape(-1, channels).mean(axis=1)
 
     if rate != 16000 and len(audio) > 0:
-        # Linear resample fallback to 16 kHz
         target_len = max(1, int(round(len(audio) * 16000.0 / rate)))
         x_old = np.linspace(0.0, 1.0, num=len(audio), endpoint=False)
         x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
@@ -207,54 +255,43 @@ def transcribe_wav_bytes(
     partial: bool = False,
 ) -> dict[str, Any]:
     """Run 100% offline faster-whisper CPU int8 transcription on 16kHz PCM WAV."""
-    global _stt_model, _stt_model_name, _stt_last_used
+    global _stt_last_used
 
     t0 = time.perf_counter()
     audio = _decode_pcm_wav_16k(wav_bytes)
     if len(audio) < 1600:  # < 0.1s
-        return {"text": "", "model": _stt_model_name or "none", "elapsed_ms": 0}
+        return {"text": "", "model": _stt_model_name or select_stt_tier(model_override), "elapsed_ms": 0}
+
+    # Fast pure-NumPy silence gate + automatic gain normalization for quiet laptop mics
+    # (Avoids Silero ONNX VAD crashes and aggressive speech clipping.)
+    rms = float(np.sqrt(np.mean(audio * audio)))
+    peak = float(np.max(np.abs(audio)))
+    if peak < 0.0025 or rms < 0.0006:
+        return {"text": "", "model": _stt_model_name or select_stt_tier(model_override), "elapsed_ms": 0}
+    if peak < 0.72:
+        gain = min(14.0, 0.80 / peak)
+        audio = np.clip(audio * gain, -1.0, 1.0).astype(np.float32)
 
     with _lock:
         _maybe_evict_idle()
-        from faster_whisper import WhisperModel  # type: ignore
-
-        tier = select_stt_tier(model_override)
-        STT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        if _stt_model is None or _stt_model_name != tier:
-            _stt_model = None
-            gc.collect()
-            threads = max(2, min(6, (os.cpu_count() or 4) // 2))
-            try:
-                _stt_model = WhisperModel(
-                    tier,
-                    device="cpu",
-                    compute_type="int8",
-                    cpu_threads=threads,
-                    download_root=str(STT_CACHE_DIR),
-                    local_files_only=_is_stt_cached(tier),
-                )
-            except Exception:
-                _stt_model = WhisperModel(
-                    tier,
-                    device="cpu",
-                    compute_type="int8",
-                    cpu_threads=threads,
-                    download_root=str(STT_CACHE_DIR),
-                )
-            _stt_model_name = tier
-
+        model, tier = _ensure_stt_loaded(model_override)
         _stt_last_used = time.monotonic()
-        segments, _info = _stt_model.transcribe(
+
+        segments, _info = model.transcribe(
             audio,
             language="en",
             beam_size=1,
             best_of=1,
+            vad_filter=False,
             without_timestamps=True,
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 250 if partial else 350},
             condition_on_previous_text=False,
+            no_speech_threshold=0.72,
+            temperature=0.0,
         )
-        text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+        parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
+        text = re.sub(r"\s+", " ", " ".join(parts)).strip()
+        if len(audio) < 16000 * 1.4 and _HALLUCINATION_RE.match(text):
+            text = ""
         _stt_last_used = time.monotonic()
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -304,12 +341,12 @@ def synthesize_wav_bytes(text: str, voice: str = "af_heart", speed: float = 1.05
         if model_path is None or voices_path is None:
             raise RuntimeError("Kokoro ONNX model files not found in data/models/voice/")
 
+        os.environ["ONNX_PROVIDER"] = "CPUExecutionProvider"
         from kokoro_onnx import Kokoro  # type: ignore
 
         if _tts_model is None or _tts_model_file != model_path.name:
             _tts_model = None
             gc.collect()
-            os.environ["ONNX_PROVIDER"] = "CPUExecutionProvider"
             _tts_model = Kokoro(str(model_path), str(voices_path))
             _tts_model_file = model_path.name
 

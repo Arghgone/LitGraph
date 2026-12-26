@@ -646,6 +646,14 @@ export function getVoiceStatus(): Promise<VoiceStatus> {
   return fetchJson<VoiceStatus>("/api/voice/status");
 }
 
+export function warmupOfflineStt(model?: string): void {
+  void fetch(`${getApiBase()}/api/voice/warmup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: model && model !== "auto" ? model : null }),
+  }).catch(() => {});
+}
+
 export async function transcribeAudioOffline(
   wav: Blob,
   optsOrModel?:

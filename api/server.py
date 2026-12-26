@@ -37,7 +37,7 @@ from src.indexer import Neo4jIndexer, get_embedder
 from src.ingest import run_ingest_pipeline
 from src.paths import ensure_dirs
 from src.reranker import get_reranker
-from src.voice_engine import synthesize_wav_bytes, transcribe_wav_bytes, voice_status
+from src.voice_engine import synthesize_wav_bytes, transcribe_wav_bytes, voice_status, warmup_stt
 from src.workspaces import (
     create_workspace,
     delete_workspace,
@@ -2059,6 +2059,19 @@ class VoiceSpeakRequest(BaseModel):
 @app.get("/api/voice/status")
 def api_voice_status() -> dict[str, Any]:
     return voice_status()
+
+
+class VoiceWarmupRequest(BaseModel):
+    model: str | None = None
+
+
+@app.post("/api/voice/warmup")
+async def api_voice_warmup(req: VoiceWarmupRequest | None = None) -> dict[str, Any]:
+    model = req.model if req else None
+    try:
+        return await asyncio.to_thread(warmup_stt, model)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"STT warmup failed: {exc}") from exc
 
 
 @app.post("/api/voice/transcribe")

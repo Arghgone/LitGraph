@@ -1930,7 +1930,7 @@ export default function LitgraphWorkbench() {
                   pdfExpanded || rightPinned
                     ? "flex h-full w-full flex-col overflow-hidden"
                     : rightHoverOpen
-                      ? "lg-glass-panel absolute bottom-0 right-0 top-0 z-40 flex h-full w-[49vw] min-w-[520px] max-w-[820px] flex-col overflow-hidden border-l shadow-2xl"
+                      ? "lg-glass-panel absolute bottom-0 right-0 top-0 z-40 flex h-full w-[360px] flex-col overflow-hidden border-l shadow-2xl"
                       : "lg-glass-panel flex h-full w-[44px] flex-col items-center gap-2 border-l py-3"
                 }
               >

@@ -9,7 +9,7 @@ import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, BookOpen, Bookmark, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Loader2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen, Volume2 } from "lucide-react";
 
-import { exportAudit, synthesizeSpeechOffline, transcribeAudioOffline, type CorpusItem, type EvidenceRecord } from "@/lib/api";
+import { exportAudit, synthesizeSpeechOffline, transcribeAudioOffline, warmupOfflineStt, type CorpusItem, type EvidenceRecord } from "@/lib/api";
 import { splitSpeechChunks, startOfflineMicRecorder, type OfflineRecorderHandle } from "@/lib/offline-audio";
 import { soundFX } from "@/lib/sound";
 import { buildDynamicGreeting } from "@/lib/profile-store";
@@ -117,6 +117,7 @@ function useLiveVoiceDictation(
   const [thinking, setThinking] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const recorderRef = useRef<OfflineRecorderHandle | null>(null);
   const latestPartialRef = useRef("");
@@ -177,11 +178,14 @@ function useLiveVoiceDictation(
     if (disabled || listening || thinking) return;
     latestPartialRef.current = "";
     setTranscript("");
+    setErrorMsg(null);
     setAudioLevel(0);
+    warmupOfflineStt(sttModelRef.current);
     try {
       const handle = await startOfflineMicRecorder({
         onLevel: (lv) => setAudioLevel(lv),
-        partialIntervalMs: 750,
+        onError: (msg) => setErrorMsg(msg),
+        partialIntervalMs: 650,
         onPartialAudio: async (wav, signal) => {
           const res = await transcribeAudioOffline(wav, {
             model: sttModelRef.current,
@@ -190,6 +194,7 @@ function useLiveVoiceDictation(
           });
           const txt = (res.text ?? "").trim();
           if (!signal.aborted && txt) {
+            setErrorMsg(null);
             latestPartialRef.current = txt;
             setTranscript(txt);
           }
@@ -197,9 +202,10 @@ function useLiveVoiceDictation(
       });
       recorderRef.current = handle;
       setListening(true);
-    } catch {
+    } catch (err) {
       recorderRef.current = null;
       setListening(false);
+      setErrorMsg(err instanceof Error ? err.message : "Microphone unavailable");
     }
   }, [disabled, listening, thinking]);
 
@@ -208,7 +214,7 @@ function useLiveVoiceDictation(
     else void start();
   }, [listening, start, stop]);
 
-  return { supported, listening, thinking, transcript, audioLevel, toggle, stop };
+  return { supported, listening, thinking, transcript, audioLevel, errorMsg, toggle, stop };
 }
 
 interface MemoizedAssistantMarkdownProps {
@@ -1938,7 +1944,11 @@ export function ChatPanel({
                   liveTranscript={voice.transcript}
                   liveAudioLevel={voice.audioLevel}
                   placeholder="Tap the key and speak"
-                  listeningLabel="Listening offline… Press Enter to stop"
+                  listeningLabel={
+                    voice.errorMsg
+                      ? `Mic issue: ${voice.errorMsg.slice(0, 48)}`
+                      : "Listening offline… Press Enter to stop"
+                  }
                   onLiveButtonPress={voice.toggle}
                 />
               </div>
@@ -1980,6 +1990,7 @@ export function ChatPanel({
                   rows={1}
                   value={input}
                   disabled={composerDisabled}
+                  readOnly={voice.listening || voice.thinking}
                   onChange={(e) => {
                     setInput(e.target.value);
                     updateMentionState(e.target.value, e.target.selectionStart ?? e.target.value.length);
@@ -2014,11 +2025,15 @@ export function ChatPanel({
                 <button
                   type="button"
                   tabIndex={-1}
+                  onMouseEnter={() => warmupOfflineStt(sttModel)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={(e) => {
                     e.stopPropagation();
                     e.currentTarget.blur();
-                    if (!voice.listening) voiceBaseRef.current = inputRef.current.trim();
+                    if (!voice.listening) {
+                      textareaRef.current?.blur();
+                      voiceBaseRef.current = inputRef.current.trim();
+                    }
                     voice.toggle();
                     if (voice.listening) {
                       setTimeout(() => textareaRef.current?.focus(), 20);

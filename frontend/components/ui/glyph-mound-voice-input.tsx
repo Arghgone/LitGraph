@@ -263,7 +263,7 @@ export default function GlyphMoundVoiceInput({
     let dpr = 1;
     const resize = () => {
       const r = card.getBoundingClientRect();
-      dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       w = r.width;
       h = r.height;
       canvas.width = Math.round(w * dpr);
@@ -291,10 +291,11 @@ export default function GlyphMoundVoiceInput({
 
     let raf = 0;
     let last = performance.now();
+    let lastPaint = 0;
 
     const moundCentre = (t: number) => w * (0.52 + 0.035 * Math.sin(t * 0.9) + 0.02 * Math.sin(t * 2.3 + 1));
 
-    const shape = (x: number, t: number, still: boolean, boost = 0) => {
+    const shape = (x: number, t: number, still: boolean, boost = 0, isLiveMode = false) => {
       const c = still ? w * 0.52 : moundCentre(t);
       const dx = Math.abs(x - c) / (w * 0.33);
       const tri = dx < 1 ? (1 - dx) ** 1.15 : 0;
@@ -303,17 +304,24 @@ export default function GlyphMoundVoiceInput({
       const sec = 0.3 * Math.exp(-(((x - c - so) / (w * 0.06)) ** 2));
       const so2 = still ? -w * 0.12 : -w * 0.14 * Math.sin(t * 0.7 + 2);
       const third = still ? 0 : 0.22 * Math.max(0, Math.sin(t * 1.9)) * Math.exp(-(((x - c - so2) / (w * 0.05)) ** 2));
-      const baseLoud = still
+      const loud = still
         ? 1
-        : 0.7 +
-          0.22 * (0.5 + 0.5 * Math.sin(t * 8.3)) * (0.5 + 0.5 * Math.sin(t * 2.9 + 1)) +
-          0.08 * Math.sin(t * 11.3 + x * 0.035);
-      const loud = Math.min(1.32, baseLoud + boost * 0.45);
+        : isLiveMode
+          ? 0.22 + Math.min(1.05, boost * 1.15) + 0.08 * Math.sin(t * 7.5 + x * 0.03)
+          : Math.min(
+              1.32,
+              0.7 +
+                0.22 * (0.5 + 0.5 * Math.sin(t * 8.3)) * (0.5 + 0.5 * Math.sin(t * 2.9 + 1)) +
+                0.08 * Math.sin(t * 11.3 + x * 0.035) +
+                boost * 0.45
+            );
       return ((0.6 * tri + 0.4 * gau + sec + third) / 1.05) * loud;
     };
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
+      if (now - lastPaint < 32) return; // ~30 FPS cap: leaves CPU headroom for Whisper partials
+      lastPaint = now;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (!visible || document.hidden) return;
@@ -385,7 +393,7 @@ export default function GlyphMoundVoiceInput({
             const c = moundCentre(t);
             for (let k = 0; k < n; k++) {
               const sx = c + (Math.random() - 0.5) * w * 0.13;
-              const sy = base - Math.max(0.25, env) * 62 * shape(sx, t, false, audioLv) + 4;
+              const sy = base - Math.max(0.25, env) * 62 * shape(sx, t, false, audioLv, true) + 4;
               const x1 = tx + Math.random() * Math.max(8, r.width);
               const y1 = ty + (Math.random() - 0.5) * Math.max(8, r.height) * 0.7;
               e.particles.push({
@@ -564,7 +572,7 @@ export default function GlyphMoundVoiceInput({
           const c = still ? w * 0.52 : moundCentre(t);
           for (let ci = 0; ci < cols; ci++) {
             const x = x0 + (ci + 0.5) * cw;
-            const hp = env * 62 * shape(x, t, still, boost);
+            const hp = env * 62 * shape(x, t, still, boost, isLive);
             const floor = env * Math.exp(-(((x - c) / (w * 0.33)) ** 8));
             for (let r = 0; r < rows; r++) {
               const yc = r * rh + rh / 2;
@@ -599,7 +607,7 @@ export default function GlyphMoundVoiceInput({
           const c = still ? w * 0.52 : moundCentre(t);
           for (let ci = 0; ci < cols; ci++) {
             const x = x0 + (ci + 0.5) * pitch;
-            const hp = env * 62 * shape(x, t, still, boost);
+            const hp = env * 62 * shape(x, t, still, boost, isLive);
             const floor = env * Math.exp(-(((x - c) / (w * 0.33)) ** 8));
             for (let r = 0; r < rows; r++) {
               const yc = r * pitch + pitch / 2;
@@ -674,16 +682,7 @@ export default function GlyphMoundVoiceInput({
         e.particles = keep;
       }
 
-      // ---- Glow pass ----
-      if ("filter" in ctx && (env > 0.005 || e.particles.length > 0)) {
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalCompositeOperation = e.dark ? "lighter" : "source-over";
-        ctx.globalAlpha = e.dark ? 0.7 : 0.22;
-        ctx.filter = `blur(${(3 * dpr).toFixed(1)}px)`;
-        ctx.drawImage(canvas, 0, 0);
-        ctx.restore();
-      }
+      // Software ctx.filter blur removed; GPU drop-shadow on <canvas> handles glow cleanly at <10% CPU
     };
     raf = requestAnimationFrame(tick);
 
@@ -722,6 +721,9 @@ export default function GlyphMoundVoiceInput({
         colorScheme: "light",
       } as CSSProperties);
 
+  const fgColor = isDark ? "#f4f6ff" : "#14162e";
+  const mutedColor = isDark ? "rgba(182, 194, 232, 0.72)" : "rgba(56, 66, 118, 0.72)";
+
   const cardEl = (
     <div
       ref={cardRef}
@@ -730,14 +732,14 @@ export default function GlyphMoundVoiceInput({
         embedded
           ? {
               ...tokenStyle,
-              color: "var(--color-foreground)",
+              color: fgColor,
               background: "transparent",
             }
           : {
               ...tokenStyle,
               maxWidth: 440,
               height: 136,
-              color: "var(--color-foreground)",
+              color: fgColor,
               borderRadius: 22,
               background: "color-mix(in oklab, var(--color-foreground) 7%, var(--color-background))",
               boxShadow:
@@ -755,7 +757,7 @@ export default function GlyphMoundVoiceInput({
           ref={idlePhRef}
           aria-hidden={phase !== "idle"}
           className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
-          style={{ opacity: 1, color: "var(--color-muted-foreground)" }}
+          style={{ opacity: 1, color: mutedColor }}
         >
           {placeholder}
         </span>
@@ -763,11 +765,11 @@ export default function GlyphMoundVoiceInput({
           ref={listenPhRef}
           aria-hidden
           className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
-          style={{ opacity: 0, color: "var(--color-muted-foreground)" }}
+          style={{ opacity: 0, color: mutedColor }}
         >
           {listeningLabel}
         </span>
-        <p className="relative m-0" style={{ color: "color-mix(in oklab, var(--color-foreground) 92%, transparent)" }}>
+        <p className="relative m-0" style={{ color: fgColor }}>
           {words.map((wd, i) => (
             <Fragment key={i}>
               <span
@@ -785,18 +787,27 @@ export default function GlyphMoundVoiceInput({
         </p>
       </div>
 
-      <canvas ref={canvasRef} aria-hidden className="pointer-events-none absolute left-0 top-0" />
+      <canvas
+        ref={canvasRef}
+        aria-hidden
+        className="pointer-events-none absolute left-0 top-0"
+        style={{
+          filter: isDark
+            ? "drop-shadow(0 0 6px rgba(175, 200, 255, 0.45))"
+            : "drop-shadow(0 0 4px rgba(59, 82, 254, 0.25))",
+        }}
+      />
 
       <div
         className={`absolute flex items-center gap-[5px] transition-opacity duration-300 motion-reduce:transition-none ${
           live ? "opacity-100" : "opacity-0"
         }`}
-        style={{ right: 19, top: 15, height: 19.5, fontSize: 11, fontVariantNumeric: "tabular-nums", color: "var(--color-muted-foreground)" }}
+        style={{ right: 19, top: 15, height: 19.5, fontSize: 11, fontVariantNumeric: "tabular-nums", color: mutedColor }}
         aria-hidden={!live}
       >
         <span
           className={`block rounded-full ${status === "thinking" ? "gmv-pulse motion-reduce:animate-none" : ""}`}
-          style={{ background: "var(--color-foreground)", width: 5, height: 5 }}
+          style={{ background: fgColor, width: 5, height: 5 }}
         />
         <span>{status}</span>
       </div>
@@ -813,9 +824,9 @@ export default function GlyphMoundVoiceInput({
           width: 41,
           height: 41,
           background: isDark
-            ? "color-mix(in oklab, var(--color-foreground) 14%, var(--color-background))"
+            ? "rgba(244, 246, 255, 0.14)"
             : "rgba(45,56,148,0.12)",
-          color: isDark ? "var(--color-foreground)" : "#14162e",
+          color: fgColor,
         }}
       >
         <span className={icon(!live)}>
@@ -826,12 +837,12 @@ export default function GlyphMoundVoiceInput({
           </svg>
         </span>
         <span className={icon(phase === "listening")}>
-          <span className="block" style={{ background: "var(--color-foreground)", width: 11, height: 11, borderRadius: 2.5 }} />
+          <span className="block" style={{ background: fgColor, width: 11, height: 11, borderRadius: 2.5 }} />
         </span>
         <span className={icon(phase === "thinking")}>
           <span className="flex gap-[3px]">
             {[0, 1, 2].map((d) => (
-              <span key={d} className="block rounded-full" style={{ background: "var(--color-foreground)", width: 3.5, height: 3.5 }} />
+              <span key={d} className="block rounded-full" style={{ background: fgColor, width: 3.5, height: 3.5 }} />
             ))}
           </span>
         </span>

@@ -2,10 +2,10 @@
 
 /**
  * 100% offline real-time microphone streamer.
- * Captures live mono PCM via WebAudio (no MediaRecorder wait, no ffmpeg, no cloud),
- * downsamples to 16 kHz WAV on the fly, feeds real-time RMS to GlyphMoundVoiceInput,
- * and emits serialized rolling-buffer WAV snapshots every ~750ms while speaking so
- * local faster-whisper crystallizes words live out of the mound.
+ * Uses an off-main-thread AudioWorklet (with ScriptProcessorNode fallback) to capture
+ * live mono PCM, downsample to 16 kHz WAV on the fly, drive live mic RMS visualization,
+ * and emit serialized rolling-buffer WAV snapshots every ~650ms so local faster-whisper
+ * crystallizes words in real time as you speak.
  */
 export interface OfflineRecorderHandle {
   stop: () => Promise<Blob>;
@@ -14,32 +14,62 @@ export interface OfflineRecorderHandle {
 
 export interface OfflineRecorderOptions {
   onLevel?: (rms01: number) => void;
-  /** Called periodically (~750ms) with cumulative 16kHz WAV while speech is active. Serialized: never overlaps. */
   onPartialAudio?: (wav: Blob, signal: AbortSignal) => Promise<void>;
+  onError?: (message: string) => void;
   partialIntervalMs?: number;
 }
 
-function downsampleTo16k(chunks: Float32Array[], inputRate: number): Float32Array {
+const WORKLET_CODE = `
+class LitgraphPcmProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const input = inputs[0];
+    if (input && input[0] && input[0].length > 0) {
+      const ch = input[0];
+      const copy = new Float32Array(ch.length);
+      copy.set(ch);
+      this.port.postMessage(copy, [copy.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor("litgraph-pcm-processor", LitgraphPcmProcessor);
+`;
+
+function downsampleTo16k(chunks: Float32Array[], inputRate: number, maxSeconds?: number): Float32Array {
   let totalLen = 0;
   for (let i = 0; i < chunks.length; i++) totalLen += chunks[i].length;
   if (totalLen === 0) return new Float32Array(0);
 
-  const merged = new Float32Array(totalLen);
+  const maxInSamples = maxSeconds ? Math.floor(maxSeconds * inputRate) : totalLen;
+  const skip = Math.max(0, totalLen - maxInSamples);
+  const sliceLen = totalLen - skip;
+
+  const merged = new Float32Array(sliceLen);
+  let seen = 0;
   let offset = 0;
   for (let i = 0; i < chunks.length; i++) {
-    merged.set(chunks[i], offset);
-    offset += chunks[i].length;
+    const c = chunks[i];
+    const cEnd = seen + c.length;
+    if (cEnd <= skip) {
+      seen = cEnd;
+      continue;
+    }
+    const startIdx = Math.max(0, skip - seen);
+    const sub = startIdx > 0 ? c.subarray(startIdx) : c;
+    merged.set(sub, offset);
+    offset += sub.length;
+    seen = cEnd;
   }
 
   const targetRate = 16000;
   if (inputRate === targetRate) return merged;
 
   const ratio = inputRate / targetRate;
-  const outLen = Math.max(1, Math.floor(totalLen / ratio));
+  const outLen = Math.max(1, Math.floor(sliceLen / ratio));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const start = Math.floor(i * ratio);
-    const end = Math.min(totalLen, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    const end = Math.min(sliceLen, Math.max(start + 1, Math.floor((i + 1) * ratio)));
     let sum = 0;
     for (let j = start; j < end; j++) sum += merged[j];
     out[i] = sum / (end - start);
@@ -59,8 +89,8 @@ function encodeWav16k(samples: Float32Array, sampleRate = 16000): Blob {
   writeStr(8, "WAVE");
   writeStr(12, "fmt ");
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // mono
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -97,61 +127,93 @@ export async function startOfflineMicRecorder(
 
   const inputRate = ctx.sampleRate || 48000;
   const source = ctx.createMediaStreamSource(stream);
-  const processor = ctx.createScriptProcessor(4096, 1, 1);
-  // Route through 0-gain node so onaudioprocess ticks with zero speaker feedback
   const silentGain = ctx.createGain();
   silentGain.gain.value = 0;
 
-  source.connect(processor);
-  processor.connect(silentGain);
-  silentGain.connect(ctx.destination);
-
   const pcmChunks: Float32Array[] = [];
-  const maxSamples = inputRate * 60; // Cap at 60s
+  const maxSamples = inputRate * 60;
   let totalSamples = 0;
   let lastTranscribedSamples = 0;
   let peakSinceLastPoll = 0;
+  let smoothedLevel = 0;
   let stopped = false;
   let partialBusy = false;
   let activePartialAbort: AbortController | null = null;
 
-  processor.onaudioprocess = (ev) => {
-    if (stopped) return;
-    const ch = ev.inputBuffer.getChannelData(0);
+  const pushFrame = (samples: Float32Array) => {
+    if (stopped || samples.length === 0) return;
     let sum = 0;
-    for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
-    const rms = Math.sqrt(sum / ch.length);
-    const level = Math.min(1, rms * 4.8);
-    if (level > peakSinceLastPoll) peakSinceLastPoll = level;
-    opts.onLevel?.(level);
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    const rms = Math.sqrt(sum / samples.length);
+    const instant = Math.min(1, rms * 6.5);
+    smoothedLevel = smoothedLevel * 0.65 + instant * 0.35;
+    if (instant > peakSinceLastPoll) peakSinceLastPoll = instant;
+    opts.onLevel?.(smoothedLevel);
 
     if (totalSamples < maxSamples) {
-      const copy = new Float32Array(ch.length);
-      copy.set(ch);
-      pcmChunks.push(copy);
-      totalSamples += copy.length;
+      pcmChunks.push(samples);
+      totalSamples += samples.length;
     }
   };
 
+  let workletNode: AudioWorkletNode | null = null;
+  let scriptNode: ScriptProcessorNode | null = null;
+  let workletBlobUrl: string | null = null;
+
+  let usedWorklet = false;
+  if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
+    try {
+      workletBlobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+      await ctx.audioWorklet.addModule(workletBlobUrl);
+      workletNode = new AudioWorkletNode(ctx, "litgraph-pcm-processor");
+      workletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+        if (ev.data) pushFrame(ev.data);
+      };
+      source.connect(workletNode);
+      workletNode.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      usedWorklet = true;
+    } catch {
+      usedWorklet = false;
+    }
+  }
+
+  if (!usedWorklet) {
+    scriptNode = ctx.createScriptProcessor(4096, 1, 1);
+    scriptNode.onaudioprocess = (ev) => {
+      const ch = ev.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(ch.length);
+      copy.set(ch);
+      pushFrame(copy);
+    };
+    source.connect(scriptNode);
+    scriptNode.connect(silentGain);
+    silentGain.connect(ctx.destination);
+  }
+
   let pollTimer: number | null = null;
   if (opts.onPartialAudio) {
-    const intervalMs = Math.max(450, opts.partialIntervalMs ?? 750);
+    const intervalMs = Math.max(450, opts.partialIntervalMs ?? 650);
     const tickPartial = async () => {
       if (stopped) return;
-      // Only fire when at least ~0.45s of new audio exists and some voice energy was heard
       const newSamples = totalSamples - lastTranscribedSamples;
-      if (!partialBusy && totalSamples >= inputRate * 0.45 && newSamples >= inputRate * 0.35 && peakSinceLastPoll > 0.035) {
+      // Fire as soon as >= 0.45s of audio exists and >= 0.3s of new speech arrived
+      if (!partialBusy && totalSamples >= inputRate * 0.45 && newSamples >= inputRate * 0.30 && peakSinceLastPoll > 0.015) {
         partialBusy = true;
         const snapshotSamples = totalSamples;
         peakSinceLastPoll = 0;
         const ctrl = new AbortController();
         activePartialAbort = ctrl;
         try {
-          const wav = encodeWav16k(downsampleTo16k(pcmChunks, inputRate), 16000);
+          const wav = encodeWav16k(downsampleTo16k(pcmChunks, inputRate, 24), 16000);
           await opts.onPartialAudio!(wav, ctrl.signal);
           lastTranscribedSamples = snapshotSamples;
-        } catch {
-          // Ignore aborted or transient partial tick
+        } catch (err) {
+          if (!ctrl.signal.aborted) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.error("[LitGraph STT partial]", msg);
+            opts.onError?.(msg);
+          }
         } finally {
           if (activePartialAbort === ctrl) activePartialAbort = null;
           partialBusy = false;
@@ -175,11 +237,21 @@ export async function startOfflineMicRecorder(
       activePartialAbort = null;
     }
     try {
-      processor.onaudioprocess = null;
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.disconnect();
+      }
+      if (scriptNode) {
+        scriptNode.onaudioprocess = null;
+        scriptNode.disconnect();
+      }
       source.disconnect();
-      processor.disconnect();
       silentGain.disconnect();
     } catch {}
+    if (workletBlobUrl) {
+      URL.revokeObjectURL(workletBlobUrl);
+      workletBlobUrl = null;
+    }
     stream.getTracks().forEach((t) => t.stop());
     ctx.close().catch(() => {});
   };
