@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Command,
   Download,
-  EyeOff,
   FileText,
   Home,
   Loader2,
@@ -17,7 +16,6 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Plus,
   Search,
   Trash2,
   Upload,
@@ -78,7 +76,6 @@ import type {
 } from "@/lib/ui-types";
 
 import { OnyxLitgraphPreloader, type PreloaderPhase } from "@/components/onyx-litgraph-preloader";
-import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
 import { SettingsDrawer } from "@/components/settings-drawer";
 import { WorkspacesHome } from "@/components/workspaces-home";
@@ -103,6 +100,49 @@ const EMPTY_INGEST: IngestTelemetryState = {
   mode: "local",
   deepScientific: false,
 };
+
+class PaneErrorBoundary extends React.Component<
+  { name: string; children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { name: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || "Unexpected render error" };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error(`[PaneErrorBoundary:${this.props.name}]`, error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <div className="max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 p-5 shadow-xl">
+            <div className="font-serif text-base text-[var(--text-primary)]">
+              {this.props.name} encountered an issue
+            </div>
+            <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+              {this.state.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, message: "" })}
+              className="mt-3.5 cursor-pointer rounded-lg border border-[#949cfe]/55 bg-[#4949fe]/18 px-3.5 py-1.5 font-mono text-xs text-[var(--text-primary)] hover:bg-[#4949fe]/28"
+            >
+              Reload pane
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function LitgraphWorkbench() {
   const [bootProgress, setBootProgress] = useState(0.2);
@@ -651,6 +691,7 @@ export default function LitgraphWorkbench() {
       let streamedAnswer = "";
       let streamedRecords: EvidenceRecord[] = [];
       let hadAbstain = false;
+      let streamMode = "";
 
       const applyTelemetry = (ev: ChatTelemetryEvent) => {
         if (ev.type === "abstain") hadAbstain = true;
@@ -691,6 +732,7 @@ export default function LitgraphWorkbench() {
           {
             onTelemetry: applyTelemetry,
             onMeta: (meta) => {
+              streamMode = String(meta.mode || "").toUpperCase();
               streamedRecords = meta.records ?? [];
               setMessages((prev) =>
                 prev.map((m) => (m.id === asstId ? { ...m, records: meta.records } : m))
@@ -711,7 +753,11 @@ export default function LitgraphWorkbench() {
                 )
               );
               const trimmed = streamedAnswer.trim();
-              if (trimmed.length > 40 && !hadAbstain) {
+              const isRefusal =
+                /(does not contain|cannot provide a reliable answer|not mentioned in the provided|not found in the provided|no information (?:about|related)|no grounded evidence)/i.test(
+                  trimmed
+                );
+              if (trimmed.length > 40 && !hadAbstain && !isRefusal && streamMode !== "CHAT") {
                 getFollowups({ query, answer: trimmed, records: streamedRecords })
                   .then((res) => {
                     const list = (res.followups ?? []).filter(Boolean).slice(0, 3);
@@ -1166,7 +1212,7 @@ export default function LitgraphWorkbench() {
           </span>
         </button>
 
-        {/* Right: LLM Status · New Chat · Incognito · Theme · 3-Dots Menu */}
+        {/* Right: LLM Status · 3-Dots Menu */}
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
@@ -1174,10 +1220,10 @@ export default function LitgraphWorkbench() {
             title={status?.llm_online ? "Local LLM online — click to sleep" : "Local LLM standby — click to wake"}
             className={`hidden cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors sm:flex ${
               wakingLlm
-                ? "border-amber-400/45 bg-amber-500/12 text-amber-200"
+                ? "border-amber-400/45 bg-amber-500/12 text-amber-700 dark:text-amber-200"
                 : status?.llm_online
-                  ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20"
-                  : "border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                  ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-200 hover:bg-emerald-500/20"
+                  : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-200 hover:bg-amber-500/20"
             }`}
           >
             {wakingLlm ? (
@@ -1185,40 +1231,12 @@ export default function LitgraphWorkbench() {
             ) : (
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  status?.llm_online ? "bg-emerald-400" : "bg-amber-400"
+                  status?.llm_online ? "bg-emerald-500 dark:bg-emerald-400" : "bg-amber-500 dark:bg-amber-400"
                 }`}
               />
             )}
             <span>{wakingLlm ? "Waking" : status?.llm_online ? "Online" : "Standby"}</span>
           </button>
-
-          <button
-            type="button"
-            onClick={handleNewChat}
-            title="New chat"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIncognito((v) => !v)}
-            title={incognito ? "Incognito mode active (chats not saved)" : "Enable Incognito mode"}
-            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors ${
-              incognito
-                ? "border-[#949cfe]/60 bg-[#4949fe]/22 text-[#cedffc]"
-                : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <EyeOff className="h-3.5 w-3.5" />
-          </button>
-
-          <AnimatedThemeToggler
-            duration={420}
-            variant="circle"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          />
 
           <div ref={menuRef} className="relative">
             <button
@@ -1335,24 +1353,26 @@ export default function LitgraphWorkbench() {
       {/* Main Spatial Workbench */}
       {viewMode === "home" ? (
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <WorkspacesHome
-            workspaces={workspaces}
-            activeWorkspace={activeWorkspace}
-            profileName={profileName}
-            creatingWorkspace={creatingWorkspace}
-            onSaveProfileName={handleSaveProfileName}
-            onSelectWorkspace={async (wsId) => {
-              if (wsId !== activeWorkspace) {
-                await handleSwitchWorkspace(wsId);
-              }
-              setViewMode("chat");
-            }}
-            onCreateWorkspace={async (name) => {
-              await handleCreateWorkspace(name);
-              setViewMode("chat");
-            }}
-            onDeleteWorkspace={handleDeleteWorkspace}
-          />
+          <PaneErrorBoundary name="Workspaces Home">
+            <WorkspacesHome
+              workspaces={workspaces}
+              activeWorkspace={activeWorkspace}
+              profileName={profileName}
+              creatingWorkspace={creatingWorkspace}
+              onSaveProfileName={handleSaveProfileName}
+              onSelectWorkspace={async (wsId) => {
+                if (wsId !== activeWorkspace) {
+                  await handleSwitchWorkspace(wsId);
+                }
+                setViewMode("chat");
+              }}
+              onCreateWorkspace={async (name) => {
+                await handleCreateWorkspace(name);
+                setViewMode("chat");
+              }}
+              onDeleteWorkspace={handleDeleteWorkspace}
+            />
+          </PaneErrorBoundary>
         </div>
       ) : (
       <div
@@ -1373,6 +1393,7 @@ export default function LitgraphWorkbench() {
           workspaces={workspaces}
           activeWorkspace={activeWorkspace}
           activePaperId={pdfTarget?.paperId ?? null}
+          profileName={profileName}
           status={status}
           tuning={tuning}
           setTuning={setTuning}
@@ -1471,34 +1492,38 @@ export default function LitgraphWorkbench() {
               balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"
             }`}
           >
-            <ChatPanel
-              messages={messages}
-              isStreaming={isStreaming}
-              corpusCount={corpus.length}
-              corpus={corpus}
-              bootPhase={bootPhase}
-              activePdfPaperId={pdfOpen || rightPinned ? pdfTarget?.paperId ?? null : null}
-              activePdfPage={pdfOpen || rightPinned ? pdfTarget?.page ?? null : null}
-              composerDocked={composerDocked}
-              composerAirborne={balloonStageActive}
-              composerStandby={composerStandby}
-              composerShellRef={composerShellRef}
-              llmActive={Boolean(status?.llm_online)}
-              wakingLlm={wakingLlm}
-              backendReady={backendReady}
-              onWakeLlm={handleWakeLlm}
-              hideEmptyState={balloonStageActive || ingestTelemetry.active}
-              incognito={incognito}
-              profileName={profileName}
-              activeWorkspace={activeWorkspace}
-              onStageFiles={stageIncomingFiles}
-              onSend={handleSend}
-              onStop={() => chatAbortRef.current?.abort()}
-              onCitationClick={handleCitationClick}
-              draftQuote={draftQuote}
-              onAskFromSelection={handleAskFromSelection}
-              onEditLastPrompt={handleEditLastPrompt}
-            />
+            <PaneErrorBoundary name="Chat Panel">
+              <ChatPanel
+                messages={messages}
+                isStreaming={isStreaming}
+                corpusCount={corpus.length}
+                corpus={corpus}
+                bootPhase={bootPhase}
+                activePdfPaperId={pdfOpen || rightPinned ? pdfTarget?.paperId ?? null : null}
+                activePdfPage={pdfOpen || rightPinned ? pdfTarget?.page ?? null : null}
+                composerDocked={composerDocked}
+                composerAirborne={balloonStageActive}
+                composerStandby={composerStandby}
+                composerShellRef={composerShellRef}
+                llmActive={Boolean(status?.llm_online)}
+                wakingLlm={wakingLlm}
+                backendReady={backendReady}
+                onWakeLlm={handleWakeLlm}
+                hideEmptyState={balloonStageActive || ingestTelemetry.active}
+                incognito={incognito}
+                profileName={profileName}
+                activeWorkspace={activeWorkspace}
+                onNewChat={handleNewChat}
+                onToggleIncognito={() => setIncognito((v) => !v)}
+                onStageFiles={stageIncomingFiles}
+                onSend={handleSend}
+                onStop={() => chatAbortRef.current?.abort()}
+                onCitationClick={handleCitationClick}
+                draftQuote={draftQuote}
+                onAskFromSelection={handleAskFromSelection}
+                onEditLastPrompt={handleEditLastPrompt}
+              />
+            </PaneErrorBoundary>
 
             {/* Right Sidebar: Hover-to-peek 44px icon rail + Auto-dock on interaction */}
             <div
@@ -1631,46 +1656,50 @@ export default function LitgraphWorkbench() {
                   {/* Panel Body */}
                   <div className="min-h-0 flex-1 overflow-hidden">
                     {rightTab === "pdf" ? (
-                      <PdfInspector
-                        target={pdfTarget}
-                        openTabs={openPdfTabs}
-                        sparkLandedId={sparkLandedId}
-                        expanded={pdfExpanded}
-                        hideHeader
-                        onToggleExpand={() => setPdfExpanded((v) => !v)}
-                        onSelectTab={handleSelectPdfTab}
-                        onCloseTab={handleClosePdfTab}
-                        onAskFromSelection={handleAskFromSelection}
-                        onPageChange={(pg) =>
-                          setPdfTarget((prev) => {
-                            if (!prev) return prev;
-                            const next = { ...prev, page: pg };
-                            upsertPdfTab(next);
-                            return next;
-                          })
-                        }
-                        onTargetReady={handleTargetReady}
-                        onClose={() => {
-                          setPdfExpanded(false);
-                          setRightPinned(false);
-                          setRightHoverOpen(false);
-                          setPdfOpen(false);
-                        }}
-                      />
+                      <PaneErrorBoundary name="PDF Reader">
+                        <PdfInspector
+                          target={pdfTarget}
+                          openTabs={openPdfTabs}
+                          sparkLandedId={sparkLandedId}
+                          expanded={pdfExpanded}
+                          hideHeader
+                          onToggleExpand={() => setPdfExpanded((v) => !v)}
+                          onSelectTab={handleSelectPdfTab}
+                          onCloseTab={handleClosePdfTab}
+                          onAskFromSelection={handleAskFromSelection}
+                          onPageChange={(pg) =>
+                            setPdfTarget((prev) => {
+                              if (!prev) return prev;
+                              const next = { ...prev, page: pg };
+                              upsertPdfTab(next);
+                              return next;
+                            })
+                          }
+                          onTargetReady={handleTargetReady}
+                          onClose={() => {
+                            setPdfExpanded(false);
+                            setRightPinned(false);
+                            setRightHoverOpen(false);
+                            setPdfOpen(false);
+                          }}
+                        />
+                      </PaneErrorBoundary>
                     ) : (
-                      <GraphExplorer
-                        graph={graph}
-                        activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
-                        onRefresh={refreshGraph}
-                        onOpenInReader={(pid) => {
-                          const t: ActivePdfTarget = { paperId: pid, page: 1 };
-                          setPdfTarget(t);
-                          upsertPdfTab(t);
-                          setRightTab("pdf");
-                          setRightPinned(true);
-                          setPdfOpen(true);
-                        }}
-                      />
+                      <PaneErrorBoundary name="Knowledge Graph">
+                        <GraphExplorer
+                          graph={graph}
+                          activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
+                          onRefresh={refreshGraph}
+                          onOpenInReader={(pid) => {
+                            const t: ActivePdfTarget = { paperId: pid, page: 1 };
+                            setPdfTarget(t);
+                            upsertPdfTab(t);
+                            setRightTab("pdf");
+                            setRightPinned(true);
+                            setPdfOpen(true);
+                          }}
+                        />
+                      </PaneErrorBoundary>
                     )}
                   </div>
                 </>
@@ -1763,6 +1792,9 @@ export default function LitgraphWorkbench() {
         onClose={() => setSettingsOpen(false)}
         profileName={profileName}
         onSaveProfileName={handleSaveProfileName}
+        corpusCount={corpus.length}
+        onExportMatrix={handleExportMatrix}
+        onExportBibtex={handleExportBibtex}
         muted={muted}
         onToggleMute={toggleMute}
         status={status}

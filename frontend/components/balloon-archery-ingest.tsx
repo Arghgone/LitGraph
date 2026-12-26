@@ -336,13 +336,13 @@ export function BalloonArcheryIngest({
         hopSoundPlayed: false,
         landSquash: 0,
         armedAt: 0,
-        unlockAt: null,
+        unlockAt: 1.0 + orderRank * 2.1 + Math.random() * 0.6,
         missedOnce: false,
-        willMissFirst: Math.random() < 0.42,
+        willMissFirst: Math.random() < 0.45,
         fill: 0.08,
         targetFill: 0.18,
         fillSpeed: 1.9 + (orderRank % 3) * 0.75,
-        armDelay: 0.25 + orderRank * Math.min(0.68, 4.2 / Math.max(1, unitCount)) + Math.random() * 0.22,
+        armDelay: 1.0 + orderRank * 2.1 + Math.random() * 0.6,
         cached: false,
         blinkTimer: 1.2 + Math.random() * 2.4,
         tickleTimer: 0,
@@ -940,7 +940,9 @@ export function BalloonArcheryIngest({
       }
       const readyToDrop = ingestFinished && llmRef.current;
 
-      // 1. Update Sidebar -> Platform Hop + Organic Staggered Liquid Fill
+      // 1. Update Sidebar -> Platform Hop + Staggered Choreography Clock
+      // Non-keystone archers run on a guaranteed lively rhythm starting at ~t=0.9s;
+      // backend completion strictly gates the final golden Keystone balloon.
       for (const a of archers) {
         if (elapsedSinceStart > a.hopDelay && a.hopT < 1) {
           if (!a.hopSoundPlayed) {
@@ -967,44 +969,28 @@ export function BalloonArcheryIngest({
           matched.length === a.paperIds.length &&
           matched.length > 0 &&
           matched.every((m) => m.phase === "delta_skip");
-        const parsedCount = matched.filter((m) => {
-          const ph = m.phase as string;
-          return ph === "parsed" || ph === "ast_build" || ph === "embed_index" || ph === "indexed" || ph === "delta_skip";
-        }).length;
-        const armedCount = matched.filter((m) => {
-          const ph = m.phase as string;
-          return ph === "embed_index" || ph === "indexed" || ph === "delta_skip";
-        }).length;
-
         if (allCached) a.cached = true;
 
-        // Stamp each archer's staggered unlockAt ONCE when its data is ready (NEVER compares against raw elapsedSinceStart!)
-        const backendDoneForUnit =
-          allCached ||
-          ingestFinished ||
-          st.phase === "llm_restore" ||
-          st.phase === "embed_index" ||
-          armedCount >= a.paperIds.length;
-
-        if (backendDoneForUnit && a.unlockAt === null) {
-          a.unlockAt = elapsedSinceStart + a.armDelay;
+        // Compress remaining staggered delays smoothly to 0.35s spacing if ingest finishes early
+        const armTarget = a.unlockAt ?? a.armDelay;
+        if (ingestFinished && ingestDoneAt !== null && armTarget > ingestDoneAt + 0.35) {
+          const rankIdx = Math.max(0, armOrder.indexOf(archers.indexOf(a)));
+          a.unlockAt = Math.min(armTarget, ingestDoneAt + 0.25 + rankIdx * 0.35);
         }
-        const canTopOff = a.unlockAt !== null && a.hopT >= 1 && elapsedSinceStart >= a.unlockAt;
 
-        if (canTopOff) {
+        const effectiveArmAt = a.unlockAt ?? a.armDelay;
+        const timeToArm = effectiveArmAt - elapsedSinceStart;
+
+        if (elapsedSinceStart >= 0.9 && timeToArm <= 0 && a.hopT >= 1) {
           a.targetFill = 1.0;
-        } else if (backendDoneForUnit) {
-          a.targetFill = Math.max(a.targetFill, 0.74 + (a.slot % 3) * 0.06);
-        } else if (parsedCount > 0) {
-          // Smooth climb toward 0.90 as real-time per-PDF parsed ticks arrive
-          const frac = parsedCount / a.paperIds.length;
-          a.targetFill = Math.max(a.targetFill, 0.58 + frac * 0.32);
-        } else if (matched.length > 0) {
-          const frac = matched.length / a.paperIds.length;
-          a.targetFill = Math.max(a.targetFill, 0.56 + frac * 0.24);
+        } else if (elapsedSinceStart >= 0.9 && timeToArm <= 2.0) {
+          // Steady organic fill climbing toward 100% over ~2s before armAt
+          const climb = Math.max(0, Math.min(1, 1 - timeToArm / 2.0));
+          a.targetFill = Math.max(a.targetFill, 0.16 + climb * 0.84);
+        } else if (allCached) {
+          a.targetFill = Math.max(a.targetFill, 0.78);
         } else {
-          const weightRate = 0.095 / Math.sqrt(Math.max(0.4, a.totalSize / 1200000));
-          a.targetFill = Math.min(0.66, Math.max(0.22, a.targetFill + dt * weightRate));
+          a.targetFill = Math.max(a.targetFill, 0.14 + Math.min(0.28, elapsedSinceStart * 0.08));
         }
 
         const prevFill = a.fill;
@@ -1077,11 +1063,11 @@ export function BalloonArcheryIngest({
               preferred.missedOnce = true;
               preferred.armedAt = elapsedSinceStart;
               fireNearMissArrow(preferred, targetB);
-              nextAutoShotTimer = 0.42 + Math.random() * 0.26;
+              nextAutoShotTimer = 0.65 + Math.random() * 0.35;
             } else {
               fireHomingArrow(preferred, false);
               preferSide = preferred.side === "left" ? "right" : "left";
-              nextAutoShotTimer = 0.58 + Math.random() * 0.34;
+              nextAutoShotTimer = 0.68 + Math.random() * 0.42;
             }
           }
         }
@@ -1105,7 +1091,17 @@ export function BalloonArcheryIngest({
           }
         } else if (keystoneArcher.armed) {
           keystoneSinceReady = 0;
-          keystoneCharge = Math.min(1, keystoneCharge + dt * 0.85);
+          keystoneCharge = 0.5 + 0.5 * Math.sin(elapsedSinceStart * 3.2);
+          // Playful idle plinks from popped archers while waiting on backend/LLM
+          nextAutoShotTimer -= dt;
+          if (nextAutoShotTimer <= 0) {
+            const idleArchers = archers.filter((a) => a.id !== keystoneArcher.id && a.hopT >= 1);
+            if (idleArchers.length > 0) {
+              const shooter = idleArchers[Math.floor(Math.random() * idleArchers.length)];
+              fireSillyArrow(shooter);
+            }
+            nextAutoShotTimer = 1.4 + Math.random() * 1.1;
+          }
         }
       }
 

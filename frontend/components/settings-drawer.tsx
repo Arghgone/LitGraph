@@ -4,7 +4,10 @@ import React, { useEffect } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
+  Download,
+  Moon,
   Sliders,
+  Sun,
   User,
   Volume2,
   VolumeX,
@@ -18,6 +21,9 @@ export interface SettingsDrawerProps {
   onClose: () => void;
   profileName?: string;
   onSaveProfileName?: (name: string) => void;
+  corpusCount?: number;
+  onExportMatrix?: (fmt: "markdown" | "csv") => void;
+  onExportBibtex?: () => void;
   muted: boolean;
   onToggleMute: () => void;
   status: StatusResponse | null;
@@ -31,6 +37,9 @@ export function SettingsDrawer({
   onClose,
   profileName = "",
   onSaveProfileName,
+  corpusCount = 0,
+  onExportMatrix,
+  onExportBibtex,
   muted,
   onToggleMute,
   status,
@@ -38,14 +47,36 @@ export function SettingsDrawer({
   setTuning,
   onOpenDiagnostics,
 }: SettingsDrawerProps) {
+  const [isDark, setIsDark] = React.useState(true);
+
   useEffect(() => {
     if (!open) return;
+    setIsDark(document.documentElement.classList.contains("dark"));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
+  const applyTheme = (dark: boolean) => {
+    if (dark) {
+      document.documentElement.classList.add("dark");
+      try {
+        window.localStorage.setItem("theme", "dark");
+      } catch {
+        /* ignore */
+      }
+    } else {
+      document.documentElement.classList.remove("dark");
+      try {
+        window.localStorage.setItem("theme", "light");
+      } catch {
+        /* ignore */
+      }
+    }
+    setIsDark(dark);
+  };
 
   const temperature = tuning.temperature ?? 0.2;
   const maxContextChars =
@@ -109,6 +140,42 @@ export function SettingsDrawer({
                   />
                 </div>
               )}
+
+              {/* Appearance */}
+              <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-3">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text-primary)]">
+                    Appearance
+                  </div>
+                  <div className="text-xs text-[var(--text-muted)]">
+                    Choose Dark or Light workspace theme
+                  </div>
+                </div>
+                <div className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => applyTheme(true)}
+                    className={`flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                      isDark
+                        ? "bg-[#4949fe]/22 text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Moon className="h-3 w-3" /> Dark
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyTheme(false)}
+                    className={`flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                      !isDark
+                        ? "bg-[#4949fe]/16 text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Sun className="h-3 w-3" /> Light
+                  </button>
+                </div>
+              </div>
 
               {/* Sound Effects */}
               <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-3">
@@ -241,6 +308,51 @@ export function SettingsDrawer({
                   </label>
                 </div>
               </div>
+
+              {/* Export Workspace */}
+              {(onExportMatrix || onExportBibtex) && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5">
+                  <div className="mb-2 flex items-center justify-between font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <span className="flex items-center gap-2">
+                      <Download className="h-3.5 w-3.5 text-[#949cfe]" />
+                      Export Workspace
+                    </span>
+                    <span>{corpusCount} paper{corpusCount === 1 ? "" : "s"}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {onExportMatrix && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={corpusCount === 0}
+                          onClick={() => onExportMatrix("markdown")}
+                          className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-1.5 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:text-[var(--text-primary)] disabled:opacity-40"
+                        >
+                          <Download className="h-3 w-3" /> .md
+                        </button>
+                        <button
+                          type="button"
+                          disabled={corpusCount === 0}
+                          onClick={() => onExportMatrix("csv")}
+                          className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-1.5 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:text-[var(--text-primary)] disabled:opacity-40"
+                        >
+                          <Download className="h-3 w-3" /> .csv
+                        </button>
+                      </>
+                    )}
+                    {onExportBibtex && (
+                      <button
+                        type="button"
+                        disabled={corpusCount === 0}
+                        onClick={onExportBibtex}
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-1.5 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        <Download className="h-3 w-3" /> .bib
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Engineering Inspector */}
               <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-3">

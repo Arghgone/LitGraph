@@ -105,12 +105,33 @@ function mergeContiguousRects(rects: NormRect[]): NormRect[] {
   return merged;
 }
 
-const MAX_CACHED_PDF_DOCS = 6;
+const MAX_CACHED_PDF_DOCS = 8;
 const pdfDocCache = new Map<string, PdfDocLike>();
+
+function isPdfDocAlive(doc: PdfDocLike | null | undefined): doc is PdfDocLike {
+  if (!doc) return false;
+  const raw = doc as unknown as { destroyed?: boolean; _transport?: unknown };
+  if (raw.destroyed) return false;
+  if ("_transport" in raw && !raw._transport) return false;
+  return true;
+}
+
+function isTransportError(err: unknown): boolean {
+  const msg = String(err ?? "");
+  return (
+    msg.includes("sendWithPromise") ||
+    msg.includes("destroyed") ||
+    msg.includes("Transport")
+  );
+}
 
 function getCachedPdfDoc(key: string): PdfDocLike | undefined {
   const hit = pdfDocCache.get(key);
   if (!hit) return undefined;
+  if (!isPdfDocAlive(hit)) {
+    pdfDocCache.delete(key);
+    return undefined;
+  }
   // Refresh LRU order
   pdfDocCache.delete(key);
   pdfDocCache.set(key, hit);
@@ -118,14 +139,14 @@ function getCachedPdfDoc(key: string): PdfDocLike | undefined {
 }
 
 function setCachedPdfDoc(key: string, doc: PdfDocLike): void {
+  if (!isPdfDocAlive(doc)) return;
   if (pdfDocCache.has(key)) pdfDocCache.delete(key);
   pdfDocCache.set(key, doc);
   while (pdfDocCache.size > MAX_CACHED_PDF_DOCS) {
     const oldestKey = pdfDocCache.keys().next().value;
     if (!oldestKey) break;
-    const evicted = pdfDocCache.get(oldestKey);
+    // Drop from cache without calling destroy() on a proxy that an active render task may still hold
     pdfDocCache.delete(oldestKey);
-    evicted?.destroy?.().catch(() => {});
   }
 }
 
@@ -148,13 +169,16 @@ export function PdfInspector({
   const pageWrapRef = useRef<HTMLDivElement | null>(null);
   const tabStripRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<PdfDocLike | null>(null);
   const loadingTaskRef = useRef<{ destroy?: () => Promise<void> } | null>(null);
 
   const topTaskRef = useRef<RenderTaskLike | null>(null);
+  const rightTaskRef = useRef<RenderTaskLike | null>(null);
   const underTaskRef = useRef<RenderTaskLike | null>(null);
   const topSeqRef = useRef(0);
+  const rightSeqRef = useRef(0);
   const underSeqRef = useRef(0);
 
   // Cursor-anchored zoom state (keeps exact PDF coordinate glued under mouse cursor)
@@ -231,6 +255,9 @@ export function PdfInspector({
   const paperId = target?.paperId ?? null;
   const pdfUrlOverride = target?.pdfUrlOverride;
   const page = target?.page ?? 1;
+  const isSpreadMode = expanded && numPages > 1;
+  const leftPage = isSpreadMode ? (page % 2 === 1 ? page : page - 1) : page;
+  const rightPage = isSpreadMode && leftPage + 1 <= numPages ? leftPage + 1 : null;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
 
@@ -250,12 +277,17 @@ export function PdfInspector({
     const ro = new ResizeObserver(update);
     ro.observe(aside);
     return () => ro.disconnect();
-  }, [paperId]);
+  }, [paperId, expanded]);
 
-  const fitZoom = useMemo(
-    () => computeFitZoom(viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h),
-    [viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h]
-  );
+  const fitZoom = useMemo(() => {
+    if (isSpreadMode && rightPage !== null && viewportSize.w > 40 && viewportSize.h > 40) {
+      return +Math.min(
+        (viewportSize.w - 32) / (pagePtSize.w * 2 + 8),
+        (viewportSize.h - 20) / pagePtSize.h
+      ).toFixed(4);
+    }
+    return computeFitZoom(viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h);
+  }, [isSpreadMode, rightPage, viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h]);
   const maxZoom = Math.max(3.0, fitZoom * 3);
   const prevFitZoomRef = useRef(fitZoom);
 
@@ -282,10 +314,12 @@ export function PdfInspector({
       pageNo: number,
       canvas: HTMLCanvasElement,
       scale: number,
-      slot: "top" | "under"
+      slot: "top" | "right" | "under"
     ): Promise<{ w: number; h: number; ptW: number; ptH: number } | null> => {
-      const taskRef = slot === "top" ? topTaskRef : underTaskRef;
-      const seqRef = slot === "top" ? topSeqRef : underSeqRef;
+      const taskRef =
+        slot === "top" ? topTaskRef : slot === "right" ? rightTaskRef : underTaskRef;
+      const seqRef =
+        slot === "top" ? topSeqRef : slot === "right" ? rightSeqRef : underSeqRef;
       const mySeq = ++seqRef.current;
 
       if (taskRef.current) {
@@ -299,8 +333,21 @@ export function PdfInspector({
       }
       if (mySeq !== seqRef.current) return null;
 
+      if (!isPdfDocAlive(doc)) return null;
       const safe = Math.max(1, Math.min(doc.numPages, pageNo));
-      const pdfPage = await doc.getPage(safe);
+      let pdfPage: PdfPageLike;
+      try {
+        pdfPage = await doc.getPage(safe);
+      } catch (err) {
+        if (isTransportError(err)) {
+          // Evict any dead cache entry silently
+          for (const [k, v] of pdfDocCache.entries()) {
+            if (v === doc) pdfDocCache.delete(k);
+          }
+          return null;
+        }
+        throw err;
+      }
       if (mySeq !== seqRef.current) return null;
 
       const ptVp = pdfPage.getViewport({ scale: 1 });
@@ -411,27 +458,33 @@ export function PdfInspector({
       setLoadingDoc(false);
       pdfDocRef.current = cached;
       setNumPages(cached.numPages);
-      cached
-        .getPage(Math.max(1, Math.min(cached.numPages, page)))
-        .then((p) => {
-          if (cancelled) return;
-          const ptVp = p.getViewport({ scale: 1 });
-          const nextPt = { w: ptVp.width, h: ptVp.height };
-          setPagePtSize((prev) =>
-            Math.abs(prev.w - nextPt.w) > 0.5 || Math.abs(prev.h - nextPt.h) > 0.5 ? nextPt : prev
-          );
-          const wrap = scrollWrapRef.current;
-          const nextFit = computeFitZoom(
-            wrap?.offsetWidth ?? 0,
-            wrap?.offsetHeight ?? 0,
-            nextPt.w,
-            nextPt.h
-          );
-          prevFitZoomRef.current = nextFit;
-          setZoom(nextFit);
-          setDebouncedZoom(nextFit);
-        })
-        .catch(() => {});
+      if (isPdfDocAlive(cached)) {
+        Promise.resolve()
+          .then(() => cached.getPage(Math.max(1, Math.min(cached.numPages, page))))
+          .then((p) => {
+            if (cancelled) return;
+            const ptVp = p.getViewport({ scale: 1 });
+            const nextPt = { w: ptVp.width, h: ptVp.height };
+            setPagePtSize((prev) =>
+              Math.abs(prev.w - nextPt.w) > 0.5 || Math.abs(prev.h - nextPt.h) > 0.5 ? nextPt : prev
+            );
+            const wrap = scrollWrapRef.current;
+            const nextFit = computeFitZoom(
+              wrap?.offsetWidth ?? 0,
+              wrap?.offsetHeight ?? 0,
+              nextPt.w,
+              nextPt.h
+            );
+            prevFitZoomRef.current = nextFit;
+            setZoom(nextFit);
+            setDebouncedZoom(nextFit);
+          })
+          .catch((err) => {
+            if (isTransportError(err)) {
+              pdfDocCache.delete(resolvedUrl);
+            }
+          });
+      }
       return () => {
         cancelled = true;
       };
@@ -441,6 +494,8 @@ export function PdfInspector({
     setRenderedPageKey("");
 
     let cancelled = false;
+    let resolvedIntoCache = false;
+    let activeTask: { destroy?: () => Promise<void> } | null = null;
     setLoadingDoc(true);
     setError(null);
 
@@ -454,14 +509,30 @@ export function PdfInspector({
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
         const loadingTask = pdfjs.getDocument(resolvedUrl);
-        loadingTaskRef.current = loadingTask as unknown as { destroy?: () => Promise<void> };
+        activeTask = loadingTask as unknown as { destroy?: () => Promise<void> };
+        loadingTaskRef.current = activeTask;
         const doc = (await loadingTask.promise) as unknown as PdfDocLike;
         if (cancelled) {
-          doc.destroy?.().catch(() => {});
+          // Only destroy an uncached document from an abandoned load
           return;
         }
+        if (!isPdfDocAlive(doc)) {
+          throw new Error("PDF transport closed");
+        }
         setCachedPdfDoc(resolvedUrl, doc);
-        const firstPage = await doc.getPage(1);
+        resolvedIntoCache = true;
+        loadingTaskRef.current = null;
+
+        let firstPage: PdfPageLike;
+        try {
+          firstPage = await doc.getPage(1);
+        } catch (err) {
+          if (isTransportError(err)) {
+            pdfDocCache.delete(resolvedUrl);
+            return;
+          }
+          throw err;
+        }
         if (cancelled) return;
         const ptVp = firstPage.getViewport({ scale: 1 });
         const nextPt = { w: ptVp.width, h: ptVp.height };
@@ -482,7 +553,11 @@ export function PdfInspector({
         setNumPages(doc.numPages);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load PDF");
+          if (isTransportError(err)) {
+            pdfDocCache.delete(resolvedUrl);
+          } else {
+            setError(err instanceof Error ? err.message : "Failed to load PDF");
+          }
         }
       } finally {
         if (!cancelled) setLoadingDoc(false);
@@ -491,8 +566,9 @@ export function PdfInspector({
 
     return () => {
       cancelled = true;
-      if (loadingTaskRef.current) {
-        loadingTaskRef.current.destroy?.().catch(() => {});
+      // Never destroy a loadingTask whose doc resolved into the LRU cache
+      if (!resolvedIntoCache && activeTask && loadingTaskRef.current === activeTask) {
+        activeTask.destroy?.().catch(() => {});
         loadingTaskRef.current = null;
       }
     };
@@ -505,7 +581,7 @@ export function PdfInspector({
     activeEl?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
   }, [paperId, openTabs.length]);
 
-  // Crisp HiDPI render whenever page or debouncedZoom settles
+  // Crisp HiDPI render whenever page, spread mode, or debouncedZoom settles
   useEffect(() => {
     const doc = pdfDocRef.current;
     const canvas = canvasRef.current;
@@ -514,7 +590,7 @@ export function PdfInspector({
     let cancelled = false;
     (async () => {
       try {
-        const dims = await renderPageToCanvas(doc, page, canvas, debouncedZoom, "top");
+        const dims = await renderPageToCanvas(doc, leftPage, canvas, debouncedZoom, "top");
         if (cancelled || !dims) return;
         setError(null);
         setPageDims({ w: dims.w, h: dims.h });
@@ -524,38 +600,51 @@ export function PdfInspector({
             : prev
         );
         setRenderedZoom(debouncedZoom);
-        setRenderedPageKey(String(paperId) + ":" + String(page));
+        setRenderedPageKey(String(paperId) + ":" + String(leftPage));
 
-        // Extract transparent aligned text layer for Select & Ask in Chat
-        try {
-          const pdfjs = await import("pdfjs-dist");
-          const safePage = Math.max(1, Math.min(doc.numPages, page));
-          const pdfPage = await doc.getPage(safePage);
-          const cssVp = pdfPage.getViewport({ scale: debouncedZoom });
-          const tc = await pdfPage.getTextContent();
-          if (!cancelled) {
-            const nextItems: PdfTextSpanItem[] = [];
-            for (const item of tc.items) {
-              if (!item.str || !item.transform) continue;
-              const tx = pdfjs.Util.transform(cssVp.transform, item.transform);
-              const fontSize = Math.max(6, Math.hypot(tx[2], tx[3]) || (item.height ?? 10) * debouncedZoom);
-              nextItems.push({
-                str: item.str,
-                left: tx[4],
-                top: tx[5] - fontSize,
-                fontSize,
-                width: (item.width ?? 0) * debouncedZoom,
-              });
+        if (isSpreadMode && rightPage !== null && rightCanvasRef.current) {
+          await renderPageToCanvas(doc, rightPage, rightCanvasRef.current, debouncedZoom, "right").catch(() => {});
+          if (cancelled) return;
+        }
+
+        // Extract transparent aligned text layer for Select & Ask in Chat (active page)
+        if (isPdfDocAlive(doc)) {
+          try {
+            const pdfjs = await import("pdfjs-dist");
+            const safePage = Math.max(1, Math.min(doc.numPages, leftPage));
+            const pdfPage = await doc.getPage(safePage);
+            const cssVp = pdfPage.getViewport({ scale: debouncedZoom });
+            const tc = await pdfPage.getTextContent();
+            if (!cancelled) {
+              const nextItems: PdfTextSpanItem[] = [];
+              for (const item of tc.items) {
+                if (!item.str || !item.transform) continue;
+                const tx = pdfjs.Util.transform(cssVp.transform, item.transform);
+                const fontSize = Math.max(6, Math.hypot(tx[2], tx[3]) || (item.height ?? 10) * debouncedZoom);
+                nextItems.push({
+                  str: item.str,
+                  left: tx[4],
+                  top: tx[5] - fontSize,
+                  fontSize,
+                  width: (item.width ?? 0) * debouncedZoom,
+                });
+              }
+              setTextItems(nextItems);
             }
-            setTextItems(nextItems);
+          } catch (err) {
+            if (isTransportError(err)) {
+              for (const [k, v] of pdfDocCache.entries()) {
+                if (v === doc) pdfDocCache.delete(k);
+              }
+            }
+            if (!cancelled) setTextItems([]);
           }
-        } catch {
-          if (!cancelled) setTextItems([]);
         }
 
         const under = underCanvasRef.current;
-        if (under && page < numPages) {
-          renderPageToCanvas(doc, page + 1, under, debouncedZoom, "under").catch(() => {});
+        const preloadPage = isSpreadMode ? leftPage + 2 : leftPage + 1;
+        if (under && preloadPage <= numPages) {
+          renderPageToCanvas(doc, preloadPage, under, debouncedZoom, "under").catch(() => {});
         }
       } catch (err) {
         const msg = String(err ?? "");
@@ -568,17 +657,19 @@ export function PdfInspector({
     return () => {
       cancelled = true;
     };
-  }, [paperId, page, debouncedZoom, numPages, renderPageToCanvas]);
+  }, [paperId, leftPage, rightPage, isSpreadMode, debouncedZoom, numPages, renderPageToCanvas]);
 
   const finalizeTurn = useCallback(
     (nextPage: number) => {
-      const top = canvasRef.current;
-      const under = underCanvasRef.current;
-      if (top && under && under.width > 0 && under.height > 0) {
-        top.width = under.width;
-        top.height = under.height;
-        const tctx = top.getContext("2d");
-        tctx?.drawImage(under, 0, 0);
+      if (!isSpreadMode) {
+        const top = canvasRef.current;
+        const under = underCanvasRef.current;
+        if (top && under && under.width > 0 && under.height > 0) {
+          top.width = under.width;
+          top.height = under.height;
+          const tctx = top.getContext("2d");
+          tctx?.drawImage(under, 0, 0);
+        }
       }
       setSnapInstant(true);
       setCurlProgress(0);
@@ -590,30 +681,37 @@ export function PdfInspector({
         });
       });
     },
-    [onPageChange]
+    [onPageChange, isSpreadMode]
   );
 
   const triggerPageTurn = useCallback(
     (delta: -1 | 1) => {
       const doc = pdfDocRef.current;
       if (!doc || !numPages || animatingTurn) return;
-      const next = Math.max(1, Math.min(numPages, page + delta));
-      if (next === page) return;
+      const step = isSpreadMode ? delta * 2 : delta;
+      const basePage = isSpreadMode ? leftPage : page;
+      const next = Math.max(1, Math.min(numPages, basePage + step));
+      if (next === basePage) return;
 
       setAnimatingTurn(true);
       soundFX.playPageTurn();
       const under = underCanvasRef.current;
+      const revealPage = isSpreadMode
+        ? delta > 0
+          ? Math.min(numPages, next + 1)
+          : next
+        : next;
       const startFlip = () => {
         setCurlProgress(delta > 0 ? -1 : 1);
-        setTimeout(() => finalizeTurn(next), 270);
+        setTimeout(() => finalizeTurn(next), isSpreadMode ? 360 : 270);
       };
       if (under) {
-        renderPageToCanvas(doc, next, under, debouncedZoom, "under").then(startFlip).catch(startFlip);
+        renderPageToCanvas(doc, revealPage, under, debouncedZoom, "under").then(startFlip).catch(startFlip);
       } else {
         startFlip();
       }
     },
-    [numPages, page, debouncedZoom, animatingTurn, renderPageToCanvas, finalizeTurn]
+    [numPages, page, leftPage, isSpreadMode, debouncedZoom, animatingTurn, renderPageToCanvas, finalizeTurn]
   );
 
   // Keyboard ArrowLeft / ArrowRight turn pages when not typing in an input/textarea
@@ -738,7 +836,11 @@ export function PdfInspector({
   };
 
   const onHighlightedPage =
-    target?.highlightPage === undefined || target.highlightPage === page;
+    target?.highlightPage === undefined ||
+    target.highlightPage === leftPage ||
+    (isSpreadMode && rightPage !== null && target.highlightPage === rightPage);
+  const highlightOnLeft = !isSpreadMode || target?.highlightPage !== rightPage;
+  const highlightOnRight = isSpreadMode && rightPage !== null && target?.highlightPage === rightPage;
 
   const spotlightRects = useMemo(() => {
     if (!onHighlightedPage) return [];
@@ -939,19 +1041,19 @@ export function PdfInspector({
               <button
                 type="button"
                 onClick={() => triggerPageTurn(-1)}
-                disabled={page <= 1 || animatingTurn}
+                disabled={leftPage <= 1 || animatingTurn}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
                 title="Previous page (← key)"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[46px] text-center font-mono text-xs text-[var(--text-secondary)]">
-                {page} / {numPages}
+              <span className="min-w-[54px] text-center font-mono text-xs text-[var(--text-secondary)]">
+                {isSpreadMode && rightPage !== null ? `${leftPage}–${rightPage} / ${numPages}` : `${page} / ${numPages}`}
               </span>
               <button
                 type="button"
                 onClick={() => triggerPageTurn(1)}
-                disabled={page >= numPages || animatingTurn}
+                disabled={(isSpreadMode ? (rightPage ?? leftPage) : page) >= numPages || animatingTurn}
                 className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
                 title="Next page (→ key)"
               >
@@ -1143,10 +1245,10 @@ export function PdfInspector({
           <div
             ref={pageWrapRef}
             style={{
-              width: displayW,
+              width: isSpreadMode && rightPage !== null && displayW ? displayW * 2 + 8 : displayW,
               height: displayH,
             }}
-            className="relative mx-auto shrink-0"
+            className="relative mx-auto flex shrink-0 items-start justify-center gap-2"
           >
             {(loadingDoc || pageDims.w === 0) && (
               <div className="mx-auto flex aspect-[210/297] h-[min(78vh,820px)] max-w-full flex-col items-center justify-center gap-3 rounded-lg border border-white/10 bg-white/[0.06] px-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-md">
@@ -1162,29 +1264,40 @@ export function PdfInspector({
                 </span>
               </div>
             )}
+
+            {/* Under-page revealed during 3D curl / book flip */}
             <canvas
               ref={underCanvasRef}
               style={{
                 width: displayW ?? "auto",
                 height: displayH ?? "auto",
                 opacity: !loadingDoc && pageDims.w > 0 && absCurl > 0.01 ? 1 : 0,
+                left: isSpreadMode && rightPage !== null && peelingForward ? (displayW ? displayW + 8 : undefined) : 0,
               }}
-              className="pointer-events-none absolute inset-0 block rounded-lg bg-white shadow-xl"
+              className="pointer-events-none absolute top-0 block rounded-lg bg-white shadow-xl"
             />
 
+            {/* Left Page (or single page when collapsed) */}
             <div
               style={{
                 width: displayW,
                 height: displayH,
-                transformOrigin: peelingForward ? "left center" : "right center",
-                transform: `rotateY(${rotateYDeg}deg) skewY(${skewYDeg}deg)`,
+                transformOrigin: "right center",
+                transform:
+                  isSpreadMode && rightPage !== null
+                    ? !peelingForward && absCurl > 0.01
+                      ? `rotateY(${curlProgress * 170}deg)`
+                      : "none"
+                    : `rotateY(${rotateYDeg}deg) skewY(${skewYDeg}deg)`,
                 transition:
                   dragRef.current.active || snapInstant
                     ? "none"
-                    : "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    : isSpreadMode
+                      ? "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)"
+                      : "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
                 backfaceVisibility: "hidden",
               }}
-              className={`relative overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/10 ${
+              className={`relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
                 loadingDoc || pageDims.w === 0 ? "pointer-events-none absolute opacity-0" : ""
               }`}
             >
@@ -1197,7 +1310,17 @@ export function PdfInspector({
                 className="block bg-white"
               />
 
-              {absCurl > 0.015 && (
+              {isSpreadMode && rightPage !== null && (
+                <div
+                  className="pointer-events-none absolute inset-y-0 right-0 w-10"
+                  style={{
+                    background:
+                      "linear-gradient(270deg, rgba(5,4,16,0.22) 0%, rgba(5,4,16,0.06) 45%, transparent 100%)",
+                  }}
+                />
+              )}
+
+              {absCurl > 0.015 && (!isSpreadMode || !peelingForward) && (
                 <div
                   style={{
                     opacity: Math.min(0.85, absCurl * 1.15),
@@ -1209,84 +1332,85 @@ export function PdfInspector({
                 />
               )}
 
-              {/* 1. Two-Speed Spotlight Vignette (smooth fade-in -> gradual fade-out) */}
-              {hasBbox && (
-                <svg
-                  className={`pointer-events-none absolute inset-0 h-full w-full ${scrimTransition} ${
-                    showScrim ? "opacity-100" : "opacity-0"
-                  }`}
-                  viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
-                >
-                  <defs>
-                    <mask id="pdf-spotlight-mask">
-                      <rect x="0" y="0" width={pageDims.w} height={pageDims.h} fill="white" />
+              {/* Spotlight & BBox on Left/Single Page */}
+              {hasBbox && highlightOnLeft && (
+                <>
+                  <svg
+                    className={`pointer-events-none absolute inset-0 h-full w-full ${scrimTransition} ${
+                      showScrim ? "opacity-100" : "opacity-0"
+                    }`}
+                    viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
+                  >
+                    <defs>
+                      <mask id="pdf-spotlight-mask">
+                        <rect x="0" y="0" width={pageDims.w} height={pageDims.h} fill="white" />
+                        {spotlightRects.map((r, i) => {
+                          const padX = 5;
+                          const padTop = 4;
+                          const padBot = 7;
+                          const rx = Math.max(0, r.x0 * pageDims.w - padX);
+                          const ry = Math.max(0, r.y0 * pageDims.h - padTop);
+                          const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + padX * 2);
+                          const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + padTop + padBot);
+                          return (
+                            <rect key={i} x={rx} y={ry} width={rw} height={rh} rx="5" fill="black" />
+                          );
+                        })}
+                      </mask>
+                    </defs>
+                    <rect
+                      x="0"
+                      y="0"
+                      width={pageDims.w}
+                      height={pageDims.h}
+                      fill="rgba(5, 4, 16, 0.58)"
+                      mask="url(#pdf-spotlight-mask)"
+                    />
+                  </svg>
+
+                  {bboxVisible && (
+                    <svg
+                      className="pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-300 ease-out"
+                      viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
+                    >
                       {spotlightRects.map((r, i) => {
-                        const padX = 5;
-                        const padTop = 4;
-                        const padBot = 7;
+                        const padX = 4;
+                        const padTop = 3;
+                        const padBot = 6;
                         const rx = Math.max(0, r.x0 * pageDims.w - padX);
                         const ry = Math.max(0, r.y0 * pageDims.h - padTop);
                         const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + padX * 2);
                         const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + padTop + padBot);
                         return (
-                          <rect key={i} x={rx} y={ry} width={rw} height={rh} rx="5" fill="black" />
+                          <rect
+                            key={i}
+                            x={rx}
+                            y={ry}
+                            width={rw}
+                            height={rh}
+                            rx="4"
+                            fill={showScrim ? "rgba(59, 130, 246, 0.06)" : "rgba(59, 130, 246, 0.14)"}
+                            stroke="rgba(37, 99, 235, 0.78)"
+                            strokeWidth="1.25"
+                          />
                         );
                       })}
-                    </mask>
-                  </defs>
-                  <rect
-                    x="0"
-                    y="0"
-                    width={pageDims.w}
-                    height={pageDims.h}
-                    fill="rgba(5, 4, 16, 0.58)"
-                    mask="url(#pdf-spotlight-mask)"
-                  />
-                </svg>
-              )}
+                    </svg>
+                  )}
 
-              {/* 2. Persistent Clean NON-THERMAL Academic Paper Highlight BBox Frame (gated on spark landing) */}
-              {bboxVisible && (
-                <svg
-                  className="pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-300 ease-out"
-                  viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
-                >
-                  {spotlightRects.map((r, i) => {
-                    const padX = 4;
-                    const padTop = 3;
-                    const padBot = 6;
-                    const rx = Math.max(0, r.x0 * pageDims.w - padX);
-                    const ry = Math.max(0, r.y0 * pageDims.h - padTop);
-                    const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + padX * 2);
-                    const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + padTop + padBot);
-                    return (
-                      <rect
-                        key={i}
-                        x={rx}
-                        y={ry}
-                        width={rw}
-                        height={rh}
-                        rx="4"
-                        fill={showScrim ? "rgba(59, 130, 246, 0.06)" : "rgba(59, 130, 246, 0.14)"}
-                        stroke="rgba(37, 99, 235, 0.78)"
-                        strokeWidth="1.25"
-                      />
-                    );
-                  })}
-                </svg>
-              )}
-
-              {hasBbox && spotlightRects[0] && (
-                <div
-                  data-pdf-spark-target="active"
-                  style={{
-                    left: `${spotlightRects[0].x0 * 100}%`,
-                    top: `${spotlightRects[0].y0 * 100}%`,
-                    width: `${(spotlightRects[0].x1 - spotlightRects[0].x0) * 100}%`,
-                    height: `${(spotlightRects[0].y1 - spotlightRects[0].y0) * 100}%`,
-                  }}
-                  className="pointer-events-none absolute"
-                />
+                  {spotlightRects[0] && (
+                    <div
+                      data-pdf-spark-target="active"
+                      style={{
+                        left: `${spotlightRects[0].x0 * 100}%`,
+                        top: `${spotlightRects[0].y0 * 100}%`,
+                        width: `${(spotlightRects[0].x1 - spotlightRects[0].x0) * 100}%`,
+                        height: `${(spotlightRects[0].y1 - spotlightRects[0].y0) * 100}%`,
+                      }}
+                      className="pointer-events-none absolute"
+                    />
+                  )}
+                </>
               )}
 
               {/* Aligned Transparent PDF Text Selection Layer */}
@@ -1318,20 +1442,87 @@ export function PdfInspector({
                 </div>
               )}
             </div>
+
+            {/* Right Page (2-page book spread when expanded) */}
+            {isSpreadMode && rightPage !== null && (
+              <div
+                style={{
+                  width: displayW,
+                  height: displayH,
+                  transformOrigin: "left center",
+                  transform:
+                    peelingForward && absCurl > 0.01
+                      ? `rotateY(${curlProgress * 170}deg)`
+                      : "none",
+                  transition:
+                    dragRef.current.active || snapInstant
+                      ? "none"
+                      : "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  backfaceVisibility: "hidden",
+                }}
+                className={`relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
+                  loadingDoc || pageDims.w === 0 ? "pointer-events-none absolute opacity-0" : ""
+                }`}
+              >
+                <canvas
+                  ref={rightCanvasRef}
+                  style={{
+                    width: displayW ?? "auto",
+                    height: displayH ?? "auto",
+                  }}
+                  className="block bg-white"
+                />
+                <div
+                  className="pointer-events-none absolute inset-y-0 left-0 w-10"
+                  style={{
+                    background:
+                      "linear-gradient(90deg, rgba(5,4,16,0.22) 0%, rgba(5,4,16,0.06) 45%, transparent 100%)",
+                  }}
+                />
+                {peelingForward && absCurl > 0.015 && (
+                  <div
+                    style={{
+                      opacity: Math.min(0.85, absCurl * 1.15),
+                      background:
+                        "linear-gradient(270deg, rgba(5,4,16,0.46) 0%, rgba(255,255,255,0.26) 11%, rgba(148,156,254,0.16) 24%, transparent 60%)",
+                    }}
+                    className="pointer-events-none absolute inset-0"
+                  />
+                )}
+                {hasBbox && highlightOnRight && bboxVisible && (
+                  <svg
+                    className="pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-300 ease-out"
+                    viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
+                  >
+                    {spotlightRects.map((r, i) => {
+                      const padX = 4;
+                      const padTop = 3;
+                      const padBot = 6;
+                      const rx = Math.max(0, r.x0 * pageDims.w - padX);
+                      const ry = Math.max(0, r.y0 * pageDims.h - padTop);
+                      const rw = Math.max(10, (r.x1 - r.x0) * pageDims.w + padX * 2);
+                      const rh = Math.max(10, (r.y1 - r.y0) * pageDims.h + padTop + padBot);
+                      return (
+                        <rect
+                          key={i}
+                          x={rx}
+                          y={ry}
+                          width={rw}
+                          height={rh}
+                          rx="4"
+                          fill={showScrim ? "rgba(59, 130, 246, 0.06)" : "rgba(59, 130, 246, 0.14)"}
+                          stroke="rgba(37, 99, 235, 0.78)"
+                          strokeWidth="1.25"
+                        />
+                      );
+                    })}
+                  </svg>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
-
-      {paperId && numPages > 0 && (
-        <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-xs text-[var(--text-muted)]">
-          <span>Wheel to zoom at cursor · Drag to pan · ← / → keys to turn page</span>
-          {onHighlightedPage && target?.matchedText && (
-            <span className="max-w-[240px] truncate text-[var(--text-secondary)]">
-              “{target.matchedText}”
-            </span>
-          )}
-        </div>
-      )}
     </aside>
   );
 }

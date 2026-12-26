@@ -7,7 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, BookOpen, Check, Copy, EyeOff, FileCheck2, Mic, Network, Paperclip, Pencil, Sparkles, Square } from "lucide-react";
+import { ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen } from "lucide-react";
 
 import { exportAudit, type CorpusItem, type EvidenceRecord } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
@@ -48,6 +48,8 @@ export interface ChatPanelProps {
   incognito?: boolean;
   profileName?: string;
   activeWorkspace?: string;
+  onNewChat?: () => void;
+  onToggleIncognito?: () => void;
   onStageFiles?: (files: File[]) => void;
   onSend: (query: string) => void;
   onStop: () => void;
@@ -369,6 +371,8 @@ export function ChatPanel({
   incognito = false,
   profileName = "",
   activeWorkspace = "default",
+  onNewChat,
+  onToggleIncognito,
   onStageFiles,
   onSend,
   onStop,
@@ -389,6 +393,15 @@ export function ChatPanel({
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionStart, setMentionStart] = useState<number>(-1);
   const [mentionIdx, setMentionIdx] = useState<number>(0);
+
+  // Idle scroll Up / Down arrows state
+  const [canScrollUp, setCanScrollUp] = useState(false);
+  const [canScrollDown, setCanScrollDown] = useState(false);
+  const [isScrollingNow, setIsScrollingNow] = useState(false);
+  const [scrollArrowsIdleVisible, setScrollArrowsIdleVisible] = useState(false);
+  const [scrollArrowsHovered, setScrollArrowsHovered] = useState(false);
+  const scrollStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mentionMatches = useMemo(() => {
     if (mentionQuery === null || corpus.length === 0) return [];
@@ -815,12 +828,155 @@ export function ChatPanel({
     });
   }, []);
 
+  // Update scroll overflow flags whenever messages change
+  const updateScrollEdges = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      setCanScrollUp(false);
+      setCanScrollDown(false);
+      return;
+    }
+    setCanScrollUp(el.scrollTop > 40);
+    setCanScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 40);
+  }, []);
+
+  const revealScrollArrowsBriefly = useCallback(() => {
+    updateScrollEdges();
+    if (scrollFadeTimerRef.current) clearTimeout(scrollFadeTimerRef.current);
+    setScrollArrowsIdleVisible(true);
+    scrollFadeTimerRef.current = setTimeout(() => {
+      setScrollArrowsIdleVisible(false);
+    }, 2800);
+  }, [updateScrollEdges]);
+
+  const handleThreadScroll = useCallback(() => {
+    if (selPopup) setSelPopup(null);
+    updateScrollEdges();
+    setIsScrollingNow(true);
+    setScrollArrowsIdleVisible(false);
+    if (scrollStopTimerRef.current) clearTimeout(scrollStopTimerRef.current);
+    if (scrollFadeTimerRef.current) clearTimeout(scrollFadeTimerRef.current);
+    scrollStopTimerRef.current = setTimeout(() => {
+      setIsScrollingNow(false);
+      revealScrollArrowsBriefly();
+    }, 320);
+  }, [selPopup, updateScrollEdges, revealScrollArrowsBriefly]);
+
+  useEffect(() => {
+    updateScrollEdges();
+    return () => {
+      if (scrollStopTimerRef.current) clearTimeout(scrollStopTimerRef.current);
+      if (scrollFadeTimerRef.current) clearTimeout(scrollFadeTimerRef.current);
+    };
+  }, [messages, updateScrollEdges]);
+
+  const scrollToAdjacentTurn = useCallback((dir: -1 | 1) => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const bubbles = Array.from(
+      scroller.querySelectorAll<HTMLElement>("[data-user-bubble-id]")
+    );
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    if (dir === -1) {
+      const prev = [...bubbles]
+        .reverse()
+        .find((b) => b.getBoundingClientRect().top - scrollerTop < -20);
+      if (prev) {
+        const targetTop = prev.getBoundingClientRect().top - scrollerTop + scroller.scrollTop - 18;
+        scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      } else {
+        scroller.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    } else {
+      const next = bubbles.find(
+        (b) => b.getBoundingClientRect().top - scrollerTop > 60
+      );
+      if (next) {
+        const targetTop = next.getBoundingClientRect().top - scrollerTop + scroller.scrollTop - 18;
+        scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      } else {
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+      }
+    }
+  }, []);
+
+  const showScrollArrows =
+    messages.length > 0 &&
+    (canScrollUp || canScrollDown) &&
+    !isScrollingNow &&
+    (scrollArrowsIdleVisible || scrollArrowsHovered);
+
   return (
     <section
+      onMouseMove={() => {
+        if (!isScrollingNow && (canScrollUp || canScrollDown)) {
+          revealScrollArrowsBriefly();
+        }
+      }}
       className={`relative flex h-full min-w-0 flex-1 flex-col ${
         composerAirborne || composerStandby ? "overflow-visible" : "overflow-hidden"
       }`}
     >
+      {/* Subtle Top-Right Floating Pill: New Chat + Incognito */}
+      {(onNewChat || onToggleIncognito) && (
+        <div className="absolute right-4 top-3 z-30 flex items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/85 p-0.5 opacity-65 shadow-sm backdrop-blur-xl transition-opacity hover:opacity-100">
+          {onNewChat && (
+            <button
+              type="button"
+              onClick={onNewChat}
+              title="New chat"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <SquarePen className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {onToggleIncognito && (
+            <button
+              type="button"
+              onClick={onToggleIncognito}
+              title={incognito ? "Incognito active (chats not saved)" : "Enable Incognito mode"}
+              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                incognito
+                  ? "bg-amber-500/20 text-amber-500 dark:bg-[#4949fe]/28 dark:text-[#cedffc]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Bottom-Right Idle Scroll Up / Down Arrows */}
+      <div
+        onMouseEnter={() => setScrollArrowsHovered(true)}
+        onMouseLeave={() => setScrollArrowsHovered(false)}
+        className={`absolute bottom-[96px] right-5 z-30 flex flex-col gap-1.5 transition-opacity duration-200 ${
+          showScrollArrows ? "opacity-80 hover:opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      >
+        {canScrollUp && (
+          <button
+            type="button"
+            onClick={() => scrollToAdjacentTurn(-1)}
+            title="Scroll up"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] shadow-md backdrop-blur-xl transition-colors hover:border-[#949cfe]/60 hover:text-[var(--text-primary)]"
+          >
+            <ChevronUp className="h-4 w-4" />
+          </button>
+        )}
+        {canScrollDown && (
+          <button
+            type="button"
+            onClick={() => scrollToAdjacentTurn(1)}
+            title="Scroll down"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] shadow-md backdrop-blur-xl transition-colors hover:border-[#949cfe]/60 hover:text-[var(--text-primary)]"
+          >
+            <ChevronDown className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
       <ConversationMinimap
         messages={messages}
         scrollContainerRef={scrollRef}
@@ -854,9 +1010,7 @@ export function ChatPanel({
       <div
         ref={scrollRef}
         onMouseUp={handleThreadMouseUp}
-        onScroll={() => {
-          if (selPopup) setSelPopup(null);
-        }}
+        onScroll={handleThreadScroll}
         className={`relative flex-1 overflow-y-auto px-5 pb-6 pt-5 sm:px-10 ${
           messages.length > 0 ? "chat-scroll-mask" : ""
         }`}

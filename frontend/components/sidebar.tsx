@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Download,
   FileDown,
   FileText,
   Loader2,
@@ -14,11 +13,11 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Plus,
   RefreshCw,
   Search,
   Settings,
   Trash2,
+  User,
 } from "lucide-react";
 import { Sidebar as AceternitySidebar, SidebarBody } from "@/components/ui/sidebar";
 import type { ChatExportItem, CorpusItem, StatusResponse, WorkspaceInfo } from "@/lib/api";
@@ -43,6 +42,7 @@ export interface LitgraphSidebarProps {
   workspaces?: WorkspaceInfo[];
   activeWorkspace?: string;
   activePaperId: string | null;
+  profileName?: string;
   status: StatusResponse | null;
   tuning: RetrievalTuning;
   setTuning: React.Dispatch<React.SetStateAction<RetrievalTuning>>;
@@ -64,8 +64,8 @@ export interface LitgraphSidebarProps {
   onSwitchWorkspace?: (id: string) => void;
   onCreateWorkspace?: (name: string) => void;
   onDeleteWorkspace?: (id: string) => void;
-  onExportMatrix: (fmt: "markdown" | "csv") => void;
-  onExportBibtex: () => void;
+  onExportMatrix?: (fmt: "markdown" | "csv") => void;
+  onExportBibtex?: () => void;
   onSyncCache: () => void;
   onOpenSettings: () => void;
 }
@@ -78,6 +78,7 @@ export function LitgraphSidebar({
   pinned,
   corpus,
   activePaperId,
+  profileName = "",
   onOpenPaper,
   onDeletePaper,
   chatExports = [],
@@ -85,15 +86,12 @@ export function LitgraphSidebar({
   onDeleteExport,
   clearingCorpus = false,
   onClearCorpus,
-  onNewChat,
   threads = [],
   activeThreadId = null,
   onSelectThread,
   onRenameThread,
   onTogglePinThread,
   onDeleteThread,
-  onExportMatrix,
-  onExportBibtex,
   onSyncCache,
   onOpenSettings,
 }: LitgraphSidebarProps) {
@@ -176,46 +174,9 @@ export function LitgraphSidebar({
       >
         <SidebarBody className="!h-full !justify-between overflow-x-hidden border-r border-[var(--border-subtle)] !bg-[var(--bg-surface)] !px-2.5 !py-3 backdrop-blur-xl">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
-            {/* Header Row: New Chat + Search Icon */}
-            <div className="flex items-center justify-between gap-1.5 px-0.5">
-              <button
-                type="button"
-                onClick={onNewChat}
-                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:border-[#949cfe]/55"
-                title="New conversation"
-              >
-                <Plus className="h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
-                {effectiveOpen && <span className="whitespace-nowrap">New Chat</span>}
-              </button>
-
-              {effectiveOpen && (
-                <button
-                  type="button"
-                  onClick={focusSearch}
-                  title="Search chats"
-                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                >
-                  <Search className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
             {effectiveOpen ? (
               <>
-                {/* Search Chats Filter */}
-                <div className="relative px-0.5">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={chatSearch}
-                    onChange={(e) => setChatSearch(e.target.value)}
-                    placeholder="Search chats…"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[#949cfe]/55"
-                  />
-                </div>
-
-                {/* Scrollable Middle: Chats + Corpus + Exported PDFs */}
+                {/* Scrollable Middle: Chats + Corpus + Exported PDFs (when non-empty) */}
                 <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
                   {/* Chat History */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-1.5">
@@ -236,7 +197,18 @@ export function LitgraphSidebar({
                     </button>
 
                     {threadsOpen && (
-                      <div className="mt-1 space-y-0.5">
+                      <div className="mt-1 space-y-1">
+                        <div className="relative px-0.5 pb-0.5">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
+                          <input
+                            ref={searchInputRef}
+                            type="text"
+                            value={chatSearch}
+                            onChange={(e) => setChatSearch(e.target.value)}
+                            placeholder="Search chats…"
+                            className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 py-1 pl-7 pr-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[#949cfe]/55"
+                          />
+                        </div>
                         {visibleThreads.length === 0 ? (
                           <div className="px-2 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
                             {chatSearch ? "No matching chats" : "No saved chats yet"}
@@ -495,65 +467,32 @@ export function LitgraphSidebar({
                             {showAllCorpus ? "Show less" : `Show more (+${hiddenCorpusCount})`}
                           </button>
                         )}
-
-                        {corpus.length > 0 && (
-                          <div className="mt-1.5 flex items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onExportMatrix("markdown")}
-                              className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
-                              title="Export comparison matrix (.md)"
-                            >
-                              <Download className="h-2.5 w-2.5" /> .md
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onExportMatrix("csv")}
-                              className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
-                              title="Export comparison matrix (.csv)"
-                            >
-                              <Download className="h-2.5 w-2.5" /> .csv
-                            </button>
-                            <button
-                              type="button"
-                              onClick={onExportBibtex}
-                              className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
-                              title="Export BibTeX (.bib)"
-                            >
-                              <Download className="h-2.5 w-2.5" /> .bib
-                            </button>
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
 
-                  {/* Collapsible Exported PDFs Accordion */}
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setExportsOpen((v) => !v)}
-                      className="flex w-full cursor-pointer items-center justify-between px-1.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <FileDown className="h-3 w-3 text-[#949cfe]" />
-                        Exported PDFs ({chatExports.length})
-                      </span>
-                      {exportsOpen ? (
-                        <ChevronDown className="h-3 w-3" />
-                      ) : (
-                        <ChevronRight className="h-3 w-3" />
-                      )}
-                    </button>
-
-                    {exportsOpen && (
-                      <div className="mt-1 space-y-0.5">
-                        {chatExports.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
-                            No exported chats yet
-                          </div>
+                  {/* Collapsible Exported PDFs Accordion (hidden when empty) */}
+                  {chatExports.length > 0 && (
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setExportsOpen((v) => !v)}
+                        className="flex w-full cursor-pointer items-center justify-between px-1.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <FileDown className="h-3 w-3 text-[#949cfe]" />
+                          Exported PDFs ({chatExports.length})
+                        </span>
+                        {exportsOpen ? (
+                          <ChevronDown className="h-3 w-3" />
                         ) : (
-                          visibleExports.map((item) => (
+                          <ChevronRight className="h-3 w-3" />
+                        )}
+                      </button>
+
+                      {exportsOpen && (
+                        <div className="mt-1 space-y-0.5">
+                          {visibleExports.map((item) => (
                             <div
                               key={item.filename}
                               onClick={() => onOpenExport?.(item)}
@@ -582,21 +521,21 @@ export function LitgraphSidebar({
                                 </button>
                               )}
                             </div>
-                          ))
-                        )}
+                          ))}
 
-                        {hiddenExportsCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setShowAllExports((v) => !v)}
-                            className="mt-1 w-full cursor-pointer rounded-lg px-2 py-1 text-left font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                          >
-                            {showAllExports ? "Show less" : `Show more (+${hiddenExportsCount})`}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                          {hiddenExportsCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllExports((v) => !v)}
+                              className="mt-1 w-full cursor-pointer rounded-lg px-2 py-1 text-left font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                            >
+                              {showAllExports ? "Show less" : `Show more (+${hiddenExportsCount})`}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
@@ -621,19 +560,65 @@ export function LitgraphSidebar({
             )}
           </div>
 
-          {/* Bottom: Single Settings button */}
+          {/* Bottom: User Profile + Settings Row */}
           <div className="mt-2 border-t border-[var(--border-subtle)] pt-2">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              title="Settings & Engine Inspector"
-              className={`flex w-full cursor-pointer items-center rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] ${
-                effectiveOpen ? "gap-2.5" : "justify-center"
-              }`}
-            >
-              <Settings className="h-4 w-4 shrink-0 text-[#949cfe]" />
-              {effectiveOpen && <span className="font-medium">Settings</span>}
-            </button>
+            {effectiveOpen ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg px-1.5 py-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left transition-opacity hover:opacity-90"
+                  title="Edit profile & settings"
+                >
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#949cfe]/35 bg-gradient-to-br from-[#4949fe]/30 via-[#6366f1]/20 to-transparent font-serif text-xs text-[var(--text-primary)]">
+                    {profileName.trim() ? (
+                      profileName.trim().charAt(0).toUpperCase()
+                    ) : (
+                      <User className="h-3.5 w-3.5 text-[#949cfe]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                      {profileName.trim() || "Researcher"}
+                    </div>
+                    <div className="truncate text-[10px] text-[var(--text-muted)]">
+                      {profileName.trim() ? "Profile & preferences" : "Set profile"}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  title="Settings & Engine Inspector"
+                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <Settings className="h-3.5 w-3.5 text-[#949cfe]" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  title={profileName.trim() || "Set profile"}
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#949cfe]/35 bg-gradient-to-br from-[#4949fe]/30 via-[#6366f1]/20 to-transparent font-serif text-xs text-[var(--text-primary)]"
+                >
+                  {profileName.trim() ? (
+                    profileName.trim().charAt(0).toUpperCase()
+                  ) : (
+                    <User className="h-3.5 w-3.5 text-[#949cfe]" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  title="Settings & Engine Inspector"
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <Settings className="h-3.5 w-3.5 text-[#949cfe]" />
+                </button>
+              </div>
+            )}
           </div>
         </SidebarBody>
       </AceternitySidebar>

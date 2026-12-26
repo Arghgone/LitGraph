@@ -44,6 +44,7 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overflow: hidden;
+    word-spacing: 0.04em;
   }
 
   body,
