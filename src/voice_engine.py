@@ -260,16 +260,26 @@ def transcribe_wav_bytes(
     t0 = time.perf_counter()
     audio = _decode_pcm_wav_16k(wav_bytes)
     if len(audio) < 1600:  # < 0.1s
-        return {"text": "", "model": _stt_model_name or select_stt_tier(model_override), "elapsed_ms": 0}
+        return {
+            "text": "",
+            "model": _stt_model_name or select_stt_tier(model_override),
+            "elapsed_ms": 0,
+            "peak": 0.0,
+            "duration_s": round(len(audio) / 16000.0, 2),
+        }
 
-    # Fast pure-NumPy silence gate + automatic gain normalization for quiet laptop mics
-    # (Avoids Silero ONNX VAD crashes and aggressive speech clipping.)
-    rms = float(np.sqrt(np.mean(audio * audio)))
+    # Fast pure-NumPy silence gate + high-gain normalization for quiet laptop mics
     peak = float(np.max(np.abs(audio)))
-    if peak < 0.0025 or rms < 0.0006:
-        return {"text": "", "model": _stt_model_name or select_stt_tier(model_override), "elapsed_ms": 0}
-    if peak < 0.72:
-        gain = min(14.0, 0.80 / peak)
+    if peak < 0.0004:
+        return {
+            "text": "",
+            "model": _stt_model_name or select_stt_tier(model_override),
+            "elapsed_ms": 0,
+            "peak": round(peak, 5),
+            "duration_s": round(len(audio) / 16000.0, 2),
+        }
+    if peak < 0.75:
+        gain = min(35.0, 0.85 / peak)
         audio = np.clip(audio * gain, -1.0, 1.0).astype(np.float32)
 
     with _lock:
@@ -295,7 +305,13 @@ def transcribe_wav_bytes(
         _stt_last_used = time.monotonic()
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
-    return {"text": text, "model": tier, "elapsed_ms": elapsed_ms}
+    return {
+        "text": text,
+        "model": tier,
+        "elapsed_ms": elapsed_ms,
+        "peak": round(peak, 5),
+        "duration_s": round(len(audio) / 16000.0, 2),
+    }
 
 
 def clean_text_for_speech(text: str) -> str:

@@ -1330,8 +1330,8 @@ export default function LitgraphWorkbench() {
     }
   };
 
-  const composerStandby =
-    statusLoaded && !status?.llm_online && !balloonStageActive && viewMode === "chat";
+  // Standby balloons & composer lift stripped: composer stays anchored permanently at the bottom
+  const composerStandby = false;
   const activeWsName =
     workspaces.find((w) => w.id === activeWorkspace)?.name ?? activeWorkspace;
   const activeThreadObj = threads.find((t) => t.id === activeThreadId) ?? null;
@@ -1909,7 +1909,7 @@ export default function LitgraphWorkbench() {
               onBackground={() => setIngestBackgrounded(true)}
               llmOnline={Boolean(status?.llm_online)}
               statusLoaded={statusLoaded}
-              workbenchActive={viewMode === "chat" && !pdfExpanded && messages.length === 0}
+              workbenchActive={false}
               composerShellRef={composerShellRef}
               onComposerDockedChange={setComposerDocked}
               onStageActiveChange={setBalloonStageActive}

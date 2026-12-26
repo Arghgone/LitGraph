@@ -2,17 +2,19 @@
 
 /**
  * 100% offline real-time microphone streamer.
- * Uses an off-main-thread AudioWorklet (with ScriptProcessorNode fallback) to capture
- * live mono PCM, downsample to 16 kHz WAV on the fly, drive live mic RMS visualization,
- * and emit serialized rolling-buffer WAV snapshots every ~650ms so local faster-whisper
- * crystallizes words in real time as you speak.
+ * - Captures raw mono PCM (echoCancellation/noiseSuppression disabled so Edge never gates voice)
+ * - Uses AudioWorklet with an automatic 350ms ScriptProcessorNode fallback watchdog
+ * - Terminates into a MediaStreamAudioDestinationNode (never a gain=0 sink Chromium can optimize out)
+ * - Emits live mic RMS via callback (intended for a ref, never React setState) and serialized
+ *   rolling-buffer 16 kHz WAV snapshots every ~650ms for live faster-whisper word crystallization.
  */
 export interface OfflineRecorderHandle {
-  stop: () => Promise<Blob>;
+  stop: () => Promise<{ wav: Blob; durationSec: number; peak: number }>;
   cancel: () => void;
 }
 
 export interface OfflineRecorderOptions {
+  deviceId?: string;
   onLevel?: (rms01: number) => void;
   onPartialAudio?: (wav: Blob, signal: AbortSignal) => Promise<void>;
   onError?: (message: string) => void;
@@ -89,8 +91,8 @@ function encodeWav16k(samples: Float32Array, sampleRate = 16000): Blob {
   writeStr(8, "WAVE");
   writeStr(12, "fmt ");
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -113,9 +115,15 @@ export async function startOfflineMicRecorder(
   const opts: OfflineRecorderOptions =
     typeof optionsOrOnLevel === "function" ? { onLevel: optionsOrOnLevel } : (optionsOrOnLevel ?? {});
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-  });
+  const audioConstraints: MediaTrackConstraints = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: true,
+    channelCount: 1,
+    ...(opts.deviceId && opts.deviceId !== "default" ? { deviceId: { ideal: opts.deviceId } } : {}),
+  };
+
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
 
   const AudioCtx =
     window.AudioContext ||
@@ -127,13 +135,14 @@ export async function startOfflineMicRecorder(
 
   const inputRate = ctx.sampleRate || 48000;
   const source = ctx.createMediaStreamSource(stream);
-  const silentGain = ctx.createGain();
-  silentGain.gain.value = 0;
+  // Silent MediaStreamDestination keeps the WebAudio pull-graph alive without speaker bleed
+  const dummySink = ctx.createMediaStreamDestination();
 
   const pcmChunks: Float32Array[] = [];
   const maxSamples = inputRate * 60;
   let totalSamples = 0;
   let lastTranscribedSamples = 0;
+  let maxPeakOverall = 0;
   let peakSinceLastPoll = 0;
   let smoothedLevel = 0;
   let stopped = false;
@@ -143,11 +152,19 @@ export async function startOfflineMicRecorder(
   const pushFrame = (samples: Float32Array) => {
     if (stopped || samples.length === 0) return;
     let sum = 0;
-    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    let framePeak = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > framePeak) framePeak = a;
+      sum += samples[i] * samples[i];
+    }
     const rms = Math.sqrt(sum / samples.length);
-    const instant = Math.min(1, rms * 6.5);
-    smoothedLevel = smoothedLevel * 0.65 + instant * 0.35;
-    if (instant > peakSinceLastPoll) peakSinceLastPoll = instant;
+    if (framePeak > maxPeakOverall) maxPeakOverall = framePeak;
+    if (framePeak > peakSinceLastPoll) peakSinceLastPoll = framePeak;
+
+    // Responsive visual gain so normal laptop speech visibly animates the mound
+    const visual = Math.min(1, Math.pow(rms * 14.0, 0.85));
+    smoothedLevel = smoothedLevel * 0.6 + visual * 0.4;
     opts.onLevel?.(smoothedLevel);
 
     if (totalSamples < maxSamples) {
@@ -159,6 +176,27 @@ export async function startOfflineMicRecorder(
   let workletNode: AudioWorkletNode | null = null;
   let scriptNode: ScriptProcessorNode | null = null;
   let workletBlobUrl: string | null = null;
+  let watchdogTimer: number | null = null;
+
+  const attachScriptFallback = () => {
+    if (stopped || scriptNode) return;
+    try {
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.disconnect();
+        workletNode = null;
+      }
+    } catch {}
+    scriptNode = ctx.createScriptProcessor(2048, 1, 1);
+    scriptNode.onaudioprocess = (ev) => {
+      const ch = ev.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(ch.length);
+      copy.set(ch);
+      pushFrame(copy);
+    };
+    source.connect(scriptNode);
+    scriptNode.connect(dummySink);
+  };
 
   let usedWorklet = false;
   if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
@@ -170,25 +208,19 @@ export async function startOfflineMicRecorder(
         if (ev.data) pushFrame(ev.data);
       };
       source.connect(workletNode);
-      workletNode.connect(silentGain);
-      silentGain.connect(ctx.destination);
+      workletNode.connect(dummySink);
       usedWorklet = true;
+      // If Worklet produces zero frames within 350ms, fall back automatically to ScriptProcessor
+      watchdogTimer = window.setTimeout(() => {
+        if (!stopped && totalSamples === 0) attachScriptFallback();
+      }, 350);
     } catch {
       usedWorklet = false;
     }
   }
 
   if (!usedWorklet) {
-    scriptNode = ctx.createScriptProcessor(4096, 1, 1);
-    scriptNode.onaudioprocess = (ev) => {
-      const ch = ev.inputBuffer.getChannelData(0);
-      const copy = new Float32Array(ch.length);
-      copy.set(ch);
-      pushFrame(copy);
-    };
-    source.connect(scriptNode);
-    scriptNode.connect(silentGain);
-    silentGain.connect(ctx.destination);
+    attachScriptFallback();
   }
 
   let pollTimer: number | null = null;
@@ -197,8 +229,7 @@ export async function startOfflineMicRecorder(
     const tickPartial = async () => {
       if (stopped) return;
       const newSamples = totalSamples - lastTranscribedSamples;
-      // Fire as soon as >= 0.45s of audio exists and >= 0.3s of new speech arrived
-      if (!partialBusy && totalSamples >= inputRate * 0.45 && newSamples >= inputRate * 0.30 && peakSinceLastPoll > 0.015) {
+      if (!partialBusy && totalSamples >= inputRate * 0.45 && newSamples >= inputRate * 0.30 && peakSinceLastPoll > 0.002) {
         partialBusy = true;
         const snapshotSamples = totalSamples;
         peakSinceLastPoll = 0;
@@ -228,6 +259,10 @@ export async function startOfflineMicRecorder(
 
   const cleanup = () => {
     stopped = true;
+    if (watchdogTimer !== null) {
+      window.clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
     if (pollTimer !== null) {
       window.clearTimeout(pollTimer);
       pollTimer = null;
@@ -246,7 +281,7 @@ export async function startOfflineMicRecorder(
         scriptNode.disconnect();
       }
       source.disconnect();
-      silentGain.disconnect();
+      dummySink.disconnect();
     } catch {}
     if (workletBlobUrl) {
       URL.revokeObjectURL(workletBlobUrl);
@@ -259,8 +294,10 @@ export async function startOfflineMicRecorder(
   return {
     stop: async () => {
       const finalSamples = downsampleTo16k(pcmChunks, inputRate);
+      const durationSec = finalSamples.length / 16000;
+      const peak = maxPeakOverall;
       cleanup();
-      return encodeWav16k(finalSamples, 16000);
+      return { wav: encodeWav16k(finalSamples, 16000), durationSec, peak };
     },
     cancel: () => {
       cleanup();

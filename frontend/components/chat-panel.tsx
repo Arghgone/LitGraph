@@ -116,8 +116,15 @@ function useLiveVoiceDictation(
   const [listening, setListening] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [transcript, setTranscript] = useState("");
-  const [audioLevel, setAudioLevel] = useState(0);
+  const audioLevelRef = useRef(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showTransientError = useCallback((msg: string) => {
+    setErrorMsg(msg);
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = setTimeout(() => setErrorMsg(null), 4200);
+  }, []);
 
   const recorderRef = useRef<OfflineRecorderHandle | null>(null);
   const latestPartialRef = useRef("");
@@ -129,6 +136,7 @@ function useLiveVoiceDictation(
   useEffect(() => {
     setSupported(Boolean(navigator.mediaDevices?.getUserMedia));
     return () => {
+      if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
       recorderRef.current?.cancel();
       recorderRef.current = null;
     };
@@ -138,7 +146,7 @@ function useLiveVoiceDictation(
     const rec = recorderRef.current;
     recorderRef.current = null;
     setListening(false);
-    setAudioLevel(0);
+    audioLevelRef.current = 0;
     if (!rec) {
       setThinking(false);
       return;
@@ -150,11 +158,11 @@ function useLiveVoiceDictation(
       setThinking(false);
       return;
     }
-    const fallbackPartial = latestPartialRef.current;
+    const fallbackPartial = latestPartialRef.current.trim();
     setThinking(true);
-    if (!fallbackPartial) setTranscript("Transcribing locally…");
+    if (!fallbackPartial) setTranscript("");
     try {
-      const wav = await rec.stop();
+      const { wav, durationSec, peak } = await rec.stop();
       let finalText = "";
       if (wav.size > 44) {
         const res = await transcribeAudioOffline(wav, {
@@ -164,27 +172,46 @@ function useLiveVoiceDictation(
         finalText = (res.text ?? "").trim();
       }
       const chosen = finalText || fallbackPartial;
-      if (chosen) onCommitRef.current(chosen);
+      if (chosen) {
+        onCommitRef.current(chosen);
+      } else {
+        showTransientError(
+          peak < 0.0005 || durationSec < 0.15
+            ? "No mic audio detected — select your microphone in Settings → Voice"
+            : "Could not hear clear speech — try speaking closer to the mic"
+        );
+      }
     } catch {
       if (fallbackPartial) onCommitRef.current(fallbackPartial);
+      else showTransientError("Transcription error — check Settings → Voice");
     } finally {
       latestPartialRef.current = "";
       setTranscript("");
       setThinking(false);
     }
-  }, []);
+  }, [showTransientError]);
 
   const start = useCallback(async () => {
     if (disabled || listening || thinking) return;
     latestPartialRef.current = "";
     setTranscript("");
     setErrorMsg(null);
-    setAudioLevel(0);
+    audioLevelRef.current = 0;
     warmupOfflineStt(sttModelRef.current);
+    let deviceId: string | undefined;
+    try {
+      const saved = window.localStorage.getItem("litgraph_stt_device_id");
+      if (saved && saved !== "default") deviceId = saved;
+    } catch {
+      /* ignore */
+    }
     try {
       const handle = await startOfflineMicRecorder({
-        onLevel: (lv) => setAudioLevel(lv),
-        onError: (msg) => setErrorMsg(msg),
+        deviceId,
+        onLevel: (lv) => {
+          audioLevelRef.current = lv;
+        },
+        onError: (msg) => showTransientError(msg),
         partialIntervalMs: 650,
         onPartialAudio: async (wav, signal) => {
           const res = await transcribeAudioOffline(wav, {
@@ -205,16 +232,16 @@ function useLiveVoiceDictation(
     } catch (err) {
       recorderRef.current = null;
       setListening(false);
-      setErrorMsg(err instanceof Error ? err.message : "Microphone unavailable");
+      showTransientError(err instanceof Error ? err.message : "Microphone unavailable");
     }
-  }, [disabled, listening, thinking]);
+  }, [disabled, listening, thinking, showTransientError]);
 
   const toggle = useCallback(() => {
     if (listening) void stop(false);
     else void start();
   }, [listening, start, stop]);
 
-  return { supported, listening, thinking, transcript, audioLevel, errorMsg, toggle, stop };
+  return { supported, listening, thinking, transcript, audioLevelRef, errorMsg, toggle, stop };
 }
 
 interface MemoizedAssistantMarkdownProps {
@@ -628,7 +655,7 @@ export function ChatPanel({
   } | null>(null);
   const flownIdsRef = useRef<Set<string>>(new Set());
 
-  const composerDisabled = isStreaming || !composerDocked || composerAirborne || composerStandby;
+  const composerDisabled = isStreaming || !composerDocked || composerAirborne;
   const commitVoiceText = useCallback((spoken: string) => {
     const clean = spoken.trim();
     if (!clean) return;
@@ -1118,16 +1145,14 @@ export function ChatPanel({
   };
 
   const beamActive =
-    composerDocked && llmActive && !isStreaming && !composerAirborne && !composerStandby;
+    composerDocked && llmActive && !isStreaming && !composerAirborne;
   const isWaking = wakingLlm || waking;
   const activePlaceholder = composerAirborne
     ? "Indexing papers… pop glowing balloons or tickle archers"
-      : composerStandby
-        ? isWaking
-          ? "Waking local engine…"
-          : messages.length > 0
-            ? "Engine in standby — click here or the top Standby pill to wake"
-            : "Engine in standby — pop a balloon above or click to wake & dock"
+    : !llmActive
+      ? isWaking
+        ? "Waking local engine…"
+        : "Engine in standby — send or click top Standby pill to wake"
       : messages.length > 0
         ? "Ask a follow-up… (Shift+Enter for new line)"
         : PLACEHOLDERS[placeholderIdx];
@@ -1255,7 +1280,7 @@ export function ChatPanel({
         }
       }}
       className={`relative flex h-full min-w-0 flex-1 flex-col ${
-        composerAirborne || composerStandby ? "overflow-visible" : "overflow-hidden"
+        composerAirborne ? "overflow-visible" : "overflow-hidden"
       }`}
     >
       {/* Subtle Top-Right Floating Pill: New Chat + Incognito */}
@@ -1871,9 +1896,7 @@ export function ChatPanel({
           className={`relative mx-auto max-w-3xl rounded-[24px] will-change-transform ${
             composerAirborne
               ? "z-[90] pointer-events-none opacity-100"
-              : composerStandby
-                ? "z-[40] cursor-pointer opacity-100"
-                : "z-20 opacity-100"
+              : "z-20 opacity-100"
           }`}
         >
           {beamActive && (
@@ -1942,15 +1965,20 @@ export function ChatPanel({
                   liveMode
                   livePhase={voice.listening ? "listening" : "thinking"}
                   liveTranscript={voice.transcript}
-                  liveAudioLevel={voice.audioLevel}
+                  liveAudioLevelRef={voice.audioLevelRef}
                   placeholder="Tap the key and speak"
                   listeningLabel={
                     voice.errorMsg
-                      ? `Mic issue: ${voice.errorMsg.slice(0, 48)}`
+                      ? voice.errorMsg
                       : "Listening offline… Press Enter to stop"
                   }
                   onLiveButtonPress={voice.toggle}
                 />
+              </div>
+            )}
+            {voice.errorMsg && !voice.listening && !voice.thinking && (
+              <div className="px-4 pt-1.5 font-mono text-[11px] text-amber-400">
+                {voice.errorMsg}
               </div>
             )}
 

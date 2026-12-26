@@ -659,14 +659,14 @@ export async function transcribeAudioOffline(
   optsOrModel?:
     | string
     | { model?: string; partial?: boolean; signal?: AbortSignal }
-): Promise<{ text: string; model: string; elapsed_ms: number }> {
+): Promise<{ text: string; model: string; elapsed_ms: number; peak?: number; duration_s?: number }> {
   const opts =
     typeof optsOrModel === "string"
       ? { model: optsOrModel, partial: false }
       : (optsOrModel ?? {});
   const fd = new FormData();
   fd.append("audio", wav, "dictation.wav");
-  if (opts.model && opts.model !== "auto") {
+  if (opts.model === "tiny.en" || opts.model === "base.en" || opts.model === "small.en") {
     fd.append("model", opts.model);
   }
   fd.append("partial", opts.partial ? "true" : "false");

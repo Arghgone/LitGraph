@@ -25,6 +25,7 @@ export interface GlyphMoundVoiceInputProps {
   livePhase?: "idle" | "listening" | "thinking" | "done";
   liveTranscript?: string;
   liveAudioLevel?: number;
+  liveAudioLevelRef?: React.MutableRefObject<number>;
   onLiveButtonPress?: () => void;
   /** When true, renders only the 440x136 card without a fullscreen wrapper. */
   compact?: boolean;
@@ -144,6 +145,7 @@ export default function GlyphMoundVoiceInput({
   livePhase = "idle",
   liveTranscript = "",
   liveAudioLevel = 0,
+  liveAudioLevelRef,
   onLiveButtonPress,
   compact = false,
   embedded = false,
@@ -194,8 +196,9 @@ export default function GlyphMoundVoiceInput({
     liveMode,
     livePhase,
     liveAudioLevel,
+    liveAudioLevelRef,
   });
-  propsRef.current = { autoPlay, onTranscript, words, variant, liveMode, livePhase, liveAudioLevel };
+  propsRef.current = { autoPlay, onTranscript, words, variant, liveMode, livePhase, liveAudioLevel, liveAudioLevelRef };
 
   const begin = useCallback((preClear: boolean, tap: number) => {
     const e = eng.current;
@@ -307,7 +310,7 @@ export default function GlyphMoundVoiceInput({
       const loud = still
         ? 1
         : isLiveMode
-          ? 0.22 + Math.min(1.05, boost * 1.15) + 0.08 * Math.sin(t * 7.5 + x * 0.03)
+          ? 0.34 + Math.min(0.96, boost * 1.1) + 0.07 * Math.sin(t * 7.5 + x * 0.03)
           : Math.min(
               1.32,
               0.7 +
@@ -327,8 +330,17 @@ export default function GlyphMoundVoiceInput({
       if (!visible || document.hidden) return;
       e.clock += dt;
 
-      const { autoPlay: loop, words: ws, variant: v, onTranscript: report, liveMode: isLive, livePhase: lPhase, liveAudioLevel: audioLv } =
-        propsRef.current;
+      const {
+        autoPlay: loop,
+        words: ws,
+        variant: v,
+        onTranscript: report,
+        liveMode: isLive,
+        livePhase: lPhase,
+        liveAudioLevel: audioLvProp,
+        liveAudioLevelRef: audioLvRef,
+      } = propsRef.current;
+      const audioLv = audioLvRef ? audioLvRef.current : audioLvProp;
 
       const reduced = e.reduced;
       let t = 0;
@@ -753,38 +765,68 @@ export default function GlyphMoundVoiceInput({
         style={{ left: 18, top: 15, right: 92, fontSize: 14, lineHeight: "19.5px", maxHeight: 78 }}
         aria-live="polite"
       >
-        <span
-          ref={idlePhRef}
-          aria-hidden={phase !== "idle"}
-          className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
-          style={{ opacity: 1, color: mutedColor }}
-        >
-          {placeholder}
-        </span>
-        <span
-          ref={listenPhRef}
-          aria-hidden
-          className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
-          style={{ opacity: 0, color: mutedColor }}
-        >
-          {listeningLabel}
-        </span>
-        <p className="relative m-0" style={{ color: fgColor }}>
-          {words.map((wd, i) => (
-            <Fragment key={i}>
-              <span
-                ref={(el) => {
-                  wordRefs.current[i] = el;
-                }}
-                className="inline-block"
-                style={{ opacity: 0 }}
-              >
-                {wd}
-              </span>
-              {i < words.length - 1 ? " " : null}
-            </Fragment>
-          ))}
-        </p>
+        {liveMode ? (
+          words.length === 0 ? (
+            <span
+              className="pointer-events-none block whitespace-nowrap"
+              style={{ color: mutedColor, opacity: 1 }}
+            >
+              {phase === "thinking" ? "Transcribing locally…" : listeningLabel}
+            </span>
+          ) : (
+            <p className="relative m-0" style={{ color: fgColor }}>
+              {words.map((wd, i) => (
+                <Fragment key={i}>
+                  <span
+                    ref={(el) => {
+                      wordRefs.current[i] = el;
+                    }}
+                    className="inline-block"
+                    style={{ opacity: 0 }}
+                  >
+                    {wd}
+                  </span>
+                  {i < words.length - 1 ? " " : null}
+                </Fragment>
+              ))}
+            </p>
+          )
+        ) : (
+          <>
+            <span
+              ref={idlePhRef}
+              aria-hidden={phase !== "idle"}
+              className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
+              style={{ opacity: 1, color: mutedColor }}
+            >
+              {placeholder}
+            </span>
+            <span
+              ref={listenPhRef}
+              aria-hidden
+              className="pointer-events-none absolute left-0 top-0 whitespace-nowrap"
+              style={{ opacity: 0, color: mutedColor }}
+            >
+              {listeningLabel}
+            </span>
+            <p className="relative m-0" style={{ color: fgColor }}>
+              {words.map((wd, i) => (
+                <Fragment key={i}>
+                  <span
+                    ref={(el) => {
+                      wordRefs.current[i] = el;
+                    }}
+                    className="inline-block"
+                    style={{ opacity: 0 }}
+                  >
+                    {wd}
+                  </span>
+                  {i < words.length - 1 ? " " : null}
+                </Fragment>
+              ))}
+            </p>
+          </>
+        )}
       </div>
 
       <canvas

@@ -62,11 +62,23 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [isDark, setIsDark] = React.useState(true);
   const [voiceStatus, setVoiceStatus] = React.useState<VoiceStatus | null>(null);
+  const [micDevices, setMicDevices] = React.useState<MediaDeviceInfo[]>([]);
+  const [micDeviceId, setMicDeviceId] = React.useState("default");
 
   useEffect(() => {
     if (!open) return;
     setIsDark(document.documentElement.classList.contains("dark"));
     getVoiceStatus().then(setVoiceStatus).catch(() => setVoiceStatus(null));
+    try {
+      const savedMic = window.localStorage.getItem("litgraph_stt_device_id");
+      if (savedMic) setMicDeviceId(savedMic);
+    } catch {
+      /* ignore */
+    }
+    navigator.mediaDevices
+      ?.enumerateDevices?.()
+      .then((list) => setMicDevices(list.filter((d) => d.kind === "audioinput")))
+      .catch(() => setMicDevices([]));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -275,6 +287,30 @@ export function SettingsDrawer({
                     </select>
                   </label>
                 )}
+
+                <label className="flex items-center justify-between gap-3 text-xs">
+                  <span className="text-[var(--text-secondary)]">Microphone</span>
+                  <select
+                    value={micDeviceId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMicDeviceId(val);
+                      try {
+                        window.localStorage.setItem("litgraph_stt_device_id", val);
+                      } catch {
+                        /* ignore */
+                      }
+                    }}
+                    className="max-w-[210px] truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+                  >
+                    <option value="default">Default Microphone</option>
+                    {micDevices.map((d, i) => (
+                      <option key={d.deviceId || i} value={d.deviceId}>
+                        {d.label || `Microphone ${i + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
                 {onToggleAutoRead && (
                   <label className="flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
