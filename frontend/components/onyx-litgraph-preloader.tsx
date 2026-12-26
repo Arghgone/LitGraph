@@ -172,23 +172,23 @@ function paintDebossedFace(glyph: OnyxGlyph, seed: number) {
   roundRect(g, n, n * 0.22);
   g.clip();
 
-  const base = g.createRadialGradient(n * 0.3, n * 0.25, n * 0.04, n * 0.5, n * 0.5, n * 0.72);
-  base.addColorStop(0, "rgba(255, 224, 178, 0.96)");
-  base.addColorStop(0.28, "rgba(255, 118, 66, 0.92)");
-  base.addColorStop(0.62, "rgba(186, 48, 128, 0.88)");
-  base.addColorStop(1, "rgba(64, 34, 152, 0.94)");
+  const base = g.createRadialGradient(n * 0.3, n * 0.24, n * 0.04, n * 0.5, n * 0.5, n * 0.74);
+  base.addColorStop(0, "rgba(168, 194, 255, 0.38)");
+  base.addColorStop(0.38, "rgba(66, 92, 255, 0.32)");
+  base.addColorStop(0.76, "rgba(16, 22, 58, 0.90)");
+  base.addColorStop(1, "rgba(6, 8, 22, 0.98)");
   g.fillStyle = base;
   g.fillRect(0, 0, n, n);
 
   const bloom = g.createRadialGradient(n * 0.28, n * 0.22, 0, n * 0.28, n * 0.22, n * 0.85);
-  bloom.addColorStop(0, "rgba(255, 250, 235, 0.55)");
-  bloom.addColorStop(0.45, "rgba(255, 172, 108, 0.18)");
+  bloom.addColorStop(0, "rgba(238, 243, 255, 0.42)");
+  bloom.addColorStop(0.45, "rgba(122, 162, 255, 0.16)");
   bloom.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = bloom;
   g.fillRect(0, 0, n, n);
 
-  sprinkle(g, rnd, n, 6500, "#000", 0.48);
-  sprinkle(g, rnd, n, 8000, "#f1f0ff", 0.82);
+  sprinkle(g, rnd, n, 6500, "#050716", 0.42);
+  sprinkle(g, rnd, n, 8000, "#eef3ff", 0.78);
 
   const mask = glyphMask(glyph);
   const inv = mkCanvas(n);
@@ -203,20 +203,20 @@ function paintDebossedFace(glyph: OnyxGlyph, seed: number) {
   w.drawImage(mask, 0, 0);
   w.globalCompositeOperation = "source-in";
   const floor = w.createLinearGradient(0, 0, n, n);
-  floor.addColorStop(0, "#050410");
-  floor.addColorStop(1, "#18163a");
+  floor.addColorStop(0, "#eef3ff");
+  floor.addColorStop(1, "#cedffc");
   w.fillStyle = floor;
   w.fillRect(0, 0, n, n);
   w.globalCompositeOperation = "source-atop";
-  w.shadowColor = "rgba(0,0,0,0.92)";
-  w.shadowBlur = 8;
-  w.shadowOffsetX = 6 + n * 3;
-  w.shadowOffsetY = 8;
+  w.shadowColor = "rgba(122,162,255,0.65)";
+  w.shadowBlur = 6;
+  w.shadowOffsetX = 0;
+  w.shadowOffsetY = 0;
   w.drawImage(inv, -n * 3, 0);
-  w.shadowColor = "rgba(148,156,254,0.3)";
+  w.shadowColor = "rgba(238,243,255,0.8)";
   w.shadowBlur = 2;
-  w.shadowOffsetX = -2 + n * 3;
-  w.shadowOffsetY = -2;
+  w.shadowOffsetX = -1 + n * 3;
+  w.shadowOffsetY = -1;
   w.drawImage(inv, -n * 3, 0);
   w.shadowColor = "transparent";
   g.drawImage(well, 0, 0);
@@ -295,8 +295,8 @@ const OGP_CSS = `
   pointer-events: none;
   background: radial-gradient(
     closest-side at calc(50% + var(--ogp-mx) * 5%) calc(48% + var(--ogp-my) * 5%),
-    rgba(255, 148, 86, 0.09),
-    rgba(164, 72, 188, 0.03) 48%,
+    rgba(92, 124, 255, 0.14),
+    rgba(66, 92, 255, 0.04) 48%,
     transparent 100%
   );
 }
@@ -310,8 +310,8 @@ const OGP_CSS = `
 .ogp-mote {
   position: absolute;
   border-radius: 50%;
-  background: #ffe8d2;
-  box-shadow: 0 0 6px rgba(255, 148, 86, 0.45);
+  background: #dce8ff;
+  box-shadow: 0 0 6px rgba(122, 162, 255, 0.55);
   opacity: 0;
   animation: ogp-drift linear infinite;
 }
@@ -345,9 +345,6 @@ const OGP_CSS = `
   z-index: 5;
   pointer-events: none;
 }
-.ogp-fixed[data-phase="unify"] .ogp-cam-tiles {
-  filter: url(#ogp-thermal-melt);
-}
 .ogp-rig {
   position: absolute;
   left: 50%;
@@ -371,18 +368,23 @@ const OGP_CSS = `
   transform-style: preserve-3d;
   transform: translate3d(calc(var(--x) * var(--ogp-r)), calc(var(--y) * var(--ogp-r)), 0);
   transition:
-    transform 920ms cubic-bezier(0.45, 0, 0.15, 1),
-    opacity 620ms ease 240ms,
-    filter 660ms ease 140ms;
-  transition-delay: calc(var(--i) * 48ms);
+    transform 880ms cubic-bezier(0.45, 0, 0.15, 1),
+    opacity 540ms ease 200ms;
+  transition-delay: calc(var(--i) * 44ms);
 }
 
-/* Fluid thermal plasma melt straight into center OrbLoader */
+/* Smooth GPU-only convergence into center OrbLoader (no SVG goo filter CPU spike) */
 .ogp-fixed[data-phase="unify"] .ogp-slot,
 .ogp-fixed[data-phase="reveal"] .ogp-slot,
 .ogp-fixed[data-phase="handoff"] .ogp-slot {
-  transform: translate3d(0, 0, 0) rotateZ(165deg) scale(0.18);
+  transform: translate3d(0, 0, 0) rotateZ(150deg) scale(0.12);
   opacity: 0;
+}
+.ogp-fixed[data-phase="unify"] .ogp-tile,
+.ogp-fixed[data-phase="unify"] .ogp-layer,
+.ogp-fixed[data-phase="unify"] .ogp-face {
+  border-radius: 50%;
+  transition: border-radius 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ogp-counter, .ogp-bob, .ogp-tile {
@@ -395,25 +397,52 @@ const OGP_CSS = `
 .ogp-tile {
   transform: rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz));
   border-radius: 24%;
-  background:
-    radial-gradient(circle at 30% 24%, rgba(255, 224, 178, 0.92), rgba(255, 118, 66, 0.85) 36%, rgba(164, 48, 138, 0.78) 72%, rgba(56, 38, 152, 0.88) 100%);
-  border: 1px solid rgba(255, 232, 200, 0.45);
+  color: #2d3a9e;
+  background: radial-gradient(
+    circle at 30% 24%,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(220, 226, 255, 0.86) 48%,
+    rgba(164, 159, 249, 0.44) 100%
+  );
+  border: 1px solid rgba(91, 112, 251, 0.32);
   box-shadow:
-    inset 0 0 18px rgba(255, 210, 160, 0.35),
-    0 10px 28px rgba(255, 96, 64, 0.24),
-    0 0 24px rgba(164, 72, 188, 0.22);
+    inset 0 1px 8px rgba(255, 255, 255, 0.98),
+    0 8px 24px rgba(91, 112, 251, 0.18);
+}
+.dark .ogp-tile {
+  color: #eef3ff;
+  background: radial-gradient(
+    circle at 30% 24%,
+    rgba(168, 194, 255, 0.34) 0%,
+    rgba(66, 92, 255, 0.28) 38%,
+    rgba(16, 22, 58, 0.88) 76%,
+    rgba(6, 8, 22, 0.96) 100%
+  );
+  border: 1px solid rgba(176, 202, 255, 0.34);
+  box-shadow:
+    inset 0 1px 10px rgba(220, 232, 255, 0.38),
+    inset 0 -8px 16px rgba(32, 46, 160, 0.45),
+    0 0 calc(14px + var(--ogp-lit, 0) * 24px) rgba(92, 124, 255, calc(0.24 + var(--ogp-lit, 0) * 0.46));
 }
 .ogp-layer, .ogp-face { position: absolute; inset: 0; border-radius: 24%; }
 .ogp-layer {
   transform: translateZ(calc(var(--ogp-t) * 0.12 * var(--k) * -1));
-  background: linear-gradient(215deg, rgba(255, 168, 112, 0.65) 0%, rgba(128, 36, 116, 0.78) 48%, rgba(52, 32, 138, 0.88) 100%);
+  background: linear-gradient(215deg, rgba(220, 226, 255, 0.82) 0%, rgba(164, 159, 249, 0.45) 100%);
+}
+.dark .ogp-layer {
+  background: linear-gradient(215deg, rgba(122, 162, 255, 0.45) 0%, rgba(28, 38, 118, 0.72) 52%, rgba(6, 8, 22, 0.94) 100%);
 }
 .ogp-face {
   overflow: hidden;
-  background-color: rgba(128, 42, 108, 0.65);
+  background-color: rgba(226, 232, 255, 0.72);
   background-size: 100% 100%;
-  filter: brightness(calc(0.68 + var(--ogp-lit) * 0.48));
-  box-shadow: inset 0 0 0 1px rgba(255, 232, 200, 0.32);
+  filter: brightness(calc(0.82 + var(--ogp-lit) * 0.24));
+  box-shadow: inset 0 0 0 1px rgba(91, 112, 251, 0.24);
+}
+.dark .ogp-face {
+  background-color: rgba(12, 18, 48, 0.84);
+  filter: brightness(calc(0.76 + var(--ogp-lit) * 0.42));
+  box-shadow: inset 0 0 0 1px rgba(176, 202, 255, 0.34);
 }
 .ogp-glit {
   position: absolute;
@@ -425,11 +454,11 @@ const OGP_CSS = `
 }
 .ogp-glit-a {
   background-image: var(--ogp-glit-a);
-  opacity: calc(0.12 + (0.5 + var(--ogp-mx) * 0.5) * (0.28 + var(--ogp-lit) * 0.45));
+  opacity: calc(0.10 + (0.5 + var(--ogp-mx) * 0.5) * (0.24 + var(--ogp-lit) * 0.40));
 }
 .ogp-glit-b {
   background-image: var(--ogp-glit-b);
-  opacity: calc(0.12 + (0.5 - var(--ogp-mx) * 0.5) * (0.28 + var(--ogp-lit) * 0.45));
+  opacity: calc(0.10 + (0.5 - var(--ogp-mx) * 0.5) * (0.24 + var(--ogp-lit) * 0.40));
 }
 .ogp-sheen {
   position: absolute;
@@ -438,18 +467,18 @@ const OGP_CSS = `
   mix-blend-mode: screen;
   background: radial-gradient(
     circle at calc(30% - var(--ogp-mx) * 28%) calc(24% - var(--ogp-my) * 28%),
-    rgba(255, 250, 235, 0.38),
-    rgba(255, 162, 104, 0.16) 42%,
+    rgba(238, 243, 255, 0.36),
+    rgba(122, 162, 255, 0.14) 42%,
     transparent 68%
   );
-  opacity: calc(0.45 + var(--ogp-lit) * 0.48);
+  opacity: calc(0.42 + var(--ogp-lit) * 0.48);
 }
 .ogp-sweep {
   position: absolute;
   inset: -40%;
   pointer-events: none;
   mix-blend-mode: screen;
-  background: linear-gradient(115deg, transparent 42%, rgba(255, 250, 235, 0.48) 50%, transparent 58%);
+  background: linear-gradient(115deg, transparent 42%, rgba(238, 243, 255, 0.45) 50%, transparent 58%);
   transform: translateX(-70%);
   opacity: 0;
 }
@@ -474,15 +503,21 @@ const OGP_CSS = `
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 10.5px;
   letter-spacing: 0.04em;
-  color: rgba(248, 247, 255, 0.96);
-  background: rgba(8, 10, 24, 0.78);
-  border: 1px solid rgba(255, 224, 180, 0.28);
+  color: #1e245c;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(91, 112, 251, 0.26);
   backdrop-filter: blur(8px);
-  opacity: calc(0.48 + var(--ogp-lit) * 0.52);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  opacity: calc(0.56 + var(--ogp-lit) * 0.44);
+  box-shadow: 0 4px 14px rgba(45, 58, 158, 0.16);
   transition: opacity 220ms ease, box-shadow 320ms ease;
   animation: ogp-rack 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   animation-delay: calc(80ms + var(--i) * 115ms);
+}
+.dark .ogp-tile-tag {
+  color: #eef2ff;
+  background: rgba(8, 10, 24, 0.80);
+  border: 1px solid rgba(176, 202, 255, 0.28);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
 }
 .ogp-fixed[data-phase="unify"] .ogp-tile-tag,
 .ogp-fixed[data-phase="reveal"] .ogp-tile-tag,
@@ -843,22 +878,6 @@ export function OnyxLitgraphPreloader({
       aria-valuenow={pct}
     >
       <style>{OGP_CSS}</style>
-
-      {/* Hidden SVG gooey filter so converging thermal tiles melt cleanly into the center Orb */}
-      <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute", pointerEvents: "none" }}>
-        <defs>
-          <filter id="ogp-thermal-melt">
-            <feGaussianBlur in="SourceGraphic" stdDeviation="10" result="blur" />
-            <feColorMatrix
-              in="blur"
-              mode="matrix"
-              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"
-              result="goo"
-            />
-            <feComposite in="SourceGraphic" in2="goo" operator="atop" />
-          </filter>
-        </defs>
-      </svg>
 
       <div className="ogp-backdrop">
         <div className="ogp-spot" />

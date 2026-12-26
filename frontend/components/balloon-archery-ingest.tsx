@@ -427,8 +427,9 @@ export function BalloonArcheryIngest({
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = window.innerWidth;
-      H = window.innerHeight;
+      const pr = canvas.parentElement?.getBoundingClientRect();
+      W = Math.max(240, Math.round(pr?.width || window.innerWidth));
+      H = Math.max(240, Math.round(pr?.height || window.innerHeight));
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -440,10 +441,13 @@ export function BalloonArcheryIngest({
     };
     resize();
     window.addEventListener("resize", resize);
+    const parentRo = canvas.parentElement ? new ResizeObserver(resize) : null;
+    if (parentRo && canvas.parentElement) parentRo.observe(canvas.parentElement);
 
     const onMove = (e: PointerEvent) => {
-      mouseX = e.clientX;
-      mouseY = e.clientY;
+      const rect = canvas.getBoundingClientRect();
+      mouseX = e.clientX - rect.left;
+      mouseY = e.clientY - rect.top;
     };
 
     const fireHomingArrow = (a: ArcherUnit, golden = false) => {
@@ -1169,13 +1173,27 @@ export function BalloonArcheryIngest({
           ) {
             fireHomingArrow(keystoneArcher, true);
           }
-        } else if (keystoneArcher.armed) {
-          keystoneSinceReady = 0;
-          keystoneCharge = 0.5 + 0.5 * Math.sin(elapsedSinceStart * 2.8);
-          nextAutoShotTimer -= dt;
-          if (nextAutoShotTimer <= 0 && keystoneArcher.tickleTimer <= 0) {
-            fireNearMissArrow(keystoneArcher, keystoneBalloon);
-            nextAutoShotTimer = 1.8 + Math.random() * 0.9;
+        } else {
+          // Never stall on an idle golden balloon: keep Keystone archer standing, armed, and firing playful sparks every ~2.2s
+          if (!keystoneArcher.armed && keystoneArcher.hopT >= 0.85) {
+            keystoneArcher.fill = Math.min(1, keystoneArcher.fill + dt * 0.65);
+            if (keystoneArcher.fill >= 0.99) {
+              keystoneArcher.armed = true;
+              keystoneArcher.armedAt = elapsedSinceStart;
+              keystoneArcher.bowEquip = 1;
+              keystoneArcher.drawCharge = 0.85;
+            }
+          }
+          if (keystoneArcher.armed) {
+            keystoneSinceReady = 0;
+            keystoneArcher.bowEquip = 1;
+            keystoneArcher.drawCharge = 0.65 + 0.35 * Math.sin(elapsedSinceStart * 3.0);
+            keystoneCharge = 0.5 + 0.5 * Math.sin(elapsedSinceStart * 2.8);
+            nextAutoShotTimer -= dt;
+            if (nextAutoShotTimer <= 0 && keystoneArcher.tickleTimer <= 0) {
+              fireNearMissArrow(keystoneArcher, keystoneBalloon);
+              nextAutoShotTimer = 2.0 + Math.random() * 0.45;
+            }
           }
         }
       }
@@ -1382,6 +1400,7 @@ export function BalloonArcheryIngest({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      parentRo?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", onMove);
@@ -1419,14 +1438,17 @@ export function BalloonArcheryIngest({
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = window.innerWidth;
-      H = window.innerHeight;
+      const pr = canvas.parentElement?.getBoundingClientRect();
+      W = Math.max(240, Math.round(pr?.width || window.innerWidth));
+      H = Math.max(240, Math.round(pr?.height || window.innerHeight));
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
     window.addEventListener("resize", resize);
+    const parentRo = canvas.parentElement ? new ResizeObserver(resize) : null;
+    if (parentRo && canvas.parentElement) parentRo.observe(canvas.parentElement);
 
     const burstBalloon = (b: (typeof sBalloons)[number]) => {
       if (b.popped) return;
@@ -1637,6 +1659,7 @@ export function BalloonArcheryIngest({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      parentRo?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       document.body.style.cursor = "";
       window.removeEventListener("resize", resize);
@@ -1650,13 +1673,13 @@ export function BalloonArcheryIngest({
     return (
       <>
         <div
-          className={`pointer-events-none fixed inset-0 z-[80] thermal-canvas transition-opacity duration-500 ease-out ${
+          className={`pointer-events-none absolute inset-0 z-[30] thermal-canvas transition-opacity duration-500 ease-out ${
             !stageEntered || fadingOut ? "opacity-0" : "opacity-96"
           }`}
         />
         <canvas
           ref={ingestCanvasRef}
-          className={`fixed inset-0 z-[95] block h-full w-full transition-opacity duration-500 ease-out ${
+          className={`absolute inset-0 z-[35] block h-full w-full transition-opacity duration-500 ease-out ${
             !stageEntered || fadingOut ? "pointer-events-none opacity-0" : "opacity-100"
           }`}
         />
@@ -1668,7 +1691,7 @@ export function BalloonArcheryIngest({
               setStageVisible(false);
               onComposerDockedChange(llmOnline);
             }}
-            className="fixed right-5 top-5 z-[96] cursor-pointer rounded-full border border-[var(--border-strong)] bg-[#0b0a1b]/85 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[#f1f0ff] backdrop-blur-md hover:border-[#949cfe]/60"
+            className="absolute right-4 top-3 z-40 cursor-pointer rounded-full border border-[var(--border-strong)] bg-[#0b0a1b]/85 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[#f1f0ff] backdrop-blur-md hover:border-[#949cfe]/60"
           >
             Skip Drop
           </button>
@@ -1676,7 +1699,7 @@ export function BalloonArcheryIngest({
         {ingest.active &&
           !fadingOut &&
           (ingest.phase === "llm_restore" ||
-            (ingest.startedAt !== null && Date.now() - ingest.startedAt > 10000)) && (
+            (ingest.startedAt !== null && Date.now() - ingest.startedAt > 4000)) && (
             <button
               type="button"
               onClick={() => {
@@ -1684,7 +1707,7 @@ export function BalloonArcheryIngest({
                 setStageVisible(false);
                 onComposerDockedChange(true);
               }}
-              className="fixed right-5 top-5 z-[96] cursor-pointer rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/88 px-3.5 py-1.5 font-mono text-[10.5px] tracking-wider text-[#cedffc] shadow-lg backdrop-blur-md transition-colors hover:border-[#cedffc]/60 hover:bg-[#1a1838]"
+              className="absolute right-4 top-3 z-40 cursor-pointer rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/88 px-3.5 py-1.5 font-mono text-[10.5px] tracking-wider text-[#cedffc] shadow-lg backdrop-blur-md transition-colors hover:border-[#cedffc]/60 hover:bg-[#1a1838]"
             >
               Continue in background
             </button>
@@ -1697,7 +1720,7 @@ export function BalloonArcheryIngest({
     return (
       <canvas
         ref={standbyCanvasRef}
-        className="pointer-events-none fixed inset-0 z-[45] block h-full w-full"
+        className="pointer-events-none absolute inset-0 z-[25] block h-full w-full"
       />
     );
   }

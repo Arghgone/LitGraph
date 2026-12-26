@@ -28,6 +28,8 @@ export interface GlyphMoundVoiceInputProps {
   onLiveButtonPress?: () => void;
   /** When true, renders only the 440x136 card without a fullscreen wrapper. */
   compact?: boolean;
+  /** When true, renders transparently as an absolute overlay inside the parent composer box. */
+  embedded?: boolean;
 }
 
 type Phase = "idle" | "listening" | "thinking" | "done" | "clearing";
@@ -144,9 +146,11 @@ export default function GlyphMoundVoiceInput({
   liveAudioLevel = 0,
   onLiveButtonPress,
   compact = false,
+  embedded = false,
 }: GlyphMoundVoiceInputProps) {
   const activeText = liveMode ? liveTranscript : phrase;
   const words = useMemo(() => activeText.trim().split(/[ \t\r\n]+/).filter(Boolean), [activeText]);
+  const [isDark, setIsDark] = useState(true);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -176,6 +180,7 @@ export default function GlyphMoundVoiceInput({
     liveStartClock: 0,
     liveEnv: 0,
     liveWordBorn: [] as number[],
+    liveWordTexts: [] as string[],
   });
 
   const propsRef = useRef({
@@ -262,8 +267,15 @@ export default function GlyphMoundVoiceInput({
     const ro = new ResizeObserver(resize);
     ro.observe(card);
 
-    e.color = "244,244,244";
-    e.dark = true;
+    const syncTheme = () => {
+      const dark = document.documentElement.classList.contains("dark");
+      setIsDark(dark);
+      e.dark = dark;
+      e.color = dark ? "236,242,255" : "45,56,148";
+    };
+    syncTheme();
+    const themeObs = new MutationObserver(syncTheme);
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 
     let visible = true;
     const io = new IntersectionObserver(([en]) => (visible = en.isIntersecting));
@@ -342,6 +354,7 @@ export default function GlyphMoundVoiceInput({
         while (e.spawned < ws.length) {
           const i = e.spawned++;
           e.liveWordBorn[i] = t;
+          e.liveWordTexts[i] = ws[i];
           const el = wordRefs.current[i];
           if (el && !reduced && w > 0) {
             const r = el.getBoundingClientRect();
@@ -370,10 +383,18 @@ export default function GlyphMoundVoiceInput({
           }
         }
 
-        // Resolve each live word as its particles arrive
+        // Resolve each live word as its particles arrive; if an interim word updates in-place, show immediately
         for (let i = 0; i < ws.length; i++) {
           const el = wordRefs.current[i];
           if (!el) continue;
+          if (e.liveWordTexts[i] !== undefined && e.liveWordTexts[i] !== ws[i]) {
+            e.liveWordTexts[i] = ws[i];
+            e.liveWordBorn[i] = t - 10;
+            el.style.opacity = "1";
+            el.style.filter = "none";
+            el.style.transform = "";
+            continue;
+          }
           const born = e.liveWordBorn[i] ?? 0;
           const p = reduced ? 1 : clamp01((t - born - 0.18) / 0.36);
           const op = p <= 0 ? 0.15 : 0.3 + 0.7 * smooth(p);
@@ -649,6 +670,7 @@ export default function GlyphMoundVoiceInput({
       cancelAnimationFrame(raf);
       ro.disconnect();
       io.disconnect();
+      themeObs.disconnect();
       mq.removeEventListener?.("change", onMq);
     };
   }, [begin]);
@@ -665,27 +687,42 @@ export default function GlyphMoundVoiceInput({
       on ? "opacity-100 scale-100 duration-200 delay-[120ms]" : "opacity-0 scale-75 duration-[140ms] delay-0"
     }`;
 
-  const tokenStyle: CSSProperties = {
-    "--color-background": "#0b0b0b",
-    "--color-foreground": "#f4f4f4",
-    "--color-muted-foreground": "#8a8a8a",
-    colorScheme: "dark",
-  } as CSSProperties;
+  const tokenStyle: CSSProperties = isDark
+    ? ({
+        "--color-background": "#0b0b0b",
+        "--color-foreground": "#f4f4f8",
+        "--color-muted-foreground": "#9a9cb4",
+        colorScheme: "dark",
+      } as CSSProperties)
+    : ({
+        "--color-background": "#f5f6ff",
+        "--color-foreground": "#14162e",
+        "--color-muted-foreground": "#525880",
+        colorScheme: "light",
+      } as CSSProperties);
 
   const cardEl = (
     <div
       ref={cardRef}
-      className="relative w-full overflow-hidden"
-      style={{
-        ...tokenStyle,
-        maxWidth: 440,
-        height: 136,
-        color: "var(--color-foreground)",
-        borderRadius: 22,
-        background: "color-mix(in oklab, var(--color-foreground) 7%, var(--color-background))",
-        boxShadow:
-          "inset 0 1px 0 color-mix(in oklab, var(--color-foreground) 6%, transparent), 0 0 0 1px rgba(180, 204, 255, 0.20), 0 24px 48px -16px color-mix(in oklab, black 45%, transparent)",
-      }}
+      className={embedded ? `relative h-full w-full overflow-hidden ${className}` : "relative w-full overflow-hidden"}
+      style={
+        embedded
+          ? {
+              ...tokenStyle,
+              color: "var(--color-foreground)",
+              background: "transparent",
+            }
+          : {
+              ...tokenStyle,
+              maxWidth: 440,
+              height: 136,
+              color: "var(--color-foreground)",
+              borderRadius: 22,
+              background: "color-mix(in oklab, var(--color-foreground) 7%, var(--color-background))",
+              boxShadow:
+                "inset 0 1px 0 color-mix(in oklab, var(--color-foreground) 6%, transparent), 0 0 0 1px rgba(180, 204, 255, 0.20), 0 24px 48px -16px color-mix(in oklab, black 45%, transparent)",
+            }
+      }
     >
       <div
         className="absolute select-none"
@@ -710,7 +747,7 @@ export default function GlyphMoundVoiceInput({
         </span>
         <p className="relative m-0" style={{ color: "color-mix(in oklab, var(--color-foreground) 92%, transparent)" }}>
           {words.map((wd, i) => (
-            <Fragment key={`${i}-${wd}`}>
+            <Fragment key={i}>
               <span
                 ref={(el) => {
                   wordRefs.current[i] = el;
@@ -753,8 +790,10 @@ export default function GlyphMoundVoiceInput({
           bottom: 21,
           width: 41,
           height: 41,
-          background: "color-mix(in oklab, var(--color-foreground) 14%, var(--color-background))",
-          color: "var(--color-foreground)",
+          background: isDark
+            ? "color-mix(in oklab, var(--color-foreground) 14%, var(--color-background))"
+            : "rgba(45,56,148,0.12)",
+          color: isDark ? "var(--color-foreground)" : "#14162e",
         }}
       >
         <span className={icon(!live)}>
@@ -783,6 +822,10 @@ export default function GlyphMoundVoiceInput({
       `}</style>
     </div>
   );
+
+  if (embedded) {
+    return cardEl;
+  }
 
   if (compact) {
     return <div className={`w-full max-w-[440px] ${className}`}>{cardEl}</div>;

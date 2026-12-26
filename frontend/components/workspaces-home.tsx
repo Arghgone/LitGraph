@@ -48,6 +48,8 @@ export interface WorkspacesHomeProps {
   profileName: string;
   backendReady?: boolean;
   creatingWorkspace?: boolean;
+  openingWorkspaceId?: string | null;
+  deletingWorkspaceId?: string | null;
   hideOrb?: boolean;
   orbFromRectRef?: React.MutableRefObject<DOMRect | null>;
   onSaveProfileName: (name: string) => void;
@@ -62,6 +64,8 @@ export function WorkspacesHome({
   profileName,
   backendReady = true,
   creatingWorkspace = false,
+  openingWorkspaceId = null,
+  deletingWorkspaceId = null,
   hideOrb = false,
   orbFromRectRef,
   onSaveProfileName,
@@ -75,6 +79,7 @@ export function WorkspacesHome({
   const [creatingWs, setCreatingWs] = useState(false);
   const [wsDraft, setWsDraft] = useState("");
   const [submittingWs, setSubmittingWs] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const orbAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -244,6 +249,9 @@ export function WorkspacesHome({
           {workspaces.map((ws, idx) => {
             const Icon = iconForWorkspace(ws.id);
             const isActive = ws.id === activeWorkspace;
+            const isOpening = openingWorkspaceId === ws.id;
+            const isDeleting = deletingWorkspaceId === ws.id;
+            const isConfirmingDelete = confirmDeleteId === ws.id;
             const threads = threadCounts[ws.id] ?? 0;
 
             return (
@@ -256,8 +264,15 @@ export function WorkspacesHome({
                   delay: Math.min(idx * 0.04, 0.2),
                   ease: [0.22, 1, 0.36, 1],
                 }}
-                onClick={() => onSelectWorkspace(ws.id)}
-                className={`lg-glass-card group relative flex min-h-[148px] cursor-pointer flex-col justify-between rounded-2xl p-5 transition-all ${
+                onClick={() => {
+                  if (openingWorkspaceId || isDeleting || isConfirmingDelete) return;
+                  onSelectWorkspace(ws.id);
+                }}
+                className={`lg-glass-card group relative flex min-h-[148px] flex-col justify-between rounded-2xl p-5 transition-all ${
+                  isOpening || isDeleting
+                    ? "cursor-wait opacity-85"
+                    : "cursor-pointer"
+                } ${
                   isActive
                     ? "!border-[#7aa2ff]/55 shadow-[0_8px_28px_rgba(59,82,254,0.22)]"
                     : "hover:!border-[#7aa2ff]/45"
@@ -265,21 +280,50 @@ export function WorkspacesHome({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[#949cfe]">
-                    <Icon className="h-4.5 w-4.5" />
+                    {isOpening || isDeleting ? (
+                      <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                    ) : (
+                      <Icon className="h-4.5 w-4.5" />
+                    )}
                   </div>
 
-                  {!ws.is_default && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteWorkspace(ws.id);
-                      }}
-                      title={`Delete ${ws.name}`}
-                      className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  {!ws.is_default && !isOpening && !isDeleting && (
+                    isConfirmingDelete ? (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-[#0b0a1b]/90 px-1.5 py-0.5 text-[10px] shadow-md backdrop-blur-md"
+                      >
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setConfirmDeleteId(null);
+                            await onDeleteWorkspace(ws.id);
+                          }}
+                          className="cursor-pointer rounded px-1.5 py-0.5 font-medium text-rose-300 hover:bg-rose-500/20"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="cursor-pointer rounded px-1.5 py-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteId(ws.id);
+                        }}
+                        title={`Delete ${ws.name}`}
+                        className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )
                   )}
                 </div>
 
@@ -288,9 +332,17 @@ export function WorkspacesHome({
                     <h2 className="truncate font-serif text-lg font-normal tracking-[-0.015em] text-[var(--text-primary)]">
                       {ws.name}
                     </h2>
-                    {isActive && (
+                    {isOpening ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#4949fe]/20 px-2 py-0.5 font-mono text-[10px] text-[#cedffc]">
+                        Opening…
+                      </span>
+                    ) : isDeleting ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/18 px-2 py-0.5 font-mono text-[10px] text-rose-200">
+                        Deleting…
+                      </span>
+                    ) : isActive ? (
                       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#949cfe]" />
-                    )}
+                    ) : null}
                   </div>
                   <div className="mt-1.5 flex items-center gap-3 font-mono text-[11px] text-[var(--text-muted)]">
                     <span className="inline-flex items-center gap-1">
@@ -357,7 +409,7 @@ export function WorkspacesHome({
                 {submittingWs || creatingWorkspace ? (
                   <div className="flex items-center justify-center gap-2 py-1 font-mono text-xs text-[#949cfe]">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Creating workspace…</span>
+                    <span className="truncate">Creating {wsDraft.trim() || "workspace"}…</span>
                   </div>
                 ) : (
                   <div className="flex items-center justify-end gap-1.5">

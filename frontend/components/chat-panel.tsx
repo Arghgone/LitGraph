@@ -67,6 +67,9 @@ export interface ChatPanelProps {
   ) => void;
 }
 
+export const REFUSAL_TEXT_RE =
+  /do not contain enough evidence|cannot provide a reliable response|no grounded evidence matched|not enough evidence in the (?:provided|loaded) documents|does not (?:mention|contain|address)/i;
+
 const PLACEHOLDERS = [
   "Compare methodologies across loaded papers…",
   "Extract key metrics with exact page citations…",
@@ -1473,10 +1476,7 @@ export function ChatPanel({
 
                 const hasInlinePdfCitation = new RegExp(CITATION_REGEX.source, "i").test(m.content);
                 const mentionsAnyPdf = /[A-Za-z0-9._-]+\.pdf\b/i.test(m.content);
-                const isRefusalText =
-                  /(does not contain|cannot provide a reliable answer|not mentioned in the provided|not found in the provided|no information (?:about|related)|no grounded evidence)/i.test(
-                    m.content
-                  );
+                const isRefusalText = REFUSAL_TEXT_RE.test(m.content);
                 const looksGrounded =
                   !m.isStreaming &&
                   m.content.trim().length > 40 &&
@@ -1738,21 +1738,6 @@ export function ChatPanel({
 
       {/* Bottom Docked / Continuously Airborne Composer Card */}
       <div className="relative shrink-0 px-4 pb-4 pt-2 sm:px-8">
-        {(voice.listening || voice.thinking) && (
-          <div className="mb-3 flex justify-center">
-            <GlyphMoundVoiceInput
-              variant="glyph"
-              compact
-              liveMode
-              livePhase={voice.listening ? "listening" : "thinking"}
-              liveTranscript={voice.transcript}
-              liveAudioLevel={voice.audioLevel}
-              placeholder="Tap the key and speak"
-              listeningLabel="Listening…"
-              onLiveButtonPress={voice.toggle}
-            />
-          </div>
-        )}
         {incognito && (
           <div className="mx-auto mb-1.5 flex max-w-3xl justify-end">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#949cfe]/35 bg-[#4949fe]/12 px-2.5 py-0.5 font-mono text-[11px] text-[#cedffc]">
@@ -1847,14 +1832,40 @@ export function ChatPanel({
             </svg>
           )}
 
-          <div className="lg-glass-composer relative z-10 overflow-hidden rounded-[24px]">
+          <div
+            className={`lg-glass-composer relative z-10 overflow-hidden transition-[min-height,height,border-radius] duration-300 ease-out ${
+              voice.listening || voice.thinking
+                ? "h-[138px] rounded-[22px]"
+                : "min-h-[52px] rounded-2xl"
+            }`}
+          >
             <canvas
               ref={vanishCanvasRef}
               className="pointer-events-none absolute inset-x-0 top-0 z-20 h-14 w-full"
               aria-hidden="true"
             />
 
-            <div className="flex items-end gap-2 px-3 py-2.5">
+            {(voice.listening || voice.thinking) && (
+              <div className="absolute inset-0 z-30">
+                <GlyphMoundVoiceInput
+                  variant="glyph"
+                  embedded
+                  liveMode
+                  livePhase={voice.listening ? "listening" : "thinking"}
+                  liveTranscript={voice.transcript}
+                  liveAudioLevel={voice.audioLevel}
+                  placeholder="Tap the key and speak"
+                  listeningLabel="Listening…"
+                  onLiveButtonPress={voice.toggle}
+                />
+              </div>
+            )}
+
+            <div
+              className={`flex items-end gap-2 px-3 py-2.5 transition-opacity duration-200 ${
+                voice.listening || voice.thinking ? "pointer-events-none opacity-0" : "opacity-100"
+              }`}
+            >
               {onStageFiles && (
                 <>
                   <input

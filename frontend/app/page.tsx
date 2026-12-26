@@ -89,7 +89,7 @@ import { SettingsDrawer } from "@/components/settings-drawer";
 import { ShortcutsModal } from "@/components/shortcuts-modal";
 import { WorkspacesHome } from "@/components/workspaces-home";
 import { StagedFigurineShelf } from "@/components/staged-figurine-shelf";
-import { ChatPanel } from "@/components/chat-panel";
+import { ChatPanel, REFUSAL_TEXT_RE } from "@/components/chat-panel";
 import { PdfInspector } from "@/components/pdf-inspector";
 import { GraphExplorer } from "@/components/graph-explorer";
 import { CitationSpark } from "@/components/citation-spark";
@@ -166,6 +166,8 @@ export default function LitgraphWorkbench() {
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState("default");
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [openingWorkspaceId, setOpeningWorkspaceId] = useState<string | null>(null);
+  const [deletingWorkspaceId, setDeletingWorkspaceId] = useState<string | null>(null);
   const [wsDropdownOpen, setWsDropdownOpen] = useState(false);
   const wsDropdownRef = useRef<HTMLDivElement | null>(null);
   const [corpus, setCorpus] = useState<CorpusItem[]>([]);
@@ -790,10 +792,7 @@ export default function LitgraphWorkbench() {
                 )
               );
               const trimmed = streamedAnswer.trim();
-              const isRefusal =
-                /(does not contain|cannot provide a reliable answer|not mentioned in the provided|not found in the provided|no information (?:about|related)|no grounded evidence)/i.test(
-                  trimmed
-                );
+              const isRefusal = REFUSAL_TEXT_RE.test(trimmed);
               if (trimmed.length > 40 && !hadAbstain && !isRefusal && streamMode !== "CHAT") {
                 getFollowups({ query, answer: trimmed, records: streamedRecords })
                   .then((res) => {
@@ -972,7 +971,9 @@ export default function LitgraphWorkbench() {
   );
 
   const handleSwitchWorkspace = async (id: string) => {
+    const wsName = workspaces.find((w) => w.id === id)?.name ?? id;
     setNoticeBanner(null);
+    setOpeningWorkspaceId(id);
     try {
       await switchWorkspace(id);
       setMessages([]);
@@ -981,8 +982,13 @@ export default function LitgraphWorkbench() {
       setPdfExpanded(false);
       await refreshAll();
       await refreshGraph();
+      setNoticeBanner(`Opened ${wsName}`);
+      setTimeout(() => setNoticeBanner((cur) => (cur === `Opened ${wsName}` ? null : cur)), 2200);
     } catch {
-      /* ignore */
+      setNoticeBanner(`Failed to open ${wsName}`);
+      setTimeout(() => setNoticeBanner((cur) => (cur === `Failed to open ${wsName}` ? null : cur)), 3000);
+    } finally {
+      setOpeningWorkspaceId(null);
     }
   };
 
@@ -994,7 +1000,7 @@ export default function LitgraphWorkbench() {
     }
     if (creatingWorkspace) return;
     setCreatingWorkspace(true);
-    setNoticeBanner(`Creating workspace “${name}”…`);
+    setNoticeBanner(`Creating ${name}…`);
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       await Promise.race([
@@ -1013,14 +1019,14 @@ export default function LitgraphWorkbench() {
       setDraftQuote(null);
       await refreshAll();
       await refreshGraph();
-      setNoticeBanner("Workspace ready");
-      setTimeout(() => setNoticeBanner((cur) => (cur === "Workspace ready" ? null : cur)), 2500);
+      setNoticeBanner(`Created ${name}`);
+      setTimeout(() => setNoticeBanner((cur) => (cur === `Created ${name}` ? null : cur)), 2500);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not create workspace";
-      setNoticeBanner(`Failed to create workspace: ${msg}`);
+      setNoticeBanner(`Failed to create ${name}: ${msg}`);
       setTimeout(
-        () => setNoticeBanner((cur) => (cur?.startsWith("Failed to create workspace") ? null : cur)),
-        2500
+        () => setNoticeBanner((cur) => (cur?.startsWith(`Failed to create ${name}`) ? null : cur)),
+        3500
       );
     } finally {
       if (timer) clearTimeout(timer);
@@ -1029,6 +1035,8 @@ export default function LitgraphWorkbench() {
   };
 
   const handleDeleteWorkspace = async (id: string) => {
+    const wsName = workspaces.find((w) => w.id === id)?.name ?? id;
+    setDeletingWorkspaceId(id);
     try {
       await deleteWorkspace(id);
       setMessages([]);
@@ -1037,8 +1045,13 @@ export default function LitgraphWorkbench() {
       setPdfExpanded(false);
       await refreshAll();
       await refreshGraph();
+      setNoticeBanner(`Deleted ${wsName}`);
+      setTimeout(() => setNoticeBanner((cur) => (cur === `Deleted ${wsName}` ? null : cur)), 2500);
     } catch {
-      /* ignore */
+      setNoticeBanner(`Failed to delete ${wsName}`);
+      setTimeout(() => setNoticeBanner((cur) => (cur === `Failed to delete ${wsName}` ? null : cur)), 3000);
+    } finally {
+      setDeletingWorkspaceId(null);
     }
   };
 
@@ -1260,6 +1273,11 @@ export default function LitgraphWorkbench() {
       >
       {/* Minimal Floating Top Bar */}
       <header className="lg-glass-panel relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
+        {openingWorkspaceId && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-transparent">
+            <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-transparent via-[#7aa2ff] to-transparent" />
+          </div>
+        )}
         {/* Left: Brand serif Home button + active workspace badge */}
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -1552,6 +1570,8 @@ export default function LitgraphWorkbench() {
               profileName={profileName}
               backendReady={backendReady}
               creatingWorkspace={creatingWorkspace}
+              openingWorkspaceId={openingWorkspaceId}
+              deletingWorkspaceId={deletingWorkspaceId}
               hideOrb={bootPhase !== "done"}
               orbFromRectRef={orbFromRectRef}
               onSaveProfileName={handleSaveProfileName}
@@ -1736,6 +1756,16 @@ export default function LitgraphWorkbench() {
                 onEditLastPrompt={handleEditLastPrompt}
               />
             </PaneErrorBoundary>
+            <BalloonArcheryIngest
+              ingest={ingestTelemetry}
+              llmOnline={Boolean(status?.llm_online)}
+              statusLoaded={statusLoaded}
+              workbenchActive={viewMode === "chat" && !pdfExpanded && messages.length === 0}
+              composerShellRef={composerShellRef}
+              onComposerDockedChange={setComposerDocked}
+              onStageActiveChange={setBalloonStageActive}
+              onStartLlm={handleWakeLlm}
+            />
 
             {/* Right Sidebar: Hover-to-peek 44px icon rail + Auto-dock on interaction */}
             <div
@@ -1947,17 +1977,6 @@ export default function LitgraphWorkbench() {
 
       </div>
       {/* End App Chrome Wrapper */}
-
-      <BalloonArcheryIngest
-        ingest={ingestTelemetry}
-        llmOnline={Boolean(status?.llm_online)}
-        statusLoaded={statusLoaded}
-        workbenchActive={viewMode === "chat" && !pdfExpanded && messages.length === 0}
-        composerShellRef={composerShellRef}
-        onComposerDockedChange={setComposerDocked}
-        onStageActiveChange={setBalloonStageActive}
-        onStartLlm={handleWakeLlm}
-      />
 
       <CitationSpark
         flight={sparkFlight}
