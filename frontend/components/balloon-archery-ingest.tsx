@@ -927,9 +927,31 @@ export function BalloonArcheryIngest({
 
     let raf = 0;
     let last = performance.now();
+    let lastDraw = 0;
+    let pageVisible = !document.hidden;
+    const MIN_FRAME_MS = 1000 / 24;
+
+    const onVisibility = () => {
+      pageVisible = !document.hidden;
+      if (pageVisible && !raf) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      } else if (!pageVisible && raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     const frame = (now: number) => {
-      const dt = Math.min(0.04, (now - last) / 1000);
+      raf = 0;
+      if (!pageVisible) return;
+      if (lastDraw !== 0 && now - lastDraw < MIN_FRAME_MS) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      lastDraw = now;
+      const dt = Math.min(0.06, (now - last) / 1000);
       last = now;
       elapsedSinceStart += dt;
 
@@ -1295,6 +1317,7 @@ export function BalloonArcheryIngest({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("click", onClick);
@@ -1392,9 +1415,31 @@ export function BalloonArcheryIngest({
 
     let raf = 0;
     let last = performance.now();
+    let lastDraw = 0;
+    let pageVisible = !document.hidden;
+    const MIN_FRAME_MS = 1000 / 24;
+
+    const onVisibility = () => {
+      pageVisible = !document.hidden;
+      if (pageVisible && !raf) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      } else if (!pageVisible && raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     const frame = (now: number) => {
-      const dt = Math.min(0.04, (now - last) / 1000);
+      raf = 0;
+      if (!pageVisible) return;
+      if (lastDraw !== 0 && now - lastDraw < MIN_FRAME_MS) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      lastDraw = now;
+      const dt = Math.min(0.06, (now - last) / 1000);
       last = now;
 
       if (llmRef.current) {
@@ -1527,6 +1572,7 @@ export function BalloonArcheryIngest({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVisibility);
       document.body.style.cursor = "";
       window.removeEventListener("resize", resize);
       window.removeEventListener("click", onWindowClick);

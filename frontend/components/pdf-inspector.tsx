@@ -440,7 +440,7 @@ export function PdfInspector({
       try {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjs.getDocument(url);
+        const loadingTask = pdfjs.getDocument({ url, verbosity: 0 });
         const doc = (await loadingTask.promise) as unknown as PdfDocLike;
         if (cancelled || !isPdfDocAlive(doc)) return;
         setCachedPdfDoc(url, doc);
@@ -721,7 +721,7 @@ export function PdfInspector({
       try {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjs.getDocument(resolvedUrl);
+        const loadingTask = pdfjs.getDocument({ url: resolvedUrl, verbosity: 0 });
         activeTask = loadingTask as unknown as { destroy?: () => Promise<void> };
         loadingTaskRef.current = activeTask;
         const doc = (await loadingTask.promise) as unknown as PdfDocLike;
@@ -916,9 +916,9 @@ export function PdfInspector({
         : next;
       const startFlip = () => {
         setCurlProgress(delta > 0 ? -1 : 1);
-        setTimeout(() => finalizeTurn(next), isSpreadMode ? 360 : 270);
+        setTimeout(() => finalizeTurn(next), isSpreadMode ? 280 : 270);
       };
-      if (under) {
+      if (under && isPdfDocAlive(doc)) {
         renderPageToCanvas(doc, revealPage, under, debouncedZoom, "under").then(startFlip).catch(startFlip);
       } else {
         startFlip();

@@ -1204,6 +1204,7 @@ export default function LitgraphWorkbench() {
       <OnyxLitgraphPreloader
         progress={bootProgress}
         forceOpen={replayBoot}
+        dissolveInPlace={viewMode === "home"}
         onPhaseChange={setBootPhase}
         onComplete={() => setReplayBoot(false)}
       />
@@ -1400,7 +1401,7 @@ export default function LitgraphWorkbench() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.14 }}
-                  className="absolute right-0 top-10 z-50 w-52 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/98 p-1 shadow-2xl backdrop-blur-xl"
+                  className="absolute right-0 top-10 z-[90] w-52 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-white p-1 shadow-2xl dark:bg-[#0d0c1e]"
                 >
                   {menuRenaming ? (
                     <form
@@ -1655,6 +1656,7 @@ export default function LitgraphWorkbench() {
                 backendReady={backendReady}
                 onWakeLlm={handleWakeLlm}
                 hideEmptyState={balloonStageActive || ingestTelemetry.active}
+                hideTopRightPill={menuOpen}
                 incognito={incognito}
                 profileName={profileName}
                 activeWorkspace={activeWorkspace}
@@ -1884,7 +1886,7 @@ export default function LitgraphWorkbench() {
         ingest={ingestTelemetry}
         llmOnline={Boolean(status?.llm_online)}
         statusLoaded={statusLoaded}
-        workbenchActive={viewMode === "chat"}
+        workbenchActive={viewMode === "chat" && !pdfExpanded}
         composerShellRef={composerShellRef}
         onComposerDockedChange={setComposerDocked}
         onStageActiveChange={setBalloonStageActive}

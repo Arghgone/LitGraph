@@ -14,10 +14,13 @@ export interface GraphExplorerProps {
 interface SimNode {
   id: string;
   raw: GraphNode;
+  baseX: number;
+  baseY: number;
   x: number;
   y: number;
   vx: number;
   vy: number;
+  phase: number;
   z: number;
   targetZ: number;
   radius: number;
@@ -90,15 +93,20 @@ export function GraphExplorer({
     const simNodes: SimNode[] = graph.nodes.map((n, i) => {
       const angle = i * 2.39996;
       const r = 72 + Math.sqrt(i + 1) * 74;
+      const x = Math.cos(angle) * r;
+      const y = Math.sin(angle) * r;
       return {
         id: n.id,
         raw: n,
-        x: Math.cos(angle) * r,
-        y: Math.sin(angle) * r,
+        baseX: x,
+        baseY: y,
+        x,
+        y,
         vx: 0,
         vy: 0,
-        z: 0.72,
-        targetZ: 0.72,
+        phase: (i * 1.6180339) % (Math.PI * 2),
+        z: n.type === "paper" ? 0.92 : 0.62,
+        targetZ: n.type === "paper" ? 0.92 : 0.62,
         radius: n.type === "paper" ? 13 : n.type === "concept" ? 6 : 5.5,
       };
     });
@@ -110,6 +118,73 @@ export function GraphExplorer({
       .filter((e): e is { raw: (typeof graph.edges)[number]; a: SimNode; b: SimNode } =>
         Boolean(e.a && e.b)
       );
+
+    // Settle layout synchronously once (~180 damped iterations) for zero runtime oscillation
+    for (let tick = 0; tick < 180; tick++) {
+      const energy = Math.max(0.02, Math.pow(0.968, tick));
+      for (let i = 0; i < simNodes.length; i++) {
+        const a = simNodes[i];
+        a.vx -= a.baseX * 0.00075 * energy;
+        a.vy -= a.baseY * 0.00075 * energy;
+        for (let j = i + 1; j < simNodes.length; j++) {
+          const b = simNodes[j];
+          let dx = b.baseX - a.baseX;
+          let dy = b.baseY - a.baseY;
+          const d2 = dx * dx + dy * dy + 36;
+          const dist = Math.sqrt(d2);
+          const rep = (3800 / d2) * energy;
+          dx /= dist;
+          dy /= dist;
+          a.vx -= dx * rep;
+          a.vy -= dy * rep;
+          b.vx += dx * rep;
+          b.vy += dy * rep;
+          const minSep =
+            a.raw.type === "paper" && b.raw.type === "paper"
+              ? 128
+              : a.raw.type === "paper" || b.raw.type === "paper"
+                ? 76
+                : 52;
+          if (dist < minSep) {
+            const push = (minSep - dist) * 0.028 * energy;
+            a.vx -= dx * push;
+            a.vy -= dy * push;
+            b.vx += dx * push;
+            b.vy += dy * push;
+          }
+        }
+      }
+      for (const e of edges) {
+        const dx = e.b.baseX - e.a.baseX;
+        const dy = e.b.baseY - e.a.baseY;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const targetLen = e.raw.type === "CITES_PAPER" ? 210 : 165;
+        const force = (dist - targetLen) * 0.011 * energy;
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        e.a.vx += fx;
+        e.a.vy += fy;
+        e.b.vx -= fx;
+        e.b.vy -= fy;
+      }
+      for (const n of simNodes) {
+        n.vx *= 0.8;
+        n.vy *= 0.8;
+        const spd = Math.hypot(n.vx, n.vy);
+        if (spd > 14) {
+          n.vx = (n.vx / spd) * 14;
+          n.vy = (n.vy / spd) * 14;
+        }
+        n.baseX += n.vx;
+        n.baseY += n.vy;
+      }
+    }
+    for (const n of simNodes) {
+      n.vx = 0;
+      n.vy = 0;
+      n.x = n.baseX;
+      n.y = n.baseY;
+    }
 
     // Build 1-hop adjacency
     const adj = new Map<string, Set<string>>();
@@ -136,12 +211,11 @@ export function GraphExplorer({
     window.addEventListener("resize", resize);
 
     let raf = 0;
-    let tickCount = 0;
-    let alpha = 1.0;
-    let didAutoFit = false;
-    const MAX_STEP = 14;
-    const KE_EPSILON = 0.08;
-    const MAX_TICKS = 160;
+    let lastDraw = 0;
+    let pageVisible = !document.hidden;
+    const startTs = performance.now();
+    const MIN_FRAME_MS = 1000 / 24;
+    fitGraphView();
 
     const draw = () => {
       const sel = selectedIdRef.current;
@@ -251,150 +325,60 @@ export function GraphExplorer({
       ctx.restore();
     };
 
-    const step = () => {
+    const step = (now: number) => {
       raf = 0;
+      if (!pageVisible) return;
+      if (lastDraw !== 0 && now - lastDraw < MIN_FRAME_MS) {
+        raf = requestAnimationFrame(step);
+        return;
+      }
+      lastDraw = now;
+
+      const t = (now - startTs) / 1000;
       const sel = selectedIdRef.current;
       const hov = hoveredIdRef.current;
       const neighbors = sel ? adj.get(sel) ?? new Set<string>() : null;
-      const draggingNode = dragRef.current.mode === "node";
 
-      let physicsActive = alpha > 0 || draggingNode;
-      let totalKE = 0;
-
-      if (physicsActive) {
-        tickCount += 1;
-        const energy = draggingNode ? Math.max(alpha, 0.25) : alpha;
-
-        // Force simulation (repulsion + label-clearance collision)
-        for (let i = 0; i < simNodes.length; i++) {
-          const a = simNodes[i];
-          if (!a.pinned) {
-            a.vx -= a.x * 0.00075 * energy;
-            a.vy -= a.y * 0.00075 * energy;
-          }
-          for (let j = i + 1; j < simNodes.length; j++) {
-            const b = simNodes[j];
-            let dx = b.x - a.x;
-            let dy = b.y - a.y;
-            const d2 = dx * dx + dy * dy + 36;
-            const dist = Math.sqrt(d2);
-            const rep = (3800 / d2) * energy;
-            dx /= dist;
-            dy /= dist;
-            if (!a.pinned) {
-              a.vx -= dx * rep;
-              a.vy -= dy * rep;
-            }
-            if (!b.pinned) {
-              b.vx += dx * rep;
-              b.vy += dy * rep;
-            }
-            const minSep =
-              a.raw.type === "paper" && b.raw.type === "paper"
-                ? 128
-                : a.raw.type === "paper" || b.raw.type === "paper"
-                  ? 76
-                  : 52;
-            if (dist < minSep) {
-              const push = (minSep - dist) * 0.028 * energy;
-              if (!a.pinned) {
-                a.vx -= dx * push;
-                a.vy -= dy * push;
-              }
-              if (!b.pinned) {
-                b.vx += dx * push;
-                b.vy += dy * push;
-              }
-            }
-          }
-        }
-
-        for (const e of edges) {
-          const dx = e.b.x - e.a.x;
-          const dy = e.b.y - e.a.y;
-          const dist = Math.max(1, Math.hypot(dx, dy));
-          const targetLen = e.raw.type === "CITES_PAPER" ? 210 : 165;
-          const force = (dist - targetLen) * 0.011 * energy;
-          const fx = (dx / dist) * force;
-          const fy = (dy / dist) * force;
-          if (!e.a.pinned) {
-            e.a.vx += fx;
-            e.a.vy += fy;
-          }
-          if (!e.b.pinned) {
-            e.b.vx -= fx;
-            e.b.vy -= fy;
-          }
-        }
-
-        for (const n of simNodes) {
-          if (!n.pinned) {
-            n.vx *= 0.82;
-            n.vy *= 0.82;
-            const speed = Math.hypot(n.vx, n.vy);
-            if (speed > MAX_STEP) {
-              const scale = MAX_STEP / speed;
-              n.vx *= scale;
-              n.vy *= scale;
-            }
-            n.x += n.vx;
-            n.y += n.vy;
-            totalKE += n.vx * n.vx + n.vy * n.vy;
-          } else {
-            n.vx = 0;
-            n.vy = 0;
-          }
-        }
-
-        if (!draggingNode) {
-          alpha *= 0.968;
-          if (alpha < 0.006 || tickCount >= MAX_TICKS || (tickCount > 12 && totalKE < KE_EPSILON)) {
-            alpha = 0;
-            physicsActive = false;
-            for (const n of simNodes) {
-              n.vx = 0;
-              n.vy = 0;
-            }
-          }
-        }
-
-        if (!didAutoFit && (tickCount === 75 || alpha === 0)) {
-          didAutoFit = true;
-          fitGraphView();
-        }
-      }
-
-      // Smooth z-depth convergence for focus/hover transitions
-      let zMoving = false;
+      // Calm zero-G drift around settled static (baseX, baseY) anchors
       for (const n of simNodes) {
+        if (n.pinned) {
+          n.x = n.baseX;
+          n.y = n.baseY;
+        } else {
+          n.x = n.baseX + Math.sin(t * 0.42 + n.phase) * 3.5;
+          n.y = n.baseY + Math.cos(t * 0.35 + n.phase * 1.3) * 3.5;
+        }
         if (!sel) n.targetZ = n.raw.type === "paper" ? 0.92 : n.id === hov ? 0.95 : 0.62;
         else if (n.id === sel || n.id === hov) n.targetZ = 1.0;
         else if (neighbors?.has(n.id)) n.targetZ = 0.9;
         else n.targetZ = 0.24;
-        const diff = n.targetZ - n.z;
-        if (Math.abs(diff) > 0.005) {
-          n.z += diff * 0.16;
-          zMoving = true;
-        } else {
-          n.z = n.targetZ;
-        }
+        n.z += (n.targetZ - n.z) * 0.14;
       }
 
       draw();
-
-      if (physicsActive || zMoving) {
-        raf = requestAnimationFrame(step);
-      }
+      raf = requestAnimationFrame(step);
     };
 
     const scheduleStep = () => {
-      if (!raf) raf = requestAnimationFrame(step);
+      if (pageVisible && !raf) raf = requestAnimationFrame(step);
     };
 
-    requestDrawRef.current = scheduleStep;
-    reheatRef.current = (energy = 0.45) => {
-      alpha = Math.max(alpha, energy);
-      tickCount = Math.min(tickCount, MAX_TICKS - 60);
+    const onVisibility = () => {
+      pageVisible = !document.hidden;
+      if (pageVisible) scheduleStep();
+      else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    requestDrawRef.current = () => {
+      draw();
+      scheduleStep();
+    };
+    reheatRef.current = () => {
+      draw();
       scheduleStep();
     };
 
@@ -408,7 +392,8 @@ export function GraphExplorer({
     scheduleStep();
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("resize", resize);
       requestDrawRef.current = () => {};
       reheatRef.current = () => {};
     };
@@ -523,9 +508,11 @@ export function GraphExplorer({
           if (Math.hypot(dx, dy) > 4) d.moved = true;
           if (d.mode === "node" && d.node) {
             const w = screenToWorld(e.clientX, e.clientY);
+            d.node.baseX = w.x;
+            d.node.baseY = w.y;
             d.node.x = w.x;
             d.node.y = w.y;
-            reheatRef.current(0.42);
+            requestDrawRef.current();
           } else if (d.mode === "pan") {
             camRef.current.x += dx;
             camRef.current.y += dy;

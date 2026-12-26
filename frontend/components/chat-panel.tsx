@@ -45,6 +45,7 @@ export interface ChatPanelProps {
   wakingLlm?: boolean;
   backendReady?: boolean;
   hideEmptyState?: boolean;
+  hideTopRightPill?: boolean;
   incognito?: boolean;
   profileName?: string;
   activeWorkspace?: string;
@@ -370,6 +371,7 @@ export function ChatPanel({
   wakingLlm = false,
   backendReady = true,
   hideEmptyState = false,
+  hideTopRightPill = false,
   incognito = false,
   profileName = "",
   activeWorkspace = "default",
@@ -473,7 +475,7 @@ export function ChatPanel({
     if (llmActive) setWaking(false);
   }, [llmActive]);
 
-  // Clear stale draft input when switching workspaces
+  // Clear stale draft input and jump straight to bottom when opening/switching threads
   const prevWsRef = useRef(activeWorkspace);
   useEffect(() => {
     if (prevWsRef.current === activeWorkspace) return;
@@ -483,6 +485,17 @@ export function ChatPanel({
     setMentionQuery(null);
     setMentionStart(-1);
   }, [activeWorkspace]);
+
+  const hydratedThreadKeyRef = useRef<string>("");
+  useLayoutEffect(() => {
+    if (isStreaming || messages.length === 0) return;
+    const key = `${activeWorkspace}:${messages[0]?.id ?? ""}`;
+    if (hydratedThreadKeyRef.current === key) return;
+    hydratedThreadKeyRef.current = key;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [activeWorkspace, messages, isStreaming]);
 
   // Insert quoted selection text into composer and focus at end
   useEffect(() => {
@@ -939,7 +952,13 @@ export function ChatPanel({
     >
       {/* Subtle Top-Right Floating Pill: New Chat + Incognito */}
       {(onNewChat || onToggleIncognito) && (
-        <div className="absolute right-4 top-3 z-30 flex items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/85 p-0.5 opacity-65 shadow-sm backdrop-blur-xl transition-opacity hover:opacity-100">
+        <div
+          className={`absolute right-5 top-3 z-30 flex items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/85 p-0.5 shadow-sm backdrop-blur-xl transition-opacity ${
+            hideTopRightPill
+              ? "pointer-events-none opacity-0"
+              : "opacity-65 hover:opacity-100"
+          }`}
+        >
           {onNewChat && (
             <button
               type="button"

@@ -139,8 +139,16 @@ export function LitgraphSidebar({
 
   const filteredThreads = useMemo(() => {
     const q = chatSearch.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter((t) => t.title.toLowerCase().includes(q));
+    if (!q) return threads.map((t) => ({ thread: t, matchedInBody: false }));
+    const out: Array<{ thread: SavedChatThread; matchedInBody: boolean }> = [];
+    for (const t of threads) {
+      const titleHit = t.title.toLowerCase().includes(q);
+      const bodyHit = !titleHit && t.messages.some((m) => (m.content || "").toLowerCase().includes(q));
+      if (titleHit || bodyHit) {
+        out.push({ thread: t, matchedInBody: bodyHit });
+      }
+    }
+    return out;
   }, [threads, chatSearch]);
 
   const visibleThreads =
@@ -220,7 +228,7 @@ export function LitgraphSidebar({
                             value={chatSearch}
                             onChange={(e) => setChatSearch(e.target.value)}
                             placeholder="Search chats…"
-                            className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 py-1 pl-7 pr-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[#949cfe]/55"
+                            className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 py-1.5 pl-7 pr-2 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[#949cfe]/55"
                           />
                         </div>
                         {visibleThreads.length === 0 ? (
@@ -228,7 +236,7 @@ export function LitgraphSidebar({
                             {chatSearch ? "No matching chats" : "No saved chats yet"}
                           </div>
                         ) : (
-                          visibleThreads.map((th) => {
+                          visibleThreads.map(({ thread: th, matchedInBody }) => {
                             const isCurrent = th.id === activeThreadId;
                             const isRenaming = renamingId === th.id;
                             const menuOpen = openMenuId === th.id;
@@ -237,7 +245,7 @@ export function LitgraphSidebar({
                               <div
                                 key={th.id}
                                 onClick={() => !isRenaming && onSelectThread?.(th.id)}
-                                className={`group relative flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                                className={`group relative flex cursor-pointer items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-[13px] leading-snug transition-colors ${
                                   isCurrent
                                     ? "bg-[#4949fe]/18 text-[var(--text-primary)]"
                                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
@@ -257,7 +265,7 @@ export function LitgraphSidebar({
                                         if (e.key === "Escape") setRenamingId(null);
                                       }}
                                       onBlur={() => commitRename(th.id)}
-                                      className="min-w-0 flex-1 rounded border border-[#949cfe]/60 bg-[var(--bg-elevated)] px-1.5 py-0.5 text-xs text-[var(--text-primary)] outline-none"
+                                      className="min-w-0 flex-1 rounded border border-[#949cfe]/60 bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[13px] text-[var(--text-primary)] outline-none"
                                     />
                                     <button
                                       type="button"
@@ -278,8 +286,13 @@ export function LitgraphSidebar({
                                         )}
                                         <span className="truncate font-medium">{th.title}</span>
                                       </div>
-                                      <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                                        {turnCount} turn{turnCount === 1 ? "" : "s"}
+                                      <div className="flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                                        <span>{turnCount} turn{turnCount === 1 ? "" : "s"}</span>
+                                        {matchedInBody && (
+                                          <span className="rounded bg-[#4949fe]/15 px-1 text-[10px] text-[#4949fe] dark:text-[#cedffc]">
+                                            Matched in chat
+                                          </span>
+                                        )}
                                       </div>
                                     </div>
 
@@ -449,7 +462,7 @@ export function LitgraphSidebar({
                                 }`}
                               >
                                 <div className="min-w-0 flex-1">
-                                  <div className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                                  <div className="truncate text-[13px] font-medium leading-snug text-[var(--text-primary)]">
                                     {paper.paper_id.replace(/\.pdf$/i, "")}
                                   </div>
                                   <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
@@ -516,7 +529,7 @@ export function LitgraphSidebar({
                               className="group flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                                <div className="truncate text-[13px] font-medium leading-snug text-[var(--text-primary)]">
                                   {item.query || "Pinned finding"}
                                 </div>
                                 <div className="line-clamp-2 text-[11px] text-[var(--text-muted)]">
@@ -593,7 +606,7 @@ export function LitgraphSidebar({
                               title={`Open ${item.filename}`}
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                                <div className="truncate text-[13px] font-medium leading-snug text-[var(--text-primary)]">
                                   {item.title}
                                 </div>
                                 <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
@@ -671,7 +684,7 @@ export function LitgraphSidebar({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                    <div className="truncate text-[13px] font-medium leading-snug text-[var(--text-primary)]">
                       {profileName.trim() || "Researcher"}
                     </div>
                     <div className="truncate text-[10px] text-[var(--text-muted)]">

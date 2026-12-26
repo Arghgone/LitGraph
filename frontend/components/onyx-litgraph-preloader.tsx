@@ -19,6 +19,7 @@ export interface OnyxLitgraphPreloaderProps {
   onComplete?: () => void;
   onPhaseChange?: (phase: PreloaderPhase) => void;
   minOrbitMs?: number;
+  dissolveInPlace?: boolean;
   className?: string;
 }
 
@@ -595,6 +596,7 @@ export function OnyxLitgraphPreloader({
   onComplete,
   onPhaseChange,
   minOrbitMs = 2150,
+  dissolveInPlace = false,
   className = "",
 }: OnyxLitgraphPreloaderProps) {
   const [phase, setPhase] = React.useState<PreloaderPhase>("load");
@@ -744,6 +746,12 @@ export function OnyxLitgraphPreloader({
   }, [phase, minOrbitMs, n]);
 
   const beginHandoff = React.useCallback(() => {
+    if (dissolveInPlace) {
+      setHandoffDelta({ dx: 0, dy: 0, scale: 0.6 });
+      setOrbDissolve(true);
+      setPhase("handoff");
+      return;
+    }
     const heroOrb =
       document.querySelector<HTMLElement>('[data-workbench-hero-orb="true"]') ??
       document.querySelector<HTMLElement>('[data-workbench-brand-orb="true"]');
@@ -760,7 +768,7 @@ export function OnyxLitgraphPreloader({
       });
     }
     setPhase("handoff");
-  }, []);
+  }, [dissolveInPlace]);
 
   React.useEffect(() => {
     if (phase === "unify") {
@@ -772,6 +780,13 @@ export function OnyxLitgraphPreloader({
       return () => clearTimeout(t);
     }
     if (phase === "handoff") {
+      if (dissolveInPlace) {
+        const tDone = setTimeout(() => {
+          setPhase("done");
+          onCompleteRef.current?.();
+        }, 320);
+        return () => clearTimeout(tDone);
+      }
       // Crossfade the preloader orb over the final 220ms right on top of the mounted workbench orb
       const tFade = setTimeout(() => setOrbDissolve(true), HANDOFF_MS - 220);
       const tDone = setTimeout(() => {
@@ -783,7 +798,7 @@ export function OnyxLitgraphPreloader({
         clearTimeout(tDone);
       };
     }
-  }, [phase, beginHandoff]);
+  }, [phase, beginHandoff, dissolveInPlace]);
 
   React.useEffect(() => {
     if (phase === "done") return;
