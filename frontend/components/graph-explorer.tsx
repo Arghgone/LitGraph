@@ -1,12 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BookOpen, Maximize2, RefreshCw, X } from "lucide-react";
+import { BookOpen, FileText, Maximize2, Minimize2, RefreshCw, X } from "lucide-react";
 import type { GraphNode, GraphResponse } from "@/lib/api";
 
 export interface GraphExplorerProps {
   graph: GraphResponse | null;
   activeSurvivors?: { paper_id: string; logit: number }[];
+  expanded?: boolean;
+  onToggleExpand?: () => void;
+  onClose?: () => void;
+  onSwitchToPdf?: () => void;
+  hasPdfTabs?: boolean;
   onRefresh: () => void;
   onOpenInReader: (paperId: string) => void;
 }
@@ -30,6 +35,11 @@ interface SimNode {
 export function GraphExplorer({
   graph,
   activeSurvivors = [],
+  expanded = false,
+  onToggleExpand,
+  onClose,
+  onSwitchToPdf,
+  hasPdfTabs = false,
   onRefresh,
   onOpenInReader,
 }: GraphExplorerProps) {
@@ -470,8 +480,8 @@ export function GraphExplorer({
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
-      {/* Floating minimal controls */}
-      <div className="pointer-events-none absolute left-4 top-4 z-20 flex items-center gap-2">
+      {/* Floating minimal controls with merged Expand / PDF / Close */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
         <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 px-3.5 py-1.5 font-mono text-[11px] text-[var(--text-secondary)] backdrop-blur-xl">
           <span>{graph?.stats.papers ?? 0} papers</span>
           <span className="text-[var(--text-muted)]">·</span>
@@ -492,6 +502,38 @@ export function GraphExplorer({
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
+        </div>
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 p-1 backdrop-blur-xl">
+          {onSwitchToPdf && hasPdfTabs && (
+            <button
+              type="button"
+              onClick={onSwitchToPdf}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              title="Switch to PDF Reader"
+            >
+              <FileText className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {onToggleExpand && (
+            <button
+              type="button"
+              onClick={onToggleExpand}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              title={expanded ? "Restore split pane" : "Expand graph"}
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              title="Close panel"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

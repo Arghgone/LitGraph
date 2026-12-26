@@ -537,23 +537,31 @@ const OGP_CSS = `
   display: inline-block;
   margin: 0;
   font-family: var(--font-serif), Georgia, serif;
-  font-size: max(26px, calc(var(--ogp-u) * 0.056));
+  font-size: clamp(2.5rem, 5.4vw, 4.25rem);
   font-weight: 400;
-  letter-spacing: 0.38em;
-  text-indent: 0.38em;
-  line-height: 1;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  line-height: 1.05;
   text-transform: uppercase;
   white-space: nowrap;
 }
 .ogp-letter {
   display: inline-block;
   color: transparent;
-  background: linear-gradient(180deg, #fffaf4 10%, #ffd8bc 60%, #e09eff 100%);
+  background: linear-gradient(180deg, #090d2a 0%, #2638b8 100%);
   -webkit-background-clip: text;
   background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 4px 16px rgba(45, 65, 195, 0.22));
   opacity: 0;
-  filter: blur(8px);
   transform: translateY(0.22em);
+}
+.dark .ogp-letter {
+  background: linear-gradient(180deg, #ffffff 0%, #e4eeff 48%, #8fb4ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 26px rgba(130, 170, 255, 0.55)) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.65));
 }
 .ogp-fixed[data-phase="reveal"] .ogp-letter,
 .ogp-fixed[data-phase="handoff"] .ogp-letter {

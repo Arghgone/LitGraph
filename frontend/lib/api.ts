@@ -624,3 +624,64 @@ export async function streamIngest(
     }
   });
 }
+
+export interface VoiceOption {
+  id: string;
+  label: string;
+  lang: string;
+}
+
+export interface VoiceStatus {
+  available_ram_gb: number;
+  stt_ready: boolean;
+  stt_tier: string;
+  stt_loaded: string | null;
+  tts_ready: boolean;
+  tts_tier: string;
+  tts_loaded: string | null;
+  voices: VoiceOption[];
+}
+
+export function getVoiceStatus(): Promise<VoiceStatus> {
+  return fetchJson<VoiceStatus>("/api/voice/status");
+}
+
+export async function transcribeAudioOffline(
+  wav: Blob,
+  modelOverride?: string
+): Promise<{ text: string; model: string; elapsed_ms: number }> {
+  const fd = new FormData();
+  fd.append("audio", wav, "dictation.wav");
+  if (modelOverride && modelOverride !== "auto") {
+    fd.append("model", modelOverride);
+  }
+  const res = await fetch(`${getApiBase()}/api/voice/transcribe`, {
+    method: "POST",
+    body: fd,
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`${res.status} ${res.statusText}: ${detail}`);
+  }
+  return res.json();
+}
+
+export async function synthesizeSpeechOffline(
+  text: string,
+  voice = "af_heart",
+  speed = 1.05,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const res = await fetch(`${getApiBase()}/api/voice/speak`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice, speed }),
+    signal,
+  });
+  if (!res.ok) {
+    const err = new Error(`TTS ${res.status}`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return res.blob();
+}

@@ -14,6 +14,7 @@ import {
   Hand,
   Maximize2,
   Minimize2,
+  Network,
   Scan,
   Search,
   Sparkles,
@@ -39,6 +40,7 @@ export interface PdfInspectorProps {
   onPageChange: (page: number) => void;
   onTargetReady?: (triggerId: number) => void;
   onClose: () => void;
+  onSwitchToGraph?: () => void;
   hideHeader?: boolean;
 }
 
@@ -83,7 +85,7 @@ const DEFAULT_FIT_ZOOM = 1.0;
 
 function computeFitZoom(wrapW: number, wrapH: number, ptW: number, ptH: number): number {
   if (wrapW > 40 && wrapH > 40 && ptW > 0 && ptH > 0) {
-    return +Math.min((wrapW - 20) / ptW, (wrapH - 20) / ptH).toFixed(4);
+    return +Math.min((wrapW - 10) / ptW, (wrapH - 10) / ptH).toFixed(4);
   }
   return DEFAULT_FIT_ZOOM;
 }
@@ -203,6 +205,7 @@ export function PdfInspector({
   onPageChange,
   onTargetReady,
   onClose,
+  onSwitchToGraph,
   hideHeader = false,
 }: PdfInspectorProps) {
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1573,57 +1576,89 @@ export function PdfInspector({
       data-pdf-pane-anchor="true"
       className="flex h-full w-full flex-col border-l border-slate-900/[0.08] bg-white/75 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#090910]/88 dark:shadow-[0_12px_40px_rgba(0,0,0,0.55)] dark:backdrop-blur-2xl"
     >
-      {/* Opened PDF Tabs Strip */}
-      {openTabs.length > 0 && (
+      {/* Unified Slim Tabs + Expand / Graph / Close Strip */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5">
         <div
           ref={tabStripRef}
-          className="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 pt-1"
+          className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pt-0.5"
         >
-          {openTabs.map((tab) => {
-            const isActive = paperId?.toLowerCase() === tab.paperId.toLowerCase();
-            const shortName = tab.paperId.replace(/\.pdf$/i, "");
-            return (
-              <div
-                key={tab.paperId}
-                data-active-pdf-tab={isActive ? "true" : undefined}
-                onClick={() => onSelectTab?.(tab.paperId)}
-                className={`group flex max-w-[155px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
-                  isActive
-                    ? "border-[#949cfe] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                    : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-surface)]/60 hover:text-[var(--text-secondary)]"
-                }`}
-                title={`${tab.paperId} · Page ${tab.page}`}
-              >
-                <span className="truncate">{shortName}</span>
-                <span className="shrink-0 text-[10px] opacity-70">p.{tab.page}</span>
-                {onCloseTab && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(tab.paperId);
-                    }}
-                    className="ml-0.5 rounded p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100"
-                    title="Close tab"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          {openTabs.length > 0 ? (
+            openTabs.map((tab) => {
+              const isActive = paperId?.toLowerCase() === tab.paperId.toLowerCase();
+              const shortName = tab.paperId.replace(/\.pdf$/i, "");
+              return (
+                <div
+                  key={tab.paperId}
+                  data-active-pdf-tab={isActive ? "true" : undefined}
+                  onClick={() => onSelectTab?.(tab.paperId)}
+                  className={`group flex max-w-[165px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                    isActive
+                      ? "border-[#949cfe] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-surface)]/60 hover:text-[var(--text-secondary)]"
+                  }`}
+                  title={`${tab.paperId} · Page ${tab.page}`}
+                >
+                  <span className="truncate">{shortName}</span>
+                  <span className="shrink-0 text-[10px] opacity-70">p.{tab.page}</span>
+                  {onCloseTab && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(tab.paperId);
+                      }}
+                      className="ml-0.5 rounded p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100"
+                      title="Close tab"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="flex items-center gap-1.5 px-2 font-mono text-[11px] text-[var(--text-muted)]">
+              <FileText className="h-3.5 w-3.5 text-[#949cfe]" />
+              <span>PDF Reader</span>
+            </div>
+          )}
         </div>
-      )}
 
-      {/* Toolbar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+        <div className="flex shrink-0 items-center gap-0.5">
+          {onSwitchToGraph && (
+            <button
+              type="button"
+              onClick={onSwitchToGraph}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+              title="Switch to Knowledge Graph"
+            >
+              <Network className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleExpand}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+            title={expanded ? "Restore split pane (Esc)" : "Expand PDF fullscreen"}
+          >
+            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+            title="Close PDF pane"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Ultra-Slim Controls Bar (no duplicate paper title) */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <FileText className="h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
-          <span className="truncate font-mono text-xs text-[var(--text-primary)]">
-            {paperId ? paperId.replace(/\.pdf$/i, "") : "PDF Reader"}
-          </span>
           {onHighlightedPage && target?.matchScore !== undefined && target.matchScore > 0 && (
-            <span className="hidden shrink-0 items-center gap-1 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 font-mono text-xs text-blue-200 xl:inline-flex">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 font-mono text-[10.5px] text-blue-200">
               <Sparkles className="h-2.5 w-2.5" />
               Exact · {Math.round(target.matchScore * 100)}%
             </span>
@@ -1906,7 +1941,7 @@ export function PdfInspector({
         onScroll={() => {
           if (pdfSel) setPdfSel(null);
         }}
-        className={`pdf-turn-stage relative flex flex-1 overflow-auto bg-[var(--bg-subtle)] p-2.5 ${
+        className={`pdf-turn-stage relative flex flex-1 overflow-auto bg-[var(--bg-subtle)] p-1.5 ${
           textSelectActive ? "cursor-text select-text" : "cursor-grab select-none active:cursor-grabbing"
         }`}
       >

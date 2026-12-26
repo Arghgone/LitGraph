@@ -7,9 +7,10 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, BookOpen, Bookmark, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen } from "lucide-react";
+import { ArrowUp, BookOpen, Bookmark, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Loader2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen, Volume2 } from "lucide-react";
 
-import { exportAudit, type CorpusItem, type EvidenceRecord } from "@/lib/api";
+import { exportAudit, synthesizeSpeechOffline, transcribeAudioOffline, type CorpusItem, type EvidenceRecord } from "@/lib/api";
+import { splitSpeechChunks, startOfflineMicRecorder, type OfflineRecorderHandle } from "@/lib/offline-audio";
 import { soundFX } from "@/lib/sound";
 import { buildDynamicGreeting } from "@/lib/profile-store";
 import type { ChatMessage } from "@/lib/ui-types";
@@ -47,6 +48,9 @@ export interface ChatPanelProps {
   incognito?: boolean;
   profileName?: string;
   activeWorkspace?: string;
+  ttsVoice?: string;
+  sttModel?: string;
+  autoReadReplies?: boolean;
   onNewChat?: () => void;
   onToggleIncognito?: () => void;
   pinnedFindingIds?: Set<string>;
@@ -105,7 +109,8 @@ interface SpeechRecLike {
 
 function useLiveVoiceDictation(
   onCommit: (spoken: string) => void,
-  disabled: boolean
+  disabled: boolean,
+  sttModel = "auto"
 ) {
   const [supported, setSupported] = useState(false);
   const [listening, setListening] = useState(false);
@@ -113,169 +118,69 @@ function useLiveVoiceDictation(
   const [transcript, setTranscript] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
 
-  const recRef = useRef<SpeechRecLike | null>(null);
-  const finalRef = useRef("");
-  const transcriptRef = useRef("");
-  const commitOnEndRef = useRef(true);
-  const thinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const levelRafRef = useRef(0);
+  const recorderRef = useRef<OfflineRecorderHandle | null>(null);
   const onCommitRef = useRef(onCommit);
   onCommitRef.current = onCommit;
+  const sttModelRef = useRef(sttModel);
+  sttModelRef.current = sttModel;
 
   useEffect(() => {
-    const w = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecLike;
-      webkitSpeechRecognition?: new () => SpeechRecLike;
-    };
-    setSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+    setSupported(Boolean(navigator.mediaDevices?.getUserMedia));
     return () => {
-      if (thinkingTimerRef.current) clearTimeout(thinkingTimerRef.current);
-      if (levelRafRef.current) cancelAnimationFrame(levelRafRef.current);
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      audioCtxRef.current?.close().catch(() => {});
-      try {
-        recRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
     };
   }, []);
 
-  const stopAudioMeter = useCallback(() => {
-    if (levelRafRef.current) {
-      cancelAnimationFrame(levelRafRef.current);
-      levelRafRef.current = 0;
-    }
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    audioCtxRef.current?.close().catch(() => {});
-    audioCtxRef.current = null;
+  const stop = useCallback(async (discard = false) => {
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    setListening(false);
     setAudioLevel(0);
-  }, []);
-
-  const startAudioMeter = useCallback(async () => {
+    if (!rec) {
+      setThinking(false);
+      return;
+    }
+    if (discard) {
+      rec.cancel();
+      setTranscript("");
+      setThinking(false);
+      return;
+    }
+    setThinking(true);
+    setTranscript("Transcribing locally…");
     try {
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const ctx = new AudioContext();
-      audioCtxRef.current = ctx;
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      const loop = () => {
-        if (!streamRef.current) return;
-        analyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) {
-          const v = (data[i] - 128) / 128;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / data.length);
-        setAudioLevel(Math.min(1, rms * 4.5));
-        levelRafRef.current = requestAnimationFrame(loop);
-      };
-      loop();
+      const wav = await rec.stop();
+      if (wav.size > 44) {
+        const res = await transcribeAudioOffline(wav, sttModelRef.current);
+        const text = (res.text ?? "").trim();
+        if (text) onCommitRef.current(text);
+      }
     } catch {
-      /* optional meter */
+      /* gracefully return to composer */
+    } finally {
+      setTranscript("");
+      setThinking(false);
     }
   }, []);
 
-  const stop = useCallback(
-    (discard = false) => {
-      commitOnEndRef.current = !discard;
-      stopAudioMeter();
-      try {
-        recRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
-      recRef.current = null;
-      setListening(false);
-      if (discard) {
-        finalRef.current = "";
-        transcriptRef.current = "";
-        setTranscript("");
-        setThinking(false);
-        return;
-      }
-      const captured = transcriptRef.current.trim();
-      if (captured) {
-        setThinking(true);
-        if (thinkingTimerRef.current) clearTimeout(thinkingTimerRef.current);
-        thinkingTimerRef.current = setTimeout(() => {
-          setThinking(false);
-          onCommitRef.current(captured);
-          finalRef.current = "";
-          transcriptRef.current = "";
-          setTranscript("");
-        }, 550);
-      } else {
-        setThinking(false);
-      }
-    },
-    [stopAudioMeter]
-  );
-
-  const start = useCallback(() => {
-    if (disabled || listening) return;
-    const w = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecLike;
-      webkitSpeechRecognition?: new () => SpeechRecLike;
-    };
-    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!Ctor) return;
-    if (thinkingTimerRef.current) {
-      clearTimeout(thinkingTimerRef.current);
-      thinkingTimerRef.current = null;
-    }
-    setThinking(false);
-    finalRef.current = "";
-    transcriptRef.current = "";
+  const start = useCallback(async () => {
+    if (disabled || listening || thinking) return;
     setTranscript("");
-    commitOnEndRef.current = true;
-
-    const rec = new Ctor();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = "en-US";
-    rec.onresult = (e) => {
-      let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        const txt = res[0]?.transcript ?? "";
-        if (res.isFinal) finalRef.current += `${txt} `;
-        else interim += txt;
-      }
-      const full = `${finalRef.current}${interim}`.replace(/\s+/g, " ").trim();
-      transcriptRef.current = full;
-      setTranscript(full);
-    };
-    rec.onerror = () => {
-      stop(true);
-    };
-    rec.onend = () => {
-      stopAudioMeter();
-      setListening(false);
-    };
-    recRef.current = rec;
+    setAudioLevel(0);
     try {
-      rec.start();
+      const handle = await startOfflineMicRecorder((lv) => setAudioLevel(lv));
+      recorderRef.current = handle;
       setListening(true);
-      startAudioMeter();
     } catch {
-      recRef.current = null;
+      recorderRef.current = null;
       setListening(false);
     }
-  }, [disabled, listening, startAudioMeter, stop, stopAudioMeter]);
+  }, [disabled, listening, thinking]);
 
   const toggle = useCallback(() => {
-    if (listening) stop(false);
-    else start();
+    if (listening) void stop(false);
+    else void start();
   }, [listening, start, stop]);
 
   return { supported, listening, thinking, transcript, audioLevel, toggle, stop };
@@ -573,6 +478,9 @@ export function ChatPanel({
   incognito = false,
   profileName = "",
   activeWorkspace = "default",
+  ttsVoice = "af_heart",
+  sttModel = "auto",
+  autoReadReplies = false,
   onNewChat,
   onToggleIncognito,
   pinnedFindingIds,
@@ -706,7 +614,134 @@ export function ChatPanel({
       }
     });
   }, []);
-  const voice = useLiveVoiceDictation(commitVoiceText, composerDisabled);
+  const voice = useLiveVoiceDictation(commitVoiceText, composerDisabled, sttModel);
+
+  // Offline Read-Aloud TTS (Kokoro ONNX sentence-chunked with local speechSynthesis fallback)
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [ttsLoadingId, setTtsLoadingId] = useState<string | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsSessionRef = useRef(0);
+  const autoReadLastIdRef = useRef<string | null>(null);
+
+  const stopSpeaking = useCallback(() => {
+    ttsSessionRef.current += 1;
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current.src = "";
+      ttsAudioRef.current = null;
+    }
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      /* ignore */
+    }
+    setSpeakingMsgId(null);
+    setTtsLoadingId(null);
+  }, []);
+
+  useEffect(() => () => stopSpeaking(), [stopSpeaking]);
+
+  const speakMessage = useCallback(
+    async (msg: ChatMessage) => {
+      if (speakingMsgId === msg.id || ttsLoadingId === msg.id) {
+        stopSpeaking();
+        return;
+      }
+      stopSpeaking();
+      const chunks = splitSpeechChunks(msg.content);
+      if (chunks.length === 0) return;
+
+      const sessionId = ++ttsSessionRef.current;
+      const ac = new AbortController();
+      ttsAbortRef.current = ac;
+      setTtsLoadingId(msg.id);
+      setSpeakingMsgId(msg.id);
+
+      const fallbackSpeak = () => {
+        if (ttsSessionRef.current !== sessionId) return;
+        setTtsLoadingId(null);
+        try {
+          if (!("speechSynthesis" in window)) {
+            setSpeakingMsgId(null);
+            return;
+          }
+          const utt = new SpeechSynthesisUtterance(chunks.join(" "));
+          utt.rate = 1.04;
+          utt.onend = () => {
+            if (ttsSessionRef.current === sessionId) setSpeakingMsgId(null);
+          };
+          utt.onerror = () => {
+            if (ttsSessionRef.current === sessionId) setSpeakingMsgId(null);
+          };
+          window.speechSynthesis.speak(utt);
+        } catch {
+          setSpeakingMsgId(null);
+        }
+      };
+
+      try {
+        let nextPromise: Promise<Blob> | null = synthesizeSpeechOffline(
+          chunks[0],
+          ttsVoice,
+          1.05,
+          ac.signal
+        );
+        for (let i = 0; i < chunks.length; i++) {
+          if (ttsSessionRef.current !== sessionId) return;
+          const blob = await nextPromise!;
+          if (ttsSessionRef.current !== sessionId) return;
+          nextPromise =
+            i + 1 < chunks.length
+              ? synthesizeSpeechOffline(chunks[i + 1], ttsVoice, 1.05, ac.signal)
+              : null;
+          setTtsLoadingId(null);
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          ttsAudioRef.current = audio;
+          await new Promise<void>((resolve) => {
+            audio.onended = () => {
+              URL.revokeObjectURL(url);
+              resolve();
+            };
+            audio.onerror = () => {
+              URL.revokeObjectURL(url);
+              resolve();
+            };
+            audio.play().catch(() => {
+              URL.revokeObjectURL(url);
+              resolve();
+            });
+          });
+        }
+        if (ttsSessionRef.current === sessionId) {
+          setSpeakingMsgId(null);
+          setTtsLoadingId(null);
+        }
+      } catch (err) {
+        if (ac.signal.aborted || ttsSessionRef.current !== sessionId) return;
+        const status = (err as { status?: number })?.status;
+        if (status === 503 || status === 500 || status === undefined) {
+          fallbackSpeak();
+        } else {
+          setSpeakingMsgId(null);
+          setTtsLoadingId(null);
+        }
+      }
+    },
+    [speakingMsgId, ttsLoadingId, stopSpeaking, ttsVoice]
+  );
+
+  useEffect(() => {
+    if (!autoReadReplies || isStreaming || messages.length === 0) return;
+    const last = messages[messages.length - 1];
+    if (last.role !== "assistant" || last.isStreaming || !last.content.trim()) return;
+    if (autoReadLastIdRef.current === last.id) return;
+    autoReadLastIdRef.current = last.id;
+    void speakMessage(last);
+  }, [autoReadReplies, isStreaming, messages, speakMessage]);
 
   useEffect(() => {
     if (llmActive) setWaking(false);
@@ -798,8 +833,8 @@ export function ChatPanel({
     const anim = bubbleEl.animate(
       [
         {
-          transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.97)`,
-          opacity: 0.9,
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.985)`,
+          opacity: 0.92,
         },
         {
           transform: "translate3d(0, 0, 0) scale(1)",
@@ -807,8 +842,8 @@ export function ChatPanel({
         },
       ],
       {
-        duration: 580,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        duration: 1150,
+        easing: "cubic-bezier(0.19, 1, 0.22, 1)",
         fill: "both",
       }
     );
@@ -929,10 +964,9 @@ export function ChatPanel({
     return () => window.removeEventListener("keydown", onShortcut, true);
   }, [composerDisabled, voice.supported, voice.listening, voice.toggle]);
 
-  // While dictating: Enter sends, ANY other non-modifier key immediately stops dictation & focuses textarea
+  // While dictating offline: Enter stops & transcribes into composer (pressing Enter again sends); Escape cancels
   useEffect(() => {
     if (!voice.listening) return;
-    const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "OS"]);
     const onWinKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         return; // Handled by global toggle above
@@ -940,33 +974,18 @@ export function ChatPanel({
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        submitQuery();
+        void voice.stop(false);
         return;
       }
-      if (MODIFIERS.has(e.key)) return;
-
-      // Stop dictation cleanly on any other key press and hand control straight to the textarea
-      voice.stop(false);
       if (e.key === "Escape") {
         e.preventDefault();
-      } else if (e.key === "Backspace") {
-        e.preventDefault();
-        setInput((prev) => prev.slice(0, -1));
-      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        setInput((prev) => (prev ? `${prev}${e.key}` : e.key));
+        void voice.stop(true);
+        setTimeout(() => textareaRef.current?.focus(), 20);
       }
-      setTimeout(() => {
-        const el = textareaRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange(el.value.length, el.value.length);
-        }
-      }, 15);
     };
     window.addEventListener("keydown", onWinKey, true);
     return () => window.removeEventListener("keydown", onWinKey, true);
-  }, [voice.listening, voice.stop, submitQuery]);
+  }, [voice.listening, voice.stop]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionQuery !== null && mentionMatches.length > 0) {
@@ -1650,6 +1669,26 @@ export function ChatPanel({
 
                             <button
                               type="button"
+                              onClick={() => void speakMessage(m)}
+                              title={speakingMsgId === m.id ? "Stop speaking" : "Read aloud (offline)"}
+                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
+                                speakingMsgId === m.id
+                                  ? "border-[#949cfe]/65 bg-[#4949fe]/18 text-[#4949fe] dark:text-[#cedffc]"
+                                  : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
+                              }`}
+                            >
+                              {ttsLoadingId === m.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : speakingMsgId === m.id ? (
+                                <Square className="h-3 w-3 fill-current" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" />
+                              )}
+                              {speakingMsgId === m.id ? "Stop" : "Speak"}
+                            </button>
+
+                            <button
+                              type="button"
                               onClick={() => handleAuditDownload(m, idx)}
                               disabled={auditingId === m.id}
                               className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:text-[var(--text-primary)] disabled:opacity-40"
@@ -1855,7 +1894,7 @@ export function ChatPanel({
                   liveTranscript={voice.transcript}
                   liveAudioLevel={voice.audioLevel}
                   placeholder="Tap the key and speak"
-                  listeningLabel="Listening…"
+                  listeningLabel="Listening offline… Press Enter to stop"
                   onLiveButtonPress={voice.toggle}
                 />
               </div>

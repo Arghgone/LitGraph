@@ -194,6 +194,22 @@ export default function LitgraphWorkbench() {
   const [incognito, setIncognito] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [ttsVoice, setTtsVoice] = useState("af_heart");
+  const [sttModel, setSttModel] = useState("auto");
+  const [autoReadReplies, setAutoReadReplies] = useState(false);
+
+  useEffect(() => {
+    try {
+      const v = window.localStorage.getItem("litgraph_tts_voice");
+      const m = window.localStorage.getItem("litgraph_stt_model");
+      const a = window.localStorage.getItem("litgraph_auto_read");
+      if (v) setTtsVoice(v);
+      if (m) setSttModel(m);
+      if (a === "1") setAutoReadReplies(true);
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const [findings, setFindings] = useState<PinnedFinding[]>([]);
   const [indexedFlash, setIndexedFlash] = useState(false);
   const [wsCreateDraft, setWsCreateDraft] = useState("");
@@ -1743,6 +1759,9 @@ export default function LitgraphWorkbench() {
                 incognito={incognito}
                 profileName={profileName}
                 activeWorkspace={activeWorkspace}
+                ttsVoice={ttsVoice}
+                sttModel={sttModel}
+                autoReadReplies={autoReadReplies}
                 onNewChat={handleNewChat}
                 onToggleIncognito={() => setIncognito((v) => !v)}
                 pinnedFindingIds={new Set(findings.map((f) => f.id))}
@@ -1785,9 +1804,9 @@ export default function LitgraphWorkbench() {
                 pdfExpanded
                   ? "absolute inset-0 z-40 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
                   : rightPinned
-                    ? "lg-glass-panel relative flex h-full w-[44%] min-w-[360px] max-w-[740px] shrink-0 flex-col overflow-hidden border-l transition-[width] duration-200"
+                    ? "lg-glass-panel relative flex h-full w-[49%] min-w-[520px] max-w-[860px] shrink-0 flex-col overflow-hidden border-l transition-[width] duration-200"
                     : rightHoverOpen
-                      ? "lg-glass-panel absolute inset-y-0 right-0 z-30 flex h-full w-[44%] min-w-[360px] max-w-[680px] flex-col overflow-hidden border-l transition-[width] duration-200"
+                      ? "lg-glass-panel absolute inset-y-0 right-0 z-30 flex h-full w-[49%] min-w-[520px] max-w-[820px] flex-col overflow-hidden border-l transition-[width] duration-200"
                       : "lg-glass-panel relative flex h-full w-[44px] shrink-0 flex-col items-center gap-2 border-l py-3"
               }
             >
@@ -1827,125 +1846,74 @@ export default function LitgraphWorkbench() {
                   </button>
                 </>
               ) : (
-                <>
-                  {/* Unified Right Panel Header: PDF | Graph Switcher + Expand / Close */}
-                  <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5">
-                    <div className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRightTab("pdf");
-                          setRightPinned(true);
-                          setPdfOpen(true);
-                        }}
-                        className={`flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          rightTab === "pdf"
-                            ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        <FileText className="h-3 w-3" /> PDF
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {rightTab === "pdf" ? (
+                    <PaneErrorBoundary name="PDF Reader">
+                      <PdfInspector
+                        target={pdfTarget}
+                        openTabs={openPdfTabs}
+                        availablePapers={corpus.map((c) => c.paper_id)}
+                        sparkLandedId={sparkLandedId}
+                        expanded={pdfExpanded}
+                        hideHeader
+                        onToggleExpand={() => setPdfExpanded((v) => !v)}
+                        onSwitchToGraph={() => {
                           setRightTab("graph");
                           setRightPinned(true);
                           refreshGraph();
                         }}
-                        className={`flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          rightTab === "graph"
-                            ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        <Network className="h-3 w-3" /> Graph
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRightPinned(true);
-                          setPdfExpanded((v) => !v);
-                        }}
-                        title={pdfExpanded ? "Restore split pane" : "Expand pane"}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                      >
-                        {pdfExpanded ? (
-                          <Minimize2 className="h-3.5 w-3.5" />
-                        ) : (
-                          <Maximize2 className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
+                        onSelectTab={handleSelectPdfTab}
+                        onCloseTab={handleClosePdfTab}
+                        onAskFromSelection={handleAskFromSelection}
+                        onPageChange={(pg) =>
+                          setPdfTarget((prev) => {
+                            if (!prev) return prev;
+                            const next = { ...prev, page: pg };
+                            upsertPdfTab(next);
+                            return next;
+                          })
+                        }
+                        onTargetReady={handleTargetReady}
+                        onClose={() => {
                           setPdfExpanded(false);
                           setRightPinned(false);
                           setRightHoverOpen(false);
                           setPdfOpen(false);
                         }}
-                        title="Collapse right panel"
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Panel Body */}
-                  <div className="min-h-0 flex-1 overflow-hidden">
-                    {rightTab === "pdf" ? (
-                      <PaneErrorBoundary name="PDF Reader">
-                        <PdfInspector
-                          target={pdfTarget}
-                          openTabs={openPdfTabs}
-                          availablePapers={corpus.map((c) => c.paper_id)}
-                          sparkLandedId={sparkLandedId}
-                          expanded={pdfExpanded}
-                          hideHeader
-                          onToggleExpand={() => setPdfExpanded((v) => !v)}
-                          onSelectTab={handleSelectPdfTab}
-                          onCloseTab={handleClosePdfTab}
-                          onAskFromSelection={handleAskFromSelection}
-                          onPageChange={(pg) =>
-                            setPdfTarget((prev) => {
-                              if (!prev) return prev;
-                              const next = { ...prev, page: pg };
-                              upsertPdfTab(next);
-                              return next;
-                            })
-                          }
-                          onTargetReady={handleTargetReady}
-                          onClose={() => {
-                            setPdfExpanded(false);
-                            setRightPinned(false);
-                            setRightHoverOpen(false);
-                            setPdfOpen(false);
-                          }}
-                        />
-                      </PaneErrorBoundary>
-                    ) : (
-                      <PaneErrorBoundary name="Knowledge Graph">
-                        <GraphExplorer
-                          graph={graph}
-                          activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
-                          onRefresh={refreshGraph}
-                          onOpenInReader={(pid) => {
-                            const t: ActivePdfTarget = { paperId: pid, page: 1 };
-                            setPdfTarget(t);
-                            upsertPdfTab(t);
-                            setRightTab("pdf");
-                            setRightPinned(true);
-                            setPdfOpen(true);
-                          }}
-                        />
-                      </PaneErrorBoundary>
-                    )}
-                  </div>
-                </>
+                      />
+                    </PaneErrorBoundary>
+                  ) : (
+                    <PaneErrorBoundary name="Knowledge Graph">
+                      <GraphExplorer
+                        graph={graph}
+                        activeSurvivors={queryTelemetry.rerank?.survivors ?? []}
+                        expanded={pdfExpanded}
+                        onToggleExpand={() => setPdfExpanded((v) => !v)}
+                        onClose={() => {
+                          setPdfExpanded(false);
+                          setRightPinned(false);
+                          setRightHoverOpen(false);
+                          setPdfOpen(false);
+                        }}
+                        hasPdfTabs={openPdfTabs.length > 0}
+                        onSwitchToPdf={() => {
+                          setRightTab("pdf");
+                          setRightPinned(true);
+                          setPdfOpen(true);
+                        }}
+                        onRefresh={refreshGraph}
+                        onOpenInReader={(pid) => {
+                          const t: ActivePdfTarget = { paperId: pid, page: 1 };
+                          setPdfTarget(t);
+                          upsertPdfTab(t);
+                          setRightTab("pdf");
+                          setRightPinned(true);
+                          setPdfOpen(true);
+                        }}
+                      />
+                    </PaneErrorBoundary>
+                  )}
+                </div>
               )}
             </div>
           </main>
@@ -2036,6 +2004,36 @@ export default function LitgraphWorkbench() {
         tuning={tuning}
         setTuning={setTuning}
         onOpenDiagnostics={() => setDrawerOpen(true)}
+        ttsVoice={ttsVoice}
+        onChangeTtsVoice={(v) => {
+          setTtsVoice(v);
+          try {
+            window.localStorage.setItem("litgraph_tts_voice", v);
+          } catch {
+            /* ignore */
+          }
+        }}
+        sttModel={sttModel}
+        onChangeSttModel={(m) => {
+          setSttModel(m);
+          try {
+            window.localStorage.setItem("litgraph_stt_model", m);
+          } catch {
+            /* ignore */
+          }
+        }}
+        autoReadReplies={autoReadReplies}
+        onToggleAutoRead={() =>
+          setAutoReadReplies((prev) => {
+            const next = !prev;
+            try {
+              window.localStorage.setItem("litgraph_auto_read", next ? "1" : "0");
+            } catch {
+              /* ignore */
+            }
+            return next;
+          })
+        }
       />
 
       <ShortcutsModal

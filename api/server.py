@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -37,6 +37,7 @@ from src.indexer import Neo4jIndexer, get_embedder
 from src.ingest import run_ingest_pipeline
 from src.paths import ensure_dirs
 from src.reranker import get_reranker
+from src.voice_engine import synthesize_wav_bytes, transcribe_wav_bytes, voice_status
 from src.workspaces import (
     create_workspace,
     delete_workspace,
@@ -2042,6 +2043,46 @@ def api_delete_export(filename: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Export not found")
     path.unlink()
     return {"ok": True, "deleted": path.name}
+
+
+class VoiceSpeakRequest(BaseModel):
+    text: str
+    voice: str = "af_heart"
+    speed: float = 1.05
+
+
+@app.get("/api/voice/status")
+def api_voice_status() -> dict[str, Any]:
+    return voice_status()
+
+
+@app.post("/api/voice/transcribe")
+async def api_voice_transcribe(
+    audio: UploadFile = File(...),
+    model: str | None = Form(None),
+) -> dict[str, Any]:
+    data = await audio.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty audio upload")
+    try:
+        return await asyncio.to_thread(transcribe_wav_bytes, data, model)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}") from exc
+
+
+@app.post("/api/voice/speak")
+async def api_voice_speak(req: VoiceSpeakRequest):
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="Empty text")
+    try:
+        wav_bytes, tier = await asyncio.to_thread(
+            synthesize_wav_bytes, req.text, req.voice, req.speed
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Synthesis failed: {exc}") from exc
+    return Response(content=wav_bytes, media_type="audio/wav", headers={"X-Voice-Tier": tier})
 
 
 # Optional production static serve if Next.js static export exists at frontend/out

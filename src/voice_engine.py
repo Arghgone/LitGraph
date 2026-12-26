@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+import gc
+import io
+import os
+import re
+import threading
+import time
+import wave
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from src.paths import ROOT
+
+VOICE_DIR = ROOT / "data" / "models" / "voice"
+STT_CACHE_DIR = VOICE_DIR / "stt"
+IDLE_UNLOAD_SEC = 300.0  # Reclaim RAM after 5 min idle
+
+DEFAULT_KOKORO_VOICES = [
+    {"id": "af_heart", "label": "Heart (US Female)", "lang": "en-us"},
+    {"id": "af_bella", "label": "Bella (US Female)", "lang": "en-us"},
+    {"id": "am_michael", "label": "Michael (US Male)", "lang": "en-us"},
+    {"id": "am_adam", "label": "Adam (US Male)", "lang": "en-us"},
+    {"id": "bf_emma", "label": "Emma (UK Female)", "lang": "en-gb"},
+    {"id": "bm_george", "label": "George (UK Male)", "lang": "en-gb"},
+]
+
+_lock = threading.RLock()
+_stt_model: Any = None
+_stt_model_name: str | None = None
+_stt_last_used: float = 0.0
+
+_tts_model: Any = None
+_tts_model_file: str | None = None
+_tts_last_used: float = 0.0
+
+
+def available_ram_gb() -> float:
+    """Return available system RAM in GB without touching GPU VRAM."""
+    try:
+        import psutil  # type: ignore
+
+        return psutil.virtual_memory().available / (1024.0**3)
+    except Exception:
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return stat.ullAvailPhys / (1024.0**3)
+        except Exception:
+            pass
+    return 4.0
+
+
+def select_stt_tier(override: str | None = None) -> str:
+    """Memory-aware faster-whisper CPU int8 tier selection."""
+    if override and override in {"tiny.en", "base.en", "small.en"}:
+        return override
+    env_override = os.getenv("LITGRAPH_STT_MODEL", "").strip()
+    if env_override in {"tiny.en", "base.en", "small.en"}:
+        return env_override
+
+    avail = available_ram_gb()
+    # Prefer locally cached tiers first if offline and tight on RAM
+    if avail >= 4.5:
+        return "small.en" if _is_stt_cached("small.en") or not _is_stt_cached("base.en") else "base.en"
+    if avail >= 2.2:
+        return "base.en"
+    return "tiny.en"
+
+
+def _is_stt_cached(tier: str) -> bool:
+    if not STT_CACHE_DIR.exists():
+        return False
+    slug = f"faster-whisper-{tier}"
+    return any(slug in p.name for p in STT_CACHE_DIR.iterdir())
+
+
+def _select_kokoro_files() -> tuple[Path | None, Path | None, str]:
+    """Memory-aware Kokoro ONNX precision selection (fp16 -> int8 -> fp32)."""
+    voices = VOICE_DIR / "voices-v1.0.bin"
+    if not voices.exists():
+        return None, None, "missing_voices"
+
+    fp16 = VOICE_DIR / "kokoro-v1.0.fp16.onnx"
+    int8 = VOICE_DIR / "kokoro-v1.0.int8.onnx"
+    fp32 = VOICE_DIR / "kokoro-v1.0.onnx"
+
+    avail = available_ram_gb()
+    if avail >= 2.8:
+        candidates = [(fp16, "fp16"), (fp32, "fp32"), (int8, "int8")]
+    else:
+        candidates = [(int8, "int8"), (fp16, "fp16"), (fp32, "fp32")]
+
+    for path, tier in candidates:
+        if path.exists():
+            return path, voices, tier
+    return None, voices, "missing_model"
+
+
+def _maybe_evict_idle() -> None:
+    global _stt_model, _stt_model_name, _tts_model, _tts_model_file
+    now = time.monotonic()
+    evicted = False
+    if _stt_model is not None and (now - _stt_last_used) > IDLE_UNLOAD_SEC:
+        _stt_model = None
+        _stt_model_name = None
+        evicted = True
+    if _tts_model is not None and (now - _tts_last_used) > IDLE_UNLOAD_SEC:
+        _tts_model = None
+        _tts_model_file = None
+        evicted = True
+    if evicted:
+        gc.collect()
+
+
+def unload_voice_models() -> None:
+    """Explicitly release STT & TTS RAM (e.g., before heavy ingest)."""
+    global _stt_model, _stt_model_name, _tts_model, _tts_model_file
+    with _lock:
+        _stt_model = None
+        _stt_model_name = None
+        _tts_model = None
+        _tts_model_file = None
+        gc.collect()
+
+
+def voice_status() -> dict[str, Any]:
+    with _lock:
+        _maybe_evict_idle()
+        stt_installed = False
+        try:
+            import faster_whisper  # noqa: F401
+
+            stt_installed = True
+        except Exception:
+            pass
+
+        tts_installed = False
+        try:
+            import kokoro_onnx  # noqa: F401
+
+            tts_installed = True
+        except Exception:
+            pass
+
+        model_path, voices_path, tts_tier = _select_kokoro_files()
+        avail = round(available_ram_gb(), 2)
+        return {
+            "available_ram_gb": avail,
+            "stt_ready": stt_installed,
+            "stt_tier": select_stt_tier(),
+            "stt_loaded": _stt_model_name,
+            "tts_ready": bool(tts_installed and model_path is not None and voices_path is not None),
+            "tts_tier": tts_tier if model_path else "browser_fallback",
+            "tts_loaded": _tts_model_file,
+            "voices": DEFAULT_KOKORO_VOICES,
+        }
+
+
+def _decode_pcm_wav_16k(wav_bytes: bytes) -> np.ndarray:
+    """Decode standard 16-bit PCM WAV bytes into float32 mono array (no ffmpeg needed)."""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        rate = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+
+    if sampwidth != 2:
+        raise ValueError(f"Expected 16-bit PCM WAV, got {sampwidth * 8}-bit")
+
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+
+    if rate != 16000 and len(audio) > 0:
+        # Linear resample fallback to 16 kHz
+        target_len = max(1, int(round(len(audio) * 16000.0 / rate)))
+        x_old = np.linspace(0.0, 1.0, num=len(audio), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
+        audio = np.interp(x_new, x_old, audio).astype(np.float32)
+    return audio
+
+
+def transcribe_wav_bytes(wav_bytes: bytes, model_override: str | None = None) -> dict[str, Any]:
+    """Run 100% offline faster-whisper CPU int8 transcription on 16kHz PCM WAV."""
+    global _stt_model, _stt_model_name, _stt_last_used
+
+    t0 = time.perf_counter()
+    audio = _decode_pcm_wav_16k(wav_bytes)
+    if len(audio) < 1600:  # < 0.1s
+        return {"text": "", "model": _stt_model_name or "none", "elapsed_ms": 0}
+
+    with _lock:
+        _maybe_evict_idle()
+        from faster_whisper import WhisperModel  # type: ignore
+
+        tier = select_stt_tier(model_override)
+        STT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if _stt_model is None or _stt_model_name != tier:
+            _stt_model = None
+            gc.collect()
+            threads = max(2, min(6, (os.cpu_count() or 4) // 2))
+            try:
+                _stt_model = WhisperModel(
+                    tier,
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=threads,
+                    download_root=str(STT_CACHE_DIR),
+                    local_files_only=_is_stt_cached(tier),
+                )
+            except Exception:
+                _stt_model = WhisperModel(
+                    tier,
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=threads,
+                    download_root=str(STT_CACHE_DIR),
+                )
+            _stt_model_name = tier
+
+        _stt_last_used = time.monotonic()
+        segments, _info = _stt_model.transcribe(
+            audio,
+            language="en",
+            beam_size=1,
+            best_of=1,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 350},
+            condition_on_previous_text=False,
+        )
+        text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+        _stt_last_used = time.monotonic()
+
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    return {"text": text, "model": tier, "elapsed_ms": elapsed_ms}
+
+
+def clean_text_for_speech(text: str) -> str:
+    """Strip citations, markdown syntax, code blocks, and LaTeX noise for natural TTS."""
+    s = text or ""
+    s = re.sub(r"```[\s\S]*?```", " code block omitted. ", s)
+    s = re.sub(r"\$\$[\s\S]*?\$\$", " equation. ", s)
+    s = re.sub(r"\$[^$\n]+\$", " formula ", s)
+    s = re.sub(r"\[[^\]]*\.pdf[^\]]*\]", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\[(\d+)\]", "", s)
+    s = re.sub(r"https?://\S+", "", s)
+    s = re.sub(r"[#*_`~>|]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:1800]
+
+
+def _encode_wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
+    arr = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
+    pcm = (arr * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def synthesize_wav_bytes(text: str, voice: str = "af_heart", speed: float = 1.05) -> tuple[bytes, str]:
+    """Run 100% offline Kokoro ONNX TTS on CPU and return (wav_bytes, tier)."""
+    global _tts_model, _tts_model_file, _tts_last_used
+
+    cleaned = clean_text_for_speech(text)
+    if not cleaned:
+        raise ValueError("Empty text after cleaning")
+
+    lang = "en-gb" if voice.startswith("b") else "en-us"
+    speed = max(0.7, min(1.5, float(speed)))
+
+    with _lock:
+        _maybe_evict_idle()
+        model_path, voices_path, tier = _select_kokoro_files()
+        if model_path is None or voices_path is None:
+            raise RuntimeError("Kokoro ONNX model files not found in data/models/voice/")
+
+        from kokoro_onnx import Kokoro  # type: ignore
+
+        if _tts_model is None or _tts_model_file != model_path.name:
+            _tts_model = None
+            gc.collect()
+            os.environ["ONNX_PROVIDER"] = "CPUExecutionProvider"
+            _tts_model = Kokoro(str(model_path), str(voices_path))
+            _tts_model_file = model_path.name
+
+        _tts_last_used = time.monotonic()
+        samples, sample_rate = _tts_model.create(cleaned, voice=voice, speed=speed, lang=lang)
+        _tts_last_used = time.monotonic()
+
+    return _encode_wav_bytes(samples, sample_rate), tier

@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
   Download,
+  Mic,
   Moon,
   Sliders,
   Sun,
@@ -13,7 +14,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import type { StatusResponse } from "@/lib/api";
+import { getVoiceStatus, type StatusResponse, type VoiceStatus } from "@/lib/api";
 import type { RetrievalTuning } from "@/components/sidebar";
 
 export interface SettingsDrawerProps {
@@ -30,6 +31,12 @@ export interface SettingsDrawerProps {
   tuning: RetrievalTuning;
   setTuning: React.Dispatch<React.SetStateAction<RetrievalTuning>>;
   onOpenDiagnostics: () => void;
+  ttsVoice?: string;
+  onChangeTtsVoice?: (v: string) => void;
+  sttModel?: string;
+  onChangeSttModel?: (m: string) => void;
+  autoReadReplies?: boolean;
+  onToggleAutoRead?: () => void;
 }
 
 export function SettingsDrawer({
@@ -46,12 +53,20 @@ export function SettingsDrawer({
   tuning,
   setTuning,
   onOpenDiagnostics,
+  ttsVoice = "af_heart",
+  onChangeTtsVoice,
+  sttModel = "auto",
+  onChangeSttModel,
+  autoReadReplies = false,
+  onToggleAutoRead,
 }: SettingsDrawerProps) {
   const [isDark, setIsDark] = React.useState(true);
+  const [voiceStatus, setVoiceStatus] = React.useState<VoiceStatus | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setIsDark(document.documentElement.classList.contains("dark"));
+    getVoiceStatus().then(setVoiceStatus).catch(() => setVoiceStatus(null));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -205,6 +220,73 @@ export function SettingsDrawer({
                 >
                   {muted ? "Off" : "On"}
                 </button>
+              </div>
+
+              {/* Voice (100% Offline) */}
+              <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5">
+                <div className="flex items-center justify-between font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                  <span className="flex items-center gap-2">
+                    <Mic className="h-3.5 w-3.5 text-[#949cfe]" />
+                    Voice (100% Offline)
+                  </span>
+                  <span className="text-[10px]">
+                    {voiceStatus
+                      ? `STT ${voiceStatus.stt_tier} · TTS ${voiceStatus.tts_tier}`
+                      : "Checking…"}
+                  </span>
+                </div>
+
+                {onChangeTtsVoice && (
+                  <label className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-[var(--text-secondary)]">TTS Voice</span>
+                    <select
+                      value={ttsVoice}
+                      onChange={(e) => onChangeTtsVoice(e.target.value)}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+                    >
+                      {(voiceStatus?.voices ?? [
+                        { id: "af_heart", label: "Heart (US Female)" },
+                        { id: "af_bella", label: "Bella (US Female)" },
+                        { id: "am_michael", label: "Michael (US Male)" },
+                        { id: "am_adam", label: "Adam (US Male)" },
+                        { id: "bf_emma", label: "Emma (UK Female)" },
+                        { id: "bm_george", label: "George (UK Male)" },
+                      ]).map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {onChangeSttModel && (
+                  <label className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-[var(--text-secondary)]">STT Tier</span>
+                    <select
+                      value={sttModel}
+                      onChange={(e) => onChangeSttModel(e.target.value)}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+                    >
+                      <option value="auto">Auto (Memory-Aware)</option>
+                      <option value="tiny.en">tiny.en (Fastest)</option>
+                      <option value="base.en">base.en (Balanced)</option>
+                      <option value="small.en">small.en (Best)</option>
+                    </select>
+                  </label>
+                )}
+
+                {onToggleAutoRead && (
+                  <label className="flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
+                    <span>Auto-read replies</span>
+                    <input
+                      type="checkbox"
+                      checked={autoReadReplies}
+                      onChange={onToggleAutoRead}
+                      className="accent-[#4949fe]"
+                    />
+                  </label>
+                )}
               </div>
 
               {/* LLM & Retrieval Tuning */}
