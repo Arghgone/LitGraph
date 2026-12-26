@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  FileDown,
   FileText,
   FolderKanban,
   Loader2,
@@ -20,7 +21,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Sidebar as AceternitySidebar, SidebarBody } from "@/components/ui/sidebar";
-import type { CorpusItem, StatusResponse, WorkspaceInfo } from "@/lib/api";
+import type { ChatExportItem, CorpusItem, StatusResponse, WorkspaceInfo } from "@/lib/api";
 import type { SavedChatThread } from "@/lib/chat-store";
 
 export interface RetrievalTuning {
@@ -48,6 +49,9 @@ export interface LitgraphSidebarProps {
   onStageFiles?: (files: File[]) => void;
   onOpenPaper: (paperId: string) => void;
   onDeletePaper: (paperId: string) => void;
+  chatExports?: ChatExportItem[];
+  onOpenExport?: (item: ChatExportItem) => void;
+  onDeleteExport?: (filename: string) => void;
   clearingCorpus?: boolean;
   onClearCorpus: () => void;
   onNewChat: () => void;
@@ -77,6 +81,9 @@ export function LitgraphSidebar({
   activePaperId,
   onOpenPaper,
   onDeletePaper,
+  chatExports = [],
+  onOpenExport,
+  onDeleteExport,
   clearingCorpus = false,
   onClearCorpus,
   onNewChat,
@@ -104,6 +111,7 @@ export function LitgraphSidebar({
   const [renameDraft, setRenameDraft] = useState("");
   const [threadsOpen, setThreadsOpen] = useState(true);
   const [corpusOpen, setCorpusOpen] = useState(true);
+  const [exportsOpen, setExportsOpen] = useState(true);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -466,6 +474,66 @@ export function LitgraphSidebar({
                               <Download className="h-2.5 w-2.5" /> .bib
                             </button>
                           </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Collapsible Exported PDFs Accordion */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setExportsOpen((v) => !v)}
+                      className="flex w-full cursor-pointer items-center justify-between px-1.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <FileDown className="h-3 w-3 text-[#949cfe]" />
+                        Exported PDFs ({chatExports.length})
+                      </span>
+                      {exportsOpen ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                    </button>
+
+                    {exportsOpen && (
+                      <div className="mt-1 space-y-0.5">
+                        {chatExports.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
+                            No exported chats yet
+                          </div>
+                        ) : (
+                          chatExports.map((item) => (
+                            <div
+                              key={item.filename}
+                              onClick={() => onOpenExport?.(item)}
+                              className="group flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
+                              title={`Open ${item.filename}`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                                  {item.title}
+                                </div>
+                                <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                  {Math.max(1, Math.round(item.size_bytes / 1024))} KB
+                                </div>
+                              </div>
+                              {onDeleteExport && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteExport(item.filename);
+                                  }}
+                                  title={`Delete ${item.filename}`}
+                                  className="cursor-pointer text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-primary)] group-hover:opacity-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ))
                         )}
                       </div>
                     )}

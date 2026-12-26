@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
   Sliders,
+  User,
   Volume2,
   VolumeX,
   X,
@@ -15,6 +16,8 @@ import type { RetrievalTuning } from "@/components/sidebar";
 export interface SettingsDrawerProps {
   open: boolean;
   onClose: () => void;
+  profileName?: string;
+  onSaveProfileName?: (name: string) => void;
   muted: boolean;
   onToggleMute: () => void;
   status: StatusResponse | null;
@@ -26,6 +29,8 @@ export interface SettingsDrawerProps {
 export function SettingsDrawer({
   open,
   onClose,
+  profileName = "",
+  onSaveProfileName,
   muted,
   onToggleMute,
   status,
@@ -88,6 +93,23 @@ export function SettingsDrawer({
             </div>
 
             <div className="max-h-[75vh] space-y-5 overflow-y-auto px-5 py-4">
+              {/* Profile Name */}
+              {onSaveProfileName && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-3">
+                  <label className="mb-1.5 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <User className="h-3.5 w-3.5 text-[#949cfe]" />
+                    <span>Profile Name</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={profileName}
+                    onChange={(e) => onSaveProfileName(e.target.value)}
+                    placeholder="What should LitGraph call you?"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[#949cfe]/60"
+                  />
+                </div>
+              )}
+
               {/* Sound Effects */}
               <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-3">
                 <div className="flex items-center gap-2.5">

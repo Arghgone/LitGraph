@@ -1618,6 +1618,308 @@ def api_export_audit(req: ExportAuditRequest) -> dict[str, Any]:
     return build_citation_audit(req.query, req.answer, req.records, fmt=req.format)
 
 
+# ---------------------------------------------------------------------------
+# Chat Export to PDF (workspace-scoped chat_exports/ outside raw_pdfs/)
+# ---------------------------------------------------------------------------
+class ChatExportPdfRequest(BaseModel):
+    title: str = Field(default="LitGraph Conversation")
+    messages: list[dict[str, str]] = Field(default_factory=list)
+
+
+def _get_chat_exports_dir() -> Path:
+    ws_root = get_workspace_paths()["root"]
+    out_dir = ws_root / "chat_exports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir
+
+
+def _safe_export_path(filename: str) -> Path:
+    base = _get_chat_exports_dir().resolve()
+    name = Path(filename).name
+    if not name.lower().endswith(".pdf") or name != filename:
+        raise HTTPException(status_code=400, detail="Invalid export filename")
+    candidate = (base / name).resolve()
+    if candidate.parent != base:
+        raise HTTPException(status_code=400, detail="Invalid export path")
+    return candidate
+
+
+def _pdf_escape_latin1(text: str) -> str:
+    safe = (
+        text.replace("\u2014", "--")
+        .replace("\u2013", "-")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2026", "...")
+        .replace("\u00a0", " ")
+    )
+    safe = safe.encode("latin-1", "replace").decode("latin-1")
+    return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _wrap_text_lines(text: str, max_chars: int = 86) -> list[str]:
+    import textwrap
+
+    lines: list[str] = []
+    for raw_para in (text or "").replace("\r\n", "\n").split("\n"):
+        if not raw_para.strip():
+            lines.append("")
+            continue
+        wrapped = textwrap.wrap(
+            raw_para,
+            width=max_chars,
+            break_long_words=True,
+            break_on_hyphens=False,
+        )
+        lines.extend(wrapped or [""])
+    return lines
+
+
+def _build_pure_python_pdf(
+    title: str,
+    workspace_name: str,
+    timestamp_str: str,
+    messages: list[dict[str, str]],
+) -> bytes:
+    """Zero-dependency pure-Python PDF 1.4 writer (A4, Helvetica, paginated)."""
+    page_w, page_h = 595, 842
+    margin_x = 50
+    top_y = page_h - 56
+    bottom_y = 54
+
+    pages_ops: list[list[str]] = [[]]
+    y = top_y
+
+    def new_page() -> None:
+        nonlocal y
+        pages_ops.append([])
+        y = top_y
+
+    def ensure_space(needed: float) -> None:
+        if y - needed < bottom_y:
+            new_page()
+
+    def draw_text(x: float, ty: float, txt: str, size: int = 10, bold: bool = False, gray: float = 0.08) -> None:
+        font = "/F2" if bold else "/F1"
+        esc = _pdf_escape_latin1(txt)
+        pages_ops[-1].append(
+            f"BT {font} {size} Tf {gray:.2f} g {x:.1f} {ty:.1f} Td ({esc}) Tj ET"
+        )
+
+    # Header
+    draw_text(margin_x, y, title[:90] or "LitGraph Conversation", size=16, bold=True, gray=0.05)
+    y -= 20
+    draw_text(margin_x, y, f"Workspace: {workspace_name}   |   Exported: {timestamp_str}", size=9, gray=0.40)
+    y -= 14
+    pages_ops[-1].append(f"0.75 G 0.6 w {margin_x} {y:.1f} m {page_w - margin_x} {y:.1f} l S")
+    y -= 22
+
+    for msg in messages:
+        role = str(msg.get("role") or "assistant").strip().lower()
+        label = "YOU" if role == "user" else "LITGRAPH"
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            continue
+
+        ensure_space(40)
+        draw_text(margin_x, y, label, size=9, bold=True, gray=0.22 if role == "user" else 0.15)
+        y -= 15
+
+        for line in _wrap_text_lines(content, max_chars=88):
+            ensure_space(16)
+            if line:
+                draw_text(margin_x, y, line, size=10, bold=False, gray=0.10)
+            y -= 14
+
+        y -= 10
+        pages_ops[-1].append(f"0.88 G 0.4 w {margin_x} {y:.1f} m {page_w - margin_x} {y:.1f} l S")
+        y -= 16
+
+    total_pages = len(pages_ops)
+    for idx, ops in enumerate(pages_ops, start=1):
+        footer = f"Page {idx} of {total_pages}  -  LitGraph"
+        esc = _pdf_escape_latin1(footer)
+        ops.append(f"BT /F1 8 Tf 0.45 g {margin_x} 28 Td ({esc}) Tj ET")
+
+    # Assemble PDF objects
+    objects: list[bytes] = []
+
+    def add_obj(body: bytes) -> int:
+        objects.append(body)
+        return len(objects)
+
+    catalog_id = add_obj(b"")  # placeholder 1
+    pages_id = add_obj(b"")    # placeholder 2
+    font_reg_id = add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    font_bold_id = add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+
+    page_ids: list[int] = []
+    for ops in pages_ops:
+        stream_data = ("\n".join(ops) + "\n").encode("latin-1", "replace")
+        content_id = add_obj(
+            f"<< /Length {len(stream_data)} >>\nstream\n".encode("ascii")
+            + stream_data
+            + b"endstream"
+        )
+        pid = add_obj(
+            f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {page_w} {page_h}] "
+            f"/Resources << /Font << /F1 {font_reg_id} 0 R /F2 {font_bold_id} 0 R >> >> "
+            f"/Contents {content_id} 0 R >>".encode("ascii")
+        )
+        page_ids.append(pid)
+
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects[catalog_id - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode("ascii")
+    objects[pages_id - 1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode("ascii")
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: list[int] = [0]
+    for i, obj in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out.extend(f"{i} 0 obj\n".encode("ascii"))
+        out.extend(obj)
+        out.extend(b"\nendobj\n")
+
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+
+    out.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root {catalog_id} 0 R >>\n"
+        f"startxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(out)
+
+
+def _render_chat_pdf_bytes(title: str, workspace_name: str, messages: list[dict[str, str]]) -> bytes:
+    from datetime import datetime
+
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open()
+        page_w, page_h = 595.0, 842.0
+        margin = 48.0
+        y = 56.0
+        page = doc.new_page(width=page_w, height=page_h)
+
+        page.insert_text((margin, y), (title or "LitGraph Conversation")[:90], fontsize=16, fontname="helv", color=(0.06, 0.06, 0.12))
+        y += 20
+        page.insert_text((margin, y), f"Workspace: {workspace_name}  |  Exported: {ts}", fontsize=9, fontname="helv", color=(0.42, 0.42, 0.50))
+        y += 12
+        page.draw_line((margin, y), (page_w - margin, y), color=(0.75, 0.75, 0.82), width=0.6)
+        y += 22
+
+        for msg in messages:
+            role = str(msg.get("role") or "assistant").strip().lower()
+            label = "YOU" if role == "user" else "LITGRAPH"
+            content = str(msg.get("content") or "").strip()
+            if not content:
+                continue
+
+            if y > page_h - 90:
+                page = doc.new_page(width=page_w, height=page_h)
+                y = 56.0
+
+            page.insert_text((margin, y), label, fontsize=9, fontname="hebo", color=(0.24, 0.24, 0.65) if role == "assistant" else (0.15, 0.15, 0.20))
+            y += 15
+
+            for line in _wrap_text_lines(content, max_chars=88):
+                if y > page_h - 56:
+                    page = doc.new_page(width=page_w, height=page_h)
+                    y = 56.0
+                if line:
+                    page.insert_text((margin, y), line, fontsize=10, fontname="helv", color=(0.10, 0.10, 0.14))
+                y += 14
+
+            y += 8
+            page.draw_line((margin, y), (page_w - margin, y), color=(0.88, 0.88, 0.92), width=0.4)
+            y += 16
+
+        total = len(doc)
+        for i in range(total):
+            doc[i].insert_text((margin, page_h - 28), f"Page {i + 1} of {total}  ·  LitGraph", fontsize=8, fontname="helv", color=(0.48, 0.48, 0.55))
+
+        pdf_bytes = doc.tobytes()
+        doc.close()
+        return pdf_bytes
+    except Exception:
+        return _build_pure_python_pdf(title, workspace_name, ts, messages)
+
+
+@app.post("/api/chat/export-pdf")
+def api_export_chat_pdf(req: ChatExportPdfRequest) -> dict[str, Any]:
+    from datetime import datetime
+
+    title = (req.title or "LitGraph Conversation").strip()
+    slug = re.sub(r"[^a-z0-9_-]+", "_", title.lower()).strip("_")[:48] or "chat"
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"{slug}_{stamp}.pdf"
+    ws_id = get_active_workspace()
+    ws_name = ws_id
+    for ws in list_workspaces():
+        if ws.get("id") == ws_id:
+            ws_name = str(ws.get("name") or ws_id)
+            break
+
+    pdf_bytes = _render_chat_pdf_bytes(title, ws_name, req.messages)
+    out_path = _get_chat_exports_dir() / filename
+    out_path.write_bytes(pdf_bytes)
+    st = out_path.stat()
+    return {
+        "filename": filename,
+        "title": title,
+        "size_bytes": st.st_size,
+        "created_at": st.st_mtime,
+        "url": f"/api/exports/{filename}",
+    }
+
+
+@app.get("/api/exports")
+def api_list_exports() -> dict[str, Any]:
+    exp_dir = _get_chat_exports_dir()
+    items: list[dict[str, Any]] = []
+    for p in exp_dir.glob("*.pdf"):
+        try:
+            st = p.stat()
+            stem = re.sub(r"_\d{8}_\d{6}$", "", p.stem).replace("_", " ").strip() or p.stem
+            items.append(
+                {
+                    "filename": p.name,
+                    "title": stem,
+                    "size_bytes": st.st_size,
+                    "created_at": st.st_mtime,
+                    "url": f"/api/exports/{p.name}",
+                }
+            )
+        except OSError:
+            continue
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    return {"exports": items}
+
+
+@app.get("/api/exports/{filename}")
+def api_serve_export(filename: str):
+    path = _safe_export_path(filename)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Export not found")
+    return FileResponse(str(path), media_type="application/pdf", filename=path.name)
+
+
+@app.delete("/api/exports/{filename}")
+def api_delete_export(filename: str) -> dict[str, Any]:
+    path = _safe_export_path(filename)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Export not found")
+    path.unlink()
+    return {"ok": True, "deleted": path.name}
+
+
 # Optional production static serve if Next.js static export exists at frontend/out
 FRONTEND_OUT = ROOT / "frontend" / "out"
 if FRONTEND_OUT.exists():

@@ -82,4 +82,5 @@ export interface ActivePdfTarget {
   snippet?: string;
   spotlightTriggerId?: number;
   locateDone?: boolean;
+  pdfUrlOverride?: string;
 }

@@ -26,15 +26,19 @@ import {
 import {
   clearCorpus,
   createWorkspace,
+  deleteChatExport,
   deletePaper,
   deleteWorkspace,
   exportBibtex,
+  exportChatPdf,
   exportMatrix,
+  exportPdfUrl,
   getCorpus,
   getFollowups,
   getGraph,
   getHealth,
   getStatus,
+  listChatExports,
   listWorkspaces,
   locatePdfSnippet,
   startLlm,
@@ -43,6 +47,7 @@ import {
   streamIngest,
   switchWorkspace,
   syncCache,
+  type ChatExportItem,
   type ChatTelemetryEvent,
   type CorpusItem,
   type EvidenceRecord,
@@ -61,6 +66,7 @@ import {
   upsertWorkspaceThread,
   type SavedChatThread,
 } from "@/lib/chat-store";
+import { loadUserProfile, saveUserProfile } from "@/lib/profile-store";
 import type {
   ActivePdfTarget,
   ChatMessage,
@@ -74,6 +80,7 @@ import { OnyxLitgraphPreloader, type PreloaderPhase } from "@/components/onyx-li
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
 import { SettingsDrawer } from "@/components/settings-drawer";
+import { WorkspacesHome } from "@/components/workspaces-home";
 import { StagedFigurineShelf } from "@/components/staged-figurine-shelf";
 import { ChatPanel } from "@/components/chat-panel";
 import { PdfInspector } from "@/components/pdf-inspector";
@@ -109,6 +116,8 @@ export default function LitgraphWorkbench() {
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState("default");
   const [corpus, setCorpus] = useState<CorpusItem[]>([]);
+  const [chatExports, setChatExports] = useState<ChatExportItem[]>([]);
+  const [profileName, setProfileName] = useState("");
   const [graph, setGraph] = useState<GraphResponse | null>(null);
 
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
@@ -118,7 +127,7 @@ export default function LitgraphWorkbench() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [balloonStageActive, setBalloonStageActive] = useState(false);
-  const [viewMode, setViewMode] = useState<"home" | "chat">("chat");
+  const [viewMode, setViewMode] = useState<"home" | "chat">("home");
   const [incognito, setIncognito] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -167,6 +176,12 @@ export default function LitgraphWorkbench() {
 
   useEffect(() => {
     setMuted(soundFX.isMuted());
+    setProfileName(loadUserProfile().displayName);
+  }, []);
+
+  const handleSaveProfileName = useCallback((name: string) => {
+    const saved = saveUserProfile({ displayName: name });
+    setProfileName(saved.displayName);
   }, []);
 
   const toggleMute = () => {
@@ -189,10 +204,11 @@ export default function LitgraphWorkbench() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [st, corp, wsRes] = await Promise.all([
+      const [st, corp, wsRes, expRes] = await Promise.all([
         getStatus(),
         getCorpus(),
         listWorkspaces().catch(() => null),
+        listChatExports().catch(() => null),
       ]);
       setStatus(st);
       setStatusLoaded(true);
@@ -210,6 +226,9 @@ export default function LitgraphWorkbench() {
       if (wsRes) {
         setWorkspaces(wsRes.workspaces ?? []);
         setActiveWorkspace(wsRes.active || "default");
+      }
+      if (expRes) {
+        setChatExports(expRes.exports ?? []);
       }
       setBootProgress(1);
     } catch {
@@ -934,6 +953,64 @@ export default function LitgraphWorkbench() {
     }
   };
 
+  const handleDownloadChatPdf = useCallback(async () => {
+    if (messages.length === 0) {
+      setNoticeBanner("No messages in this conversation to export.");
+      setTimeout(() => setNoticeBanner(null), 2400);
+      return;
+    }
+    const activeTitle =
+      threads.find((t) => t.id === activeThreadId)?.title ?? makeThreadTitle(messages);
+    try {
+      setNoticeBanner("Generating PDF export…");
+      const item = await exportChatPdf(
+        activeTitle,
+        messages.map((m) => ({ role: m.role, content: m.content }))
+      );
+      const expRes = await listChatExports().catch(() => null);
+      if (expRes) setChatExports(expRes.exports ?? []);
+      const a = document.createElement("a");
+      a.href = exportPdfUrl(item.filename);
+      a.download = item.filename;
+      a.click();
+      setNoticeBanner(`Saved & downloaded ${item.filename}`);
+      setTimeout(() => setNoticeBanner(null), 3200);
+    } catch {
+      setNoticeBanner("Could not export chat as PDF.");
+      setTimeout(() => setNoticeBanner(null), 2800);
+    }
+  }, [messages, threads, activeThreadId]);
+
+  const handleOpenExport = useCallback(
+    (item: ChatExportItem) => {
+      const target: ActivePdfTarget = {
+        paperId: item.filename,
+        page: 1,
+        pdfUrlOverride: exportPdfUrl(item.filename),
+      };
+      setViewMode("chat");
+      setPdfTarget(target);
+      upsertPdfTab(target);
+      setRightTab("pdf");
+      setRightPinned(true);
+      setPdfOpen(true);
+    },
+    [upsertPdfTab]
+  );
+
+  const handleDeleteExport = useCallback(
+    async (filename: string) => {
+      try {
+        await deleteChatExport(filename);
+        setChatExports((prev) => prev.filter((e) => e.filename !== filename));
+        handleClosePdfTab(filename);
+      } catch {
+        /* ignore */
+      }
+    },
+    [handleClosePdfTab]
+  );
+
   const handleToggleLlm = async () => {
     try {
       if (status?.llm_online) await stopLlm();
@@ -1129,8 +1206,7 @@ export default function LitgraphWorkbench() {
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
-                          setNoticeBanner("Download as PDF is coming in the next update.");
-                          setTimeout(() => setNoticeBanner(null), 2600);
+                          handleDownloadChatPdf();
                         }}
                         className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                       >
@@ -1158,6 +1234,27 @@ export default function LitgraphWorkbench() {
       </header>
 
       {/* Main Spatial Workbench */}
+      {viewMode === "home" ? (
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <WorkspacesHome
+            workspaces={workspaces}
+            activeWorkspace={activeWorkspace}
+            profileName={profileName}
+            onSaveProfileName={handleSaveProfileName}
+            onSelectWorkspace={async (wsId) => {
+              if (wsId !== activeWorkspace) {
+                await handleSwitchWorkspace(wsId);
+              }
+              setViewMode("chat");
+            }}
+            onCreateWorkspace={async (name) => {
+              await handleCreateWorkspace(name);
+              setViewMode("chat");
+            }}
+            onDeleteWorkspace={handleDeleteWorkspace}
+          />
+        </div>
+      ) : (
       <div
         className={`relative flex min-h-0 flex-1 ${
           balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"
@@ -1169,6 +1266,9 @@ export default function LitgraphWorkbench() {
           pinned={sidebarPinned}
           setPinned={setSidebarPinned}
           corpus={corpus}
+          chatExports={chatExports}
+          onOpenExport={handleOpenExport}
+          onDeleteExport={handleDeleteExport}
           stagedCount={stagedFiles.length}
           workspaces={workspaces}
           activeWorkspace={activeWorkspace}
@@ -1289,6 +1389,7 @@ export default function LitgraphWorkbench() {
               onWakeLlm={handleWakeLlm}
               hideEmptyState={balloonStageActive || ingestTelemetry.active}
               incognito={incognito}
+              profileName={profileName}
               onStageFiles={stageIncomingFiles}
               onSend={handleSend}
               onStop={() => chatAbortRef.current?.abort()}
@@ -1492,6 +1593,7 @@ export default function LitgraphWorkbench() {
           </main>
         </div>
       </div>
+      )}
 
       {/* Full-Window Drag-and-Drop Overlay */}
       <AnimatePresence>
@@ -1573,6 +1675,8 @@ export default function LitgraphWorkbench() {
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        profileName={profileName}
+        onSaveProfileName={handleSaveProfileName}
         muted={muted}
         onToggleMute={toggleMute}
         status={status}

@@ -308,6 +308,39 @@ export function exportAudit(payload: ExportAuditPayload): Promise<ExportAuditRes
   });
 }
 
+export interface ChatExportItem {
+  filename: string;
+  title: string;
+  size_bytes: number;
+  created_at: number;
+  url: string;
+}
+
+export function exportChatPdf(
+  title: string,
+  messages: Array<{ role: string; content: string }>
+): Promise<ChatExportItem> {
+  return fetchJson<ChatExportItem>("/api/chat/export-pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, messages }),
+  });
+}
+
+export function listChatExports(): Promise<{ exports: ChatExportItem[] }> {
+  return fetchJson<{ exports: ChatExportItem[] }>("/api/exports");
+}
+
+export function exportPdfUrl(filename: string): string {
+  return `${getApiBase()}/api/exports/${encodeURIComponent(filename)}`;
+}
+
+export function deleteChatExport(filename: string): Promise<{ ok: boolean; deleted: string }> {
+  return fetchJson(`/api/exports/${encodeURIComponent(filename)}`, {
+    method: "DELETE",
+  });
+}
+
 export function getFollowups(req: {
   query: string;
   answer: string;

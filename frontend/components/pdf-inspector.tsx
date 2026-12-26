@@ -204,6 +204,7 @@ export function PdfInspector({
   const [snapInstant, setSnapInstant] = useState(false);
 
   const paperId = target?.paperId ?? null;
+  const pdfUrlOverride = target?.pdfUrlOverride;
   const page = target?.page ?? 1;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
@@ -390,7 +391,7 @@ export function PdfInspector({
       try {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjs.getDocument(pdfUrl(paperId));
+        const loadingTask = pdfjs.getDocument(pdfUrlOverride ?? pdfUrl(paperId));
         loadingTaskRef.current = loadingTask as unknown as { destroy?: () => Promise<void> };
         const doc = (await loadingTask.promise) as unknown as PdfDocLike;
         if (cancelled) {
@@ -435,7 +436,7 @@ export function PdfInspector({
         loadingTaskRef.current = null;
       }
     };
-  }, [paperId]);
+  }, [paperId, pdfUrlOverride]);
 
   // Crisp HiDPI render whenever page or debouncedZoom settles
   useEffect(() => {
