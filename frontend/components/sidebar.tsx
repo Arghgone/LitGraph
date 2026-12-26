@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Bookmark,
   Check,
   ChevronDown,
   ChevronRight,
@@ -18,10 +19,12 @@ import {
   Settings,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import { Sidebar as AceternitySidebar, SidebarBody } from "@/components/ui/sidebar";
 import type { ChatExportItem, CorpusItem, StatusResponse, WorkspaceInfo } from "@/lib/api";
 import type { SavedChatThread } from "@/lib/chat-store";
+import type { PinnedFinding } from "@/lib/findings-store";
 
 export interface RetrievalTuning {
   topK: number;
@@ -52,6 +55,9 @@ export interface LitgraphSidebarProps {
   chatExports?: ChatExportItem[];
   onOpenExport?: (item: ChatExportItem) => void;
   onDeleteExport?: (filename: string) => void;
+  findings?: PinnedFinding[];
+  onExportFindings?: () => void;
+  onRemoveFinding?: (id: string) => void;
   clearingCorpus?: boolean;
   onClearCorpus: () => void;
   onNewChat: () => void;
@@ -84,6 +90,9 @@ export function LitgraphSidebar({
   chatExports = [],
   onOpenExport,
   onDeleteExport,
+  findings = [],
+  onExportFindings,
+  onRemoveFinding,
   clearingCorpus = false,
   onClearCorpus,
   threads = [],
@@ -106,9 +115,11 @@ export function LitgraphSidebar({
   const [threadsOpen, setThreadsOpen] = useState(true);
   const [corpusOpen, setCorpusOpen] = useState(true);
   const [exportsOpen, setExportsOpen] = useState(true);
+  const [findingsOpen, setFindingsOpen] = useState(true);
   const [showAllChats, setShowAllChats] = useState(false);
   const [showAllCorpus, setShowAllCorpus] = useState(false);
   const [showAllExports, setShowAllExports] = useState(false);
+  const [showAllFindings, setShowAllFindings] = useState(false);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -143,6 +154,9 @@ export function LitgraphSidebar({
 
   const visibleExports = showAllExports ? chatExports : chatExports.slice(0, DEFAULT_VISIBLE);
   const hiddenExportsCount = Math.max(0, chatExports.length - DEFAULT_VISIBLE);
+
+  const visibleFindings = showAllFindings ? findings : findings.slice(0, DEFAULT_VISIBLE);
+  const hiddenFindingsCount = Math.max(0, findings.length - DEFAULT_VISIBLE);
 
   const commitRename = (id: string) => {
     const trimmed = renameDraft.trim();
@@ -470,6 +484,85 @@ export function LitgraphSidebar({
                       </div>
                     )}
                   </div>
+
+                  {/* Collapsible Findings Accordion (hidden when empty) */}
+                  {findings.length > 0 && (
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFindingsOpen((v) => !v)}
+                        className="flex w-full cursor-pointer items-center justify-between px-1.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <Bookmark className="h-3 w-3 text-[#949cfe]" />
+                          Findings ({findings.length})
+                        </span>
+                        {findingsOpen ? (
+                          <ChevronDown className="h-3 w-3" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3" />
+                        )}
+                      </button>
+
+                      {findingsOpen && (
+                        <div className="mt-1 space-y-0.5">
+                          {visibleFindings.map((item) => (
+                            <div
+                              key={item.id}
+                              onClick={() => {
+                                navigator.clipboard?.writeText(item.answer).catch(() => {});
+                              }}
+                              title="Click to copy finding"
+                              className="group flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                                  {item.query || "Pinned finding"}
+                                </div>
+                                <div className="line-clamp-2 text-[11px] text-[var(--text-muted)]">
+                                  {item.answer.slice(0, 120)}
+                                </div>
+                              </div>
+                              {onRemoveFinding && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onRemoveFinding(item.id);
+                                  }}
+                                  title="Remove finding"
+                                  className="cursor-pointer rounded p-0.5 text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-primary)] group-hover:opacity-100"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+
+                          {hiddenFindingsCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllFindings((v) => !v)}
+                              className="mt-1 w-full cursor-pointer rounded-lg px-2 py-1 text-left font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                            >
+                              {showAllFindings ? "Show less" : `Show more (+${hiddenFindingsCount})`}
+                            </button>
+                          )}
+
+                          {onExportFindings && (
+                            <button
+                              type="button"
+                              onClick={onExportFindings}
+                              className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#949cfe]/35 bg-[#4949fe]/12 py-1.5 font-mono text-[11px] text-[var(--text-primary)] transition-colors hover:bg-[#4949fe]/22"
+                            >
+                              <FileDown className="h-3 w-3 text-[#949cfe]" />
+                              Export Brief PDF
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Collapsible Exported PDFs Accordion (hidden when empty) */}
                   {chatExports.length > 0 && (

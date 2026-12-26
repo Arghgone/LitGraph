@@ -942,25 +942,6 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
         state.last_activity = time.monotonic()
         try:
             async with state.llm_lock:
-                # Ensure clean GPU VRAM before LLM inference
-                if is_hybrid_server_online() and settings.vram_swap:
-                    state.gpu_state = GpuState.SWAPPING_HYBRID
-                    yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
-                    await asyncio.to_thread(stop_hybrid_server)
-                if not await asyncio.to_thread(is_server_online):
-                    state.gpu_state = GpuState.LOADING_LLM
-                    state.gpu_error = None
-                    yield _sse("status", {"message": "Starting local LLM server..."})
-                    ok = await asyncio.to_thread(start_llm_server, 45)
-                    if not ok:
-                        state.gpu_state = GpuState.ERROR
-                        state.gpu_error = "Local LLM server failed to start."
-                        yield _sse("error", {"message": state.gpu_error})
-                        return
-                    state.last_activity = time.monotonic()
-                state.gpu_state = GpuState.LLM_READY
-                state.gpu_error = None
-
                 t_ret = time.perf_counter()
                 all_papers = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
                 small_talk = _small_talk_reply(req.query, len(all_papers))
@@ -983,6 +964,26 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                     yield _sse("token", {"text": small_talk})
                     yield _sse("done", {"run_id": run_id, "elapsed_ms": 5, "total_chars": len(small_talk)})
                     return
+
+                # Ensure clean GPU VRAM before LLM inference
+                if is_hybrid_server_online() and settings.vram_swap:
+                    state.gpu_state = GpuState.SWAPPING_HYBRID
+                    yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
+                    await asyncio.to_thread(stop_hybrid_server)
+                if not await asyncio.to_thread(is_server_online):
+                    state.gpu_state = GpuState.LOADING_LLM
+                    state.gpu_error = None
+                    yield _sse("status", {"message": "Starting local LLM server..."})
+                    ok = await asyncio.to_thread(start_llm_server, 45)
+                    if not ok:
+                        state.gpu_state = GpuState.ERROR
+                        state.gpu_error = "Local LLM server failed to start."
+                        yield _sse("error", {"message": state.gpu_error})
+                        return
+                    state.last_activity = time.monotonic()
+                state.gpu_state = GpuState.LLM_READY
+                state.gpu_error = None
+
                 scope_ids = _infer_followup_scope(req, all_papers)
                 payload = await asyncio.to_thread(
                     lambda: retriever.retrieve(
@@ -1134,6 +1135,71 @@ async def chat_followups(req: FollowupsRequest) -> dict[str, list[str]]:
         return {"followups": items if items else fallback}
     except Exception:
         return {"followups": fallback}
+
+
+class ChatTitleRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    answer: str = Field(default="")
+
+
+def _deterministic_title(query: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9\s-]", " ", query or "").strip()
+    stop = {"the", "a", "an", "of", "in", "on", "to", "for", "with", "and", "or", "is", "are", "what", "how", "why", "does", "do", "can", "you", "me", "about", "this", "that", "from", "by", "at", "as"}
+    words = [w for w in clean.split() if w.lower() not in stop][:5]
+    if not words:
+        words = clean.split()[:4]
+    title = " ".join(words).strip()
+    return (title[:1].upper() + title[1:])[:48] if title else "New conversation"
+
+
+def _call_llm_title(query: str, answer: str, base_url: str, model: str) -> str:
+    prompt = (
+        "Write a crisp 3 to 5 word title for this research chat turn. "
+        "Output ONLY the title with no quotes or trailing punctuation.\n\n"
+        f"Question: {(query or '')[:240]}\n"
+        f"Answer: {(answer or '')[:320]}"
+    )
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.2,
+        "max_tokens": 20,
+        "stream": False,
+    }
+    url = base_url.rstrip("/") + "/chat/completions"
+    req_obj = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req_obj, timeout=4.0) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    raw = str(data.get("choices", [{}])[0].get("message", {}).get("content") or "")
+    raw = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.I).strip()
+    raw = raw.splitlines()[0].strip() if raw else ""
+    raw = raw.strip(" \"'`.,:;!?-*#")
+    return raw[:56]
+
+
+@app.post("/api/chat/title")
+async def chat_title(req: ChatTitleRequest) -> dict[str, str]:
+    settings = get_settings()
+    fallback = _deterministic_title(req.query)
+    try:
+        online = await asyncio.to_thread(is_server_online)
+        if not online:
+            return {"title": fallback}
+        title = await asyncio.to_thread(
+            _call_llm_title,
+            req.query,
+            req.answer,
+            settings.llm_base_url,
+            settings.llm_model_name,
+        )
+        return {"title": title if len(title) >= 2 else fallback}
+    except Exception:
+        return {"title": fallback}
 
 
 @app.post("/api/ingest/stream")

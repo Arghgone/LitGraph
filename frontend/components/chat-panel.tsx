@@ -7,7 +7,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, BookOpen, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen } from "lucide-react";
+import { ArrowUp, BookOpen, Bookmark, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen } from "lucide-react";
 
 import { exportAudit, type CorpusItem, type EvidenceRecord } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
@@ -50,6 +50,8 @@ export interface ChatPanelProps {
   activeWorkspace?: string;
   onNewChat?: () => void;
   onToggleIncognito?: () => void;
+  pinnedFindingIds?: Set<string>;
+  onTogglePinFinding?: (msg: ChatMessage, userQuery: string) => void;
   onStageFiles?: (files: File[]) => void;
   onSend: (query: string) => void;
   onStop: () => void;
@@ -373,6 +375,8 @@ export function ChatPanel({
   activeWorkspace = "default",
   onNewChat,
   onToggleIncognito,
+  pinnedFindingIds,
+  onTogglePinFinding,
   onStageFiles,
   onSend,
   onStop,
@@ -642,9 +646,25 @@ export function ChatPanel({
     launchPrompt(inputRef.current);
   }, [launchPrompt]);
 
-  // Global mic shortcut: Win+H (Meta+H) or Alt+H toggles dictation anywhere on the workbench
+  // Global mic shortcut (Win+H / Alt+H) and "/" focus composer shortcut
   useEffect(() => {
     const onShortcut = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (!inField && e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (!composerDisabled) {
+          e.preventDefault();
+          textareaRef.current?.focus();
+        }
+        return;
+      }
+
       if (composerDisabled || !voice.supported) return;
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         e.preventDefault();
@@ -1370,6 +1390,29 @@ export function ChatPanel({
                               <FileCheck2 className="h-3.5 w-3.5" />
                               {auditingId === m.id ? "Exporting…" : "Audit .md"}
                             </button>
+
+                            {onTogglePinFinding && (() => {
+                              const isPinned = Boolean(pinnedFindingIds?.has(m.id));
+                              const prevUserQ =
+                                [...messages.slice(0, idx)]
+                                  .reverse()
+                                  .find((x) => x.role === "user")?.content ?? "";
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => onTogglePinFinding(m, prevUserQ)}
+                                  title={isPinned ? "Remove from Findings" : "Pin to Findings"}
+                                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
+                                    isPinned
+                                      ? "border-[#949cfe]/65 bg-[#4949fe]/18 text-[#4949fe] dark:text-[#cedffc]"
+                                      : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
+                                  }`}
+                                >
+                                  <Bookmark className={`h-3.5 w-3.5 ${isPinned ? "fill-current" : ""}`} />
+                                  {isPinned ? "Saved" : "Pin"}
+                                </button>
+                              );
+                            })()}
                           </div>
                         )}
 

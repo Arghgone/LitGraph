@@ -353,6 +353,17 @@ export function getFollowups(req: {
   });
 }
 
+export function generateChatTitle(
+  query: string,
+  answer: string
+): Promise<{ title: string }> {
+  return fetchJson<{ title: string }>("/api/chat/title", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, answer }),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // v4 Typed Telemetry Contracts
 // ---------------------------------------------------------------------------

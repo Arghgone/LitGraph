@@ -2,8 +2,11 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  Columns2,
   Copy,
   Eye,
   EyeOff,
@@ -12,6 +15,7 @@ import {
   Maximize2,
   Minimize2,
   Scan,
+  Search,
   Sparkles,
   Type,
   X,
@@ -25,6 +29,7 @@ import type { ActivePdfTarget } from "@/lib/ui-types";
 export interface PdfInspectorProps {
   target: ActivePdfTarget | null;
   openTabs?: ActivePdfTarget[];
+  availablePapers?: string[];
   sparkLandedId: number;
   expanded: boolean;
   onToggleExpand: () => void;
@@ -153,6 +158,7 @@ function setCachedPdfDoc(key: string, doc: PdfDocLike): void {
 export function PdfInspector({
   target,
   openTabs = [],
+  availablePapers = [],
   sparkLandedId,
   expanded,
   onToggleExpand,
@@ -206,6 +212,24 @@ export function PdfInspector({
   const readyFiredRef = useRef(0);
   const textSelectActive = selectMode || altHeld;
 
+  // In-PDF Find state (Ctrl+F)
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findMatches, setFindMatches] = useState<Array<{ page: number; count: number }>>([]);
+  const [findIdx, setFindIdx] = useState(0);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const pageTextCacheRef = useRef<Map<string, Map<number, string>>>(new Map());
+
+  // Two-Paper Side-by-Side Compare Mode (when expanded)
+  const [compareMode, setCompareMode] = useState(false);
+  const [comparePaperId, setComparePaperId] = useState<string | null>(null);
+  const [comparePage, setComparePage] = useState(1);
+  const [compareNumPages, setCompareNumPages] = useState(0);
+  const compareDocRef = useRef<PdfDocLike | null>(null);
+  const compareCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const compareTaskRef = useRef<RenderTaskLike | null>(null);
+  const compareSeqRef = useRef(0);
+
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       if (e.key === "Alt") setAltHeld(true);
@@ -255,11 +279,183 @@ export function PdfInspector({
   const paperId = target?.paperId ?? null;
   const pdfUrlOverride = target?.pdfUrlOverride;
   const page = target?.page ?? 1;
-  const isSpreadMode = expanded && numPages > 1;
+  const compareChoices = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of openTabs) set.add(t.paperId);
+    for (const p of availablePapers) set.add(p);
+    return Array.from(set);
+  }, [openTabs, availablePapers]);
+  const canCompare = expanded && compareChoices.length >= 2;
+  const activeCompare = canCompare && compareMode;
+  const isSpreadMode = expanded && !activeCompare && numPages > 1;
   const leftPage = isSpreadMode ? (page % 2 === 1 ? page : page - 1) : page;
   const rightPage = isSpreadMode && leftPage + 1 <= numPages ? leftPage + 1 : null;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+
+  // Auto-pick default comparison paper when Compare is enabled
+  useEffect(() => {
+    if (!activeCompare) return;
+    if (!comparePaperId || comparePaperId === paperId) {
+      const next = compareChoices.find((id) => id !== paperId) ?? null;
+      if (next) {
+        setComparePaperId(next);
+        setComparePage(1);
+      }
+    }
+  }, [activeCompare, comparePaperId, paperId, compareChoices]);
+
+  // Ctrl+F / Cmd+F opens In-PDF Find when a PDF is loaded
+  useEffect(() => {
+    if (!paperId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        setTimeout(() => findInputRef.current?.focus(), 40);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [paperId]);
+
+  // Run cached full-document search when findQuery changes
+  useEffect(() => {
+    const q = findQuery.trim().toLowerCase();
+    const doc = pdfDocRef.current;
+    if (!findOpen || !q || !doc || !isPdfDocAlive(doc) || !paperId) {
+      setFindMatches([]);
+      setFindIdx(0);
+      return;
+    }
+    const cacheKey = pdfUrlOverride ?? pdfUrl(paperId);
+    let cancelled = false;
+    (async () => {
+      let pageMap = pageTextCacheRef.current.get(cacheKey);
+      if (!pageMap) {
+        pageMap = new Map<number, string>();
+        pageTextCacheRef.current.set(cacheKey, pageMap);
+      }
+      const hits: Array<{ page: number; count: number }> = [];
+      for (let p = 1; p <= doc.numPages; p++) {
+        if (cancelled) return;
+        let text = pageMap.get(p);
+        if (text === undefined) {
+          try {
+            const pdfPage = await doc.getPage(p);
+            const tc = await pdfPage.getTextContent();
+            text = tc.items.map((it) => it.str || "").join(" ").toLowerCase();
+            pageMap.set(p, text);
+          } catch (err) {
+            if (isTransportError(err)) return;
+            text = "";
+          }
+        }
+        if (text.includes(q)) {
+          let count = 0;
+          let pos = 0;
+          while ((pos = text.indexOf(q, pos)) !== -1) {
+            count++;
+            pos += q.length;
+          }
+          hits.push({ page: p, count });
+        }
+      }
+      if (!cancelled) {
+        setFindMatches(hits);
+        setFindIdx(0);
+        if (hits.length > 0 && hits[0].page !== page) {
+          onPageChange(hits[0].page);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [findOpen, findQuery, paperId, pdfUrlOverride, numPages]);
+
+  const jumpToMatch = useCallback(
+    (delta: -1 | 1) => {
+      if (findMatches.length === 0) return;
+      const next = (findIdx + delta + findMatches.length) % findMatches.length;
+      setFindIdx(next);
+      onPageChange(findMatches[next].page);
+    },
+    [findMatches, findIdx, onPageChange]
+  );
+
+  // Load & render right-side comparison paper using LRU cache
+  useEffect(() => {
+    if (!activeCompare || !comparePaperId) {
+      compareDocRef.current = null;
+      setCompareNumPages(0);
+      return;
+    }
+    const url = pdfUrl(comparePaperId);
+    const cached = getCachedPdfDoc(url);
+    let cancelled = false;
+
+    const renderSide = async (doc: PdfDocLike, pg: number) => {
+      const canvas = compareCanvasRef.current;
+      if (!canvas || !isPdfDocAlive(doc)) return;
+      const mySeq = ++compareSeqRef.current;
+      if (compareTaskRef.current) {
+        try {
+          compareTaskRef.current.cancel();
+          await compareTaskRef.current.promise.catch(() => {});
+        } catch {
+          /* ignore */
+        }
+        compareTaskRef.current = null;
+      }
+      if (mySeq !== compareSeqRef.current || cancelled) return;
+      try {
+        const safe = Math.max(1, Math.min(doc.numPages, pg));
+        const pdfPage = await doc.getPage(safe);
+        if (mySeq !== compareSeqRef.current || cancelled) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const hiVp = pdfPage.getViewport({ scale: debouncedZoom * dpr });
+        canvas.width = Math.floor(hiVp.width);
+        canvas.height = Math.floor(hiVp.height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const task = pdfPage.render({ canvasContext: ctx, viewport: hiVp });
+        compareTaskRef.current = task;
+        await task.promise.catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    };
+
+    if (cached) {
+      compareDocRef.current = cached;
+      setCompareNumPages(cached.numPages);
+      renderSide(cached, comparePage);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    (async () => {
+      try {
+        const pdfjs = await import("pdfjs-dist");
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        const loadingTask = pdfjs.getDocument(url);
+        const doc = (await loadingTask.promise) as unknown as PdfDocLike;
+        if (cancelled || !isPdfDocAlive(doc)) return;
+        setCachedPdfDoc(url, doc);
+        compareDocRef.current = doc;
+        setCompareNumPages(doc.numPages);
+        renderSide(doc, comparePage);
+      } catch {
+        /* ignore */
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCompare, comparePaperId, comparePage, debouncedZoom]);
 
   // Observe outer non-scrolling container via offsetWidth/offsetHeight so scrollbars never alter fitZoom
   useEffect(() => {
@@ -280,14 +476,14 @@ export function PdfInspector({
   }, [paperId, expanded]);
 
   const fitZoom = useMemo(() => {
-    if (isSpreadMode && rightPage !== null && viewportSize.w > 40 && viewportSize.h > 40) {
+    if ((isSpreadMode && rightPage !== null || activeCompare) && viewportSize.w > 40 && viewportSize.h > 40) {
       return +Math.min(
         (viewportSize.w - 32) / (pagePtSize.w * 2 + 8),
         (viewportSize.h - 20) / pagePtSize.h
       ).toFixed(4);
     }
     return computeFitZoom(viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h);
-  }, [isSpreadMode, rightPage, viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h]);
+  }, [isSpreadMode, rightPage, activeCompare, viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h]);
   const maxZoom = Math.max(3.0, fitZoom * 3);
   const prevFitZoomRef = useRef(fitZoom);
 
@@ -416,6 +612,23 @@ export function PdfInspector({
   const liveScale = renderedZoom > 0 ? zoom / renderedZoom : 1;
   const displayW = pageDims.w ? Math.round(pageDims.w * liveScale) : undefined;
   const displayH = pageDims.h ? Math.round(pageDims.h * liveScale) : undefined;
+
+  const activeMatchRects = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!findOpen || !q || textItems.length === 0) return [];
+    const out: Array<{ left: number; top: number; width: number; height: number }> = [];
+    for (const it of textItems) {
+      if (it.str.toLowerCase().includes(q)) {
+        out.push({
+          left: it.left * liveScale,
+          top: it.top * liveScale,
+          width: Math.max(10, (it.width || it.fontSize * it.str.length * 0.5) * liveScale),
+          height: Math.max(10, it.fontSize * liveScale * 1.15),
+        });
+      }
+    }
+    return out.slice(0, 60);
+  }, [findOpen, findQuery, textItems, liveScale]);
 
   // Apply scroll correction synchronously right after zoom changes so the point under the cursor stays pinned!
   useLayoutEffect(() => {
@@ -1113,6 +1326,38 @@ export function PdfInspector({
                 {textSelectActive ? <Type className="h-3.5 w-3.5" /> : <Hand className="h-3.5 w-3.5" />}
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setFindOpen((v) => !v);
+                  setTimeout(() => findInputRef.current?.focus(), 40);
+                }}
+                className={`cursor-pointer rounded-md p-1 transition-colors ${
+                  findOpen
+                    ? "bg-[#4949fe]/22 text-[#4949fe] dark:text-[#cedffc]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                }`}
+                title="Find in PDF (Ctrl+F)"
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+
+              {canCompare && (
+                <button
+                  type="button"
+                  onClick={() => setCompareMode((v) => !v)}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                    activeCompare
+                      ? "border-[#949cfe]/65 bg-[#4949fe]/20 text-[var(--text-primary)]"
+                      : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                  title="Compare two papers side by side"
+                >
+                  <Columns2 className="h-3 w-3" />
+                  Compare
+                </button>
+              )}
+
               {hasBbox && (
                 <button
                   type="button"
@@ -1191,6 +1436,62 @@ export function PdfInspector({
         </div>
       )}
 
+      {/* Floating In-PDF Find Bar (Ctrl+F) */}
+      {findOpen && paperId && (
+        <div className="absolute right-4 top-14 z-40 flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 px-2.5 py-1.5 shadow-2xl backdrop-blur-xl">
+          <Search className="h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
+          <input
+            ref={findInputRef}
+            autoFocus
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setFindOpen(false);
+                setFindQuery("");
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                jumpToMatch(e.shiftKey ? -1 : 1);
+              }
+            }}
+            placeholder="Find in PDF…"
+            className="w-40 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+          />
+          <span className="min-w-[54px] text-center font-mono text-[10px] text-[var(--text-muted)]">
+            {findMatches.length > 0 ? `${findIdx + 1} / ${findMatches.length}` : findQuery ? "0 / 0" : ""}
+          </span>
+          <button
+            type="button"
+            disabled={findMatches.length === 0}
+            onClick={() => jumpToMatch(-1)}
+            className="cursor-pointer rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+            title="Previous match (Shift+Enter)"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={findMatches.length === 0}
+            onClick={() => jumpToMatch(1)}
+            className="cursor-pointer rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+            title="Next match (Enter)"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFindOpen(false);
+              setFindQuery("");
+            }}
+            className="cursor-pointer rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            title="Close find (Esc)"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* PDF Stage */}
       <div
         ref={scrollWrapRef}
@@ -1245,7 +1546,7 @@ export function PdfInspector({
           <div
             ref={pageWrapRef}
             style={{
-              width: isSpreadMode && rightPage !== null && displayW ? displayW * 2 + 8 : displayW,
+              width: (isSpreadMode && rightPage !== null || activeCompare) && displayW ? displayW * 2 + 8 : displayW,
               height: displayH,
             }}
             className="relative mx-auto flex shrink-0 items-start justify-center gap-2"
@@ -1413,6 +1714,25 @@ export function PdfInspector({
                 </>
               )}
 
+              {/* In-PDF Find Match Highlights */}
+              {activeMatchRects.length > 0 && (
+                <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                  {activeMatchRects.map((mr, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        position: "absolute",
+                        left: mr.left,
+                        top: mr.top,
+                        width: mr.width,
+                        height: mr.height,
+                      }}
+                      className="rounded-sm bg-amber-400/35 ring-1 ring-amber-400/70"
+                    />
+                  ))}
+                </div>
+              )}
+
               {/* Aligned Transparent PDF Text Selection Layer */}
               {textItems.length > 0 && (
                 <div
@@ -1442,6 +1762,57 @@ export function PdfInspector({
                 </div>
               )}
             </div>
+
+            {/* Comparison Paper Pane (when Compare mode is active in expanded view) */}
+            {activeCompare && (
+              <div
+                style={{ width: displayW, height: displayH }}
+                className="relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
+              >
+                <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 px-2.5 py-1.5 backdrop-blur-md">
+                  <select
+                    value={comparePaperId ?? ""}
+                    onChange={(e) => {
+                      setComparePaperId(e.target.value);
+                      setComparePage(1);
+                    }}
+                    className="min-w-0 flex-1 truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+                  >
+                    {compareChoices.map((id) => (
+                      <option key={id} value={id}>
+                        {id.replace(/\.pdf$/i, "")}
+                      </option>
+                    ))}
+                  </select>
+                  {compareNumPages > 0 && (
+                    <div className="flex shrink-0 items-center gap-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                      <button
+                        type="button"
+                        disabled={comparePage <= 1}
+                        onClick={() => setComparePage((p) => Math.max(1, p - 1))}
+                        className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                      >
+                        <ChevronLeft className="h-3 w-3" />
+                      </button>
+                      <span>{comparePage}/{compareNumPages}</span>
+                      <button
+                        type="button"
+                        disabled={comparePage >= compareNumPages}
+                        onClick={() => setComparePage((p) => Math.min(compareNumPages, p + 1))}
+                        className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                      >
+                        <ChevronRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <canvas
+                  ref={compareCanvasRef}
+                  style={{ width: displayW ?? "auto", height: displayH ?? "auto" }}
+                  className="block bg-white"
+                />
+              </div>
+            )}
 
             {/* Right Page (2-page book spread when expanded) */}
             {isSpreadMode && rightPage !== null && (

@@ -32,6 +32,7 @@ import {
   exportChatPdf,
   exportMatrix,
   exportPdfUrl,
+  generateChatTitle,
   getCorpus,
   getFollowups,
   getGraph,
@@ -66,6 +67,12 @@ import {
   type SavedChatThread,
 } from "@/lib/chat-store";
 import { loadUserProfile, saveUserProfile } from "@/lib/profile-store";
+import {
+  loadWorkspaceFindings,
+  removeWorkspaceFinding,
+  toggleWorkspaceFinding,
+  type PinnedFinding,
+} from "@/lib/findings-store";
 import type {
   ActivePdfTarget,
   ChatMessage,
@@ -78,6 +85,7 @@ import type {
 import { OnyxLitgraphPreloader, type PreloaderPhase } from "@/components/onyx-litgraph-preloader";
 import { LitgraphSidebar, type RetrievalTuning } from "@/components/sidebar";
 import { SettingsDrawer } from "@/components/settings-drawer";
+import { ShortcutsModal } from "@/components/shortcuts-modal";
 import { WorkspacesHome } from "@/components/workspaces-home";
 import { StagedFigurineShelf } from "@/components/staged-figurine-shelf";
 import { ChatPanel } from "@/components/chat-panel";
@@ -174,6 +182,11 @@ export default function LitgraphWorkbench() {
   const [viewMode, setViewMode] = useState<"home" | "chat">("home");
   const [incognito, setIncognito] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [findings, setFindings] = useState<PinnedFinding[]>([]);
+  const [indexedFlash, setIndexedFlash] = useState(false);
+  const [wsCreateDraft, setWsCreateDraft] = useState("");
+  const [wsCreatingInline, setWsCreatingInline] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuRenaming, setMenuRenaming] = useState(false);
   const [menuRenameDraft, setMenuRenameDraft] = useState("");
@@ -321,6 +334,7 @@ export default function LitgraphWorkbench() {
   useEffect(() => {
     const loaded = loadWorkspaceThreads(activeWorkspace);
     setThreads(loaded);
+    setFindings(loadWorkspaceFindings(activeWorkspace));
     if (loaded.length > 0) {
       setActiveThreadId(loaded[0].id);
       setMessages(loaded[0].messages);
@@ -447,12 +461,23 @@ export default function LitgraphWorkbench() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "d") {
         e.preventDefault();
         setDrawerOpen((v) => !v);
+      } else if (!inField && e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -532,6 +557,8 @@ export default function LitgraphWorkbench() {
                 phase: "complete",
                 elapsedSec: done.elapsed_s,
               }));
+              setIndexedFlash(true);
+              setTimeout(() => setIndexedFlash(false), 2500);
               refreshAll();
               refreshGraph();
             },
@@ -765,6 +792,18 @@ export default function LitgraphWorkbench() {
                     setMessages((prev) =>
                       prev.map((m) => (m.id === asstId ? { ...m, followups: list } : m))
                     );
+                  })
+                  .catch(() => {});
+              }
+
+              // Auto-generate clean 3-5 word title on the first completed turn
+              if (!incognito && baseMessages.filter((m) => m.role === "assistant").length === 0 && trimmed.length > 10) {
+                const targetTid = activeThreadId ?? `th-${Date.now()}`;
+                generateChatTitle(query, trimmed)
+                  .then(({ title }) => {
+                    if (!title) return;
+                    const updated = renameWorkspaceThread(activeWorkspace, targetTid, title);
+                    setThreads(updated);
                   })
                   .catch(() => {});
               }
@@ -1089,6 +1128,60 @@ export default function LitgraphWorkbench() {
     [handleClosePdfTab]
   );
 
+  const handleTogglePinFinding = useCallback(
+    (msg: ChatMessage, userQuery: string) => {
+      const citations = Array.from(
+        new Set(
+          (msg.records ?? [])
+            .map((r) => `${r.paper_id} p.${r.page_no}`)
+            .slice(0, 8)
+        )
+      );
+      const { items, pinned } = toggleWorkspaceFinding(activeWorkspace, {
+        id: msg.id,
+        query: userQuery,
+        answer: msg.content,
+        citations,
+      });
+      setFindings(items);
+      soundFX.playSoftClick();
+      setNoticeBanner(pinned ? "Pinned to workspace Findings" : "Removed from Findings");
+      setTimeout(() => setNoticeBanner(null), 1800);
+    },
+    [activeWorkspace]
+  );
+
+  const handleRemoveFinding = useCallback(
+    (id: string) => {
+      setFindings(removeWorkspaceFinding(activeWorkspace, id));
+    },
+    [activeWorkspace]
+  );
+
+  const handleExportFindingsBrief = useCallback(async () => {
+    if (findings.length === 0) return;
+    try {
+      setNoticeBanner("Exporting Findings brief…");
+      const briefMessages = findings.flatMap((f) => [
+        { role: "user", content: f.query || "Pinned finding" },
+        { role: "assistant", content: f.answer },
+      ]);
+      const item = await exportChatPdf("Research Findings Brief", briefMessages);
+      const expRes = await listChatExports().catch(() => null);
+      if (expRes) setChatExports(expRes.exports ?? []);
+      const a = document.createElement("a");
+      a.href = exportPdfUrl(item.filename);
+      a.download = item.filename;
+      a.click();
+      handleOpenExport(item);
+      setNoticeBanner(`Saved & opened ${item.filename}`);
+      setTimeout(() => setNoticeBanner(null), 2800);
+    } catch {
+      setNoticeBanner("Could not export Findings brief.");
+      setTimeout(() => setNoticeBanner(null), 2600);
+    }
+  }, [findings, handleOpenExport]);
+
   const handleToggleLlm = async () => {
     try {
       if (status?.llm_online) await stopLlm();
@@ -1179,6 +1272,31 @@ export default function LitgraphWorkbench() {
                       })}
                     </div>
                     <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const n = wsCreateDraft.trim();
+                        if (!n || wsCreatingInline) return;
+                        setWsCreatingInline(true);
+                        try {
+                          await handleCreateWorkspace(n);
+                          setWsCreateDraft("");
+                          setWsDropdownOpen(false);
+                        } finally {
+                          setWsCreatingInline(false);
+                        }
+                      }}
+                      className="flex items-center gap-1 px-1.5 py-1"
+                    >
+                      <input
+                        value={wsCreateDraft}
+                        disabled={wsCreatingInline}
+                        onChange={(e) => setWsCreateDraft(e.target.value)}
+                        placeholder="+ New workspace…"
+                        className="min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#949cfe]/55 disabled:opacity-50"
+                      />
+                      {wsCreatingInline && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#949cfe]" />}
+                    </form>
                     <button
                       type="button"
                       onClick={() => {
@@ -1188,7 +1306,7 @@ export default function LitgraphWorkbench() {
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                     >
                       <Home className="h-3.5 w-3.5 opacity-70" />
-                      <span>All Workspaces</span>
+                      <span>View all workspaces</span>
                     </button>
                   </motion.div>
                 )}
@@ -1212,8 +1330,32 @@ export default function LitgraphWorkbench() {
           </span>
         </button>
 
-        {/* Right: LLM Status · 3-Dots Menu */}
+        {/* Right: Background Ingest Pill · LLM Status · 3-Dots Menu */}
         <div className="flex shrink-0 items-center gap-1.5">
+          {((ingestTelemetry.active && !balloonStageActive) || indexedFlash) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (ingestTelemetry.active) setBalloonStageActive(true);
+              }}
+              className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/40 bg-[#4949fe]/12 px-2.5 py-1 font-mono text-[11px] text-[#4949fe] dark:text-[#cedffc] sm:flex"
+              title={ingestTelemetry.active ? "Show indexing stage" : "Indexing complete"}
+            >
+              {ingestTelemetry.active ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>
+                    {ingestTelemetry.phase === "llm_restore"
+                      ? "Restoring LLM…"
+                      : `Indexing ${Object.keys(ingestTelemetry.papers).length}/${Math.max(1, ingestTelemetry.files.length)}…`}
+                  </span>
+                </>
+              ) : (
+                <span>Indexed ✓</span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleToggleLlm}
@@ -1389,6 +1531,9 @@ export default function LitgraphWorkbench() {
           chatExports={chatExports}
           onOpenExport={handleOpenExport}
           onDeleteExport={handleDeleteExport}
+          findings={findings}
+          onExportFindings={handleExportFindingsBrief}
+          onRemoveFinding={handleRemoveFinding}
           stagedCount={stagedFiles.length}
           workspaces={workspaces}
           activeWorkspace={activeWorkspace}
@@ -1515,6 +1660,8 @@ export default function LitgraphWorkbench() {
                 activeWorkspace={activeWorkspace}
                 onNewChat={handleNewChat}
                 onToggleIncognito={() => setIncognito((v) => !v)}
+                pinnedFindingIds={new Set(findings.map((f) => f.id))}
+                onTogglePinFinding={handleTogglePinFinding}
                 onStageFiles={stageIncomingFiles}
                 onSend={handleSend}
                 onStop={() => chatAbortRef.current?.abort()}
@@ -1660,6 +1807,7 @@ export default function LitgraphWorkbench() {
                         <PdfInspector
                           target={pdfTarget}
                           openTabs={openPdfTabs}
+                          availablePapers={corpus.map((c) => c.paper_id)}
                           sparkLandedId={sparkLandedId}
                           expanded={pdfExpanded}
                           hideHeader
@@ -1801,6 +1949,11 @@ export default function LitgraphWorkbench() {
         tuning={tuning}
         setTuning={setTuning}
         onOpenDiagnostics={() => setDrawerOpen(true)}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       <EngineeringDrawer
