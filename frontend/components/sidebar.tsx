@@ -14,6 +14,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plus,
   RefreshCw,
   Search,
   Settings,
@@ -50,6 +51,7 @@ export interface LitgraphSidebarProps {
   tuning: RetrievalTuning;
   setTuning: React.Dispatch<React.SetStateAction<RetrievalTuning>>;
   onStageFiles?: (files: File[]) => void;
+  onAddPdfs?: () => void;
   onOpenPaper: (paperId: string) => void;
   onDeletePaper: (paperId: string) => void;
   chatExports?: ChatExportItem[];
@@ -85,6 +87,7 @@ export function LitgraphSidebar({
   corpus,
   activePaperId,
   profileName = "",
+  onAddPdfs,
   onOpenPaper,
   onDeletePaper,
   chatExports = [],
@@ -400,6 +403,20 @@ export function LitgraphSidebar({
                       </button>
 
                       <div className="ml-2 flex items-center gap-1.5">
+                        {onAddPdfs && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddPdfs();
+                            }}
+                            title="Add PDFs to corpus"
+                            aria-label="Add PDFs to corpus"
+                            className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] transition-colors hover:bg-white/10 hover:text-[var(--text-primary)]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={onSyncCache}
@@ -492,6 +509,17 @@ export function LitgraphSidebar({
                             className="mt-1 w-full cursor-pointer rounded-lg px-2 py-1 text-left font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                           >
                             {showAllCorpus ? "Show less" : `Show more (+${hiddenCorpusCount})`}
+                          </button>
+                        )}
+
+                        {onAddPdfs && (
+                          <button
+                            type="button"
+                            onClick={onAddPdfs}
+                            className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/50 hover:bg-[#4949fe]/10 hover:text-[var(--text-primary)]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Add PDFs</span>
                           </button>
                         )}
                       </div>

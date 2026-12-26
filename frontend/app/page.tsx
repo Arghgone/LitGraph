@@ -228,6 +228,7 @@ export default function LitgraphWorkbench() {
 
   const chatAbortRef = useRef<AbortController | null>(null);
   const composerShellRef = useRef<HTMLDivElement | null>(null);
+  const sidebarFileInputRef = useRef<HTMLInputElement | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
   const defaultsHydratedRef = useRef(false);
@@ -1203,6 +1204,18 @@ export default function LitgraphWorkbench() {
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-transparent">
       <ThemeShaderBackground />
+      <input
+        ref={sidebarFileInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length > 0) stageIncomingFiles(files);
+          e.currentTarget.value = "";
+        }}
+      />
       <OnyxLitgraphPreloader
         progress={bootProgress}
         forceOpen={replayBoot}
@@ -1546,6 +1559,7 @@ export default function LitgraphWorkbench() {
           tuning={tuning}
           setTuning={setTuning}
           onStageFiles={stageIncomingFiles}
+          onAddPdfs={() => sidebarFileInputRef.current?.click()}
           onOpenPaper={(pid) => {
             setViewMode("chat");
             const t: ActivePdfTarget = { paperId: pid, page: 1 };
@@ -1888,7 +1902,7 @@ export default function LitgraphWorkbench() {
         ingest={ingestTelemetry}
         llmOnline={Boolean(status?.llm_online)}
         statusLoaded={statusLoaded}
-        workbenchActive={viewMode === "chat" && !pdfExpanded}
+        workbenchActive={viewMode === "chat" && !pdfExpanded && messages.length === 0}
         composerShellRef={composerShellRef}
         onComposerDockedChange={setComposerDocked}
         onStageActiveChange={setBalloonStageActive}

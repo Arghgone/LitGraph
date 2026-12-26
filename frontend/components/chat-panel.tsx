@@ -81,6 +81,12 @@ const STARTER_CHIPS = [
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex];
 
+function formatSourcePaperLabel(rawId: string): string {
+  const clean = (rawId || "").replace(/\.pdf$/i, "").trim();
+  if (!clean) return "paper";
+  return clean.length > 18 ? `${clean.slice(0, 17)}…` : clean;
+}
+
 interface SpeechRecLike {
   continuous: boolean;
   interimResults: boolean;
@@ -518,7 +524,7 @@ const MemoizedAssistantMarkdown = React.memo(
     );
 
     return (
-      <div className="prose prose-sm max-w-none dark:prose-invert prose-p:my-3.5 prose-p:font-light dark:prose-p:font-normal prose-p:text-[15px] prose-p:leading-[1.82] prose-p:text-[var(--text-primary)] prose-ul:my-3.5 prose-ol:my-3.5 prose-li:my-1.5 prose-li:font-light dark:prose-li:font-normal prose-li:text-[15px] prose-li:leading-[1.72] prose-strong:font-medium prose-strong:text-[var(--text-primary)] dark:prose-strong:text-white prose-headings:font-serif prose-headings:font-normal prose-headings:tracking-[-0.015em] prose-headings:text-[var(--text-primary)] dark:prose-headings:text-[#f8f7ff] prose-headings:mt-6 prose-headings:mb-2.5 prose-h1:text-2xl prose-h2:text-xl prose-h3:text-lg prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-[var(--bg-subtle)] dark:prose-pre:bg-black/40 prose-table:my-0 prose-table:text-[13px]">
+      <div className="lg-assistant-prose prose prose-sm max-w-none dark:prose-invert prose-p:my-3.5 prose-p:font-light dark:prose-p:font-normal prose-p:text-[15px] prose-p:leading-[1.82] prose-p:text-[var(--text-primary)] prose-ul:my-3.5 prose-ol:my-3.5 prose-li:my-1.5 prose-li:font-light dark:prose-li:font-normal prose-li:text-[15px] prose-li:leading-[1.72] prose-strong:font-medium prose-strong:text-[var(--text-primary)] dark:prose-strong:text-white prose-headings:font-serif prose-headings:font-normal prose-headings:tracking-[-0.015em] prose-headings:text-[var(--text-primary)] dark:prose-headings:text-[#f8f7ff] prose-headings:mt-6 prose-headings:mb-2.5 prose-h1:text-2xl prose-h2:text-xl prose-h3:text-lg prose-code:font-mono prose-code:text-[12.5px] prose-pre:border prose-pre:border-[var(--border-subtle)] prose-pre:bg-[var(--bg-subtle)] dark:prose-pre:bg-black/40 prose-table:my-0 prose-table:text-[13px]">
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS}
@@ -1017,10 +1023,12 @@ export function ChatPanel({
   const isWaking = wakingLlm || waking;
   const activePlaceholder = composerAirborne
     ? "Indexing papers… pop glowing balloons or tickle archers"
-    : composerStandby
-      ? isWaking
-        ? "Waking local engine…"
-        : "Engine in standby — pop a balloon above or click to wake & dock"
+      : composerStandby
+        ? isWaking
+          ? "Waking local engine…"
+          : messages.length > 0
+            ? "Engine in standby — click here or the top Standby pill to wake"
+            : "Engine in standby — pop a balloon above or click to wake & dock"
       : messages.length > 0
         ? "Ask a follow-up… (Shift+Enter for new line)"
         : PLACEHOLDERS[placeholderIdx];
@@ -1478,26 +1486,29 @@ export function ChatPanel({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                    className={`lg-glass-card rounded-2xl px-5 py-4 ${
-                      trueAbstain ? "guardrail-abstain-rim" : ""
-                    }`}
+                    className="flex items-start gap-3.5"
                   >
-                    <div className="flex items-start gap-3">
-                      <div className="flex w-[58px] shrink-0 justify-center pt-0.5">
-                        {isLatestAssistant ? (
-                          <ThermalOrb size={58} active={Boolean(m.isStreaming)} />
-                        ) : (
-                          <span
-                            aria-hidden="true"
-                            className="mt-2 h-2 w-2 rounded-full bg-[#6366f1]/70"
-                          />
-                        )}
-                      </div>
+                    {/* Dedicated left gutter outside the glass card for the Active Reply Companion Orb */}
+                    <div className="flex w-[60px] shrink-0 justify-center pt-1">
+                      {isLatestAssistant ? (
+                        <ThermalOrb size={56} active={Boolean(m.isStreaming)} />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="mt-3 h-2 w-2 rounded-full bg-[#6366f1]/70"
+                        />
+                      )}
+                    </div>
 
-                      <div className="min-w-0 flex-1">
+                    <div
+                      className={`lg-glass-card min-w-0 flex-1 overflow-visible rounded-2xl px-5 py-4 ${
+                        trueAbstain ? "guardrail-abstain-rim" : ""
+                      }`}
+                    >
+                      <div className="min-w-0">
                         {/* Minimal clean status indicator ONLY while waiting for first token */}
                         {m.isStreaming && !m.content && (
-                          <div className="flex min-h-[58px] items-center text-[13px] text-[var(--text-secondary)]">
+                          <div className="flex min-h-[40px] items-center text-[13px] text-[var(--text-secondary)]">
                             <span>Searching loaded papers…</span>
                           </div>
                         )}
@@ -1569,10 +1580,11 @@ export function ChatPanel({
                                         openNow ? "bg-white" : "bg-[#949cfe]"
                                       }`}
                                     />
-                                    <span className="truncate">{pid.replace(/\.pdf$/i, "")}</span>
-                                    <span className="shrink-0 text-[#cedffc]">p.{rec.page_no}</span>
+                                    <span className="shrink-0 whitespace-nowrap font-mono text-[11px] font-medium">
+                                      {formatSourcePaperLabel(rec.paper_id)}{rec.page_no ? `, p.${rec.page_no}` : ""}
+                                    </span>
                                     {rec.section && (
-                                      <span className="hidden truncate text-[var(--text-muted)] sm:inline">
+                                      <span className="min-w-0 truncate text-[11px] opacity-70">
                                         · {rec.section}
                                       </span>
                                     )}
@@ -1655,7 +1667,7 @@ export function ChatPanel({
                                     ease: [0.22, 1, 0.36, 1],
                                   }}
                                   onClick={() => launchPrompt(q)}
-                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-left text-xs text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-left text-[12.5px] leading-snug tracking-[0.012em] [word-spacing:0.1em] text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/55 hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                                 >
                                   <Sparkles className="h-3 w-3 shrink-0 text-[#949cfe]" />
                                   <span>{q}</span>

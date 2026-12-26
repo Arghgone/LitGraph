@@ -684,7 +684,7 @@ export default function GlyphMoundVoiceInput({
         borderRadius: 22,
         background: "color-mix(in oklab, var(--color-foreground) 7%, var(--color-background))",
         boxShadow:
-          "inset 0 1px 0 color-mix(in oklab, var(--color-foreground) 6%, transparent), 0 0 0 1px color-mix(in oklab, var(--color-foreground) 5%, transparent), 0 24px 48px -16px color-mix(in oklab, black 45%, transparent)",
+          "inset 0 1px 0 color-mix(in oklab, var(--color-foreground) 6%, transparent), 0 0 0 1px rgba(180, 204, 255, 0.20), 0 24px 48px -16px color-mix(in oklab, black 45%, transparent)",
       }}
     >
       <div

@@ -209,6 +209,7 @@ export function PdfInspector({
 
   const [spotlightPhase, setSpotlightPhase] = useState<"idle" | "in" | "out">("idle");
   const [spotlightPinned, setSpotlightPinned] = useState(false);
+  const [spotlightVisible, setSpotlightVisible] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [altHeld, setAltHeld] = useState(false);
   const [textItems, setTextItems] = useState<PdfTextSpanItem[]>([]);
@@ -1202,6 +1203,14 @@ export function PdfInspector({
   const bboxVisible =
     hasBbox && (!needsSparkLand || sparkLandedId === target?.spotlightTriggerId);
 
+  // Smooth 200ms fade-in whenever spotlight target/page updates
+  useEffect(() => {
+    setSpotlightVisible(false);
+    if (!hasBbox || pageDims.w <= 0) return;
+    const raf = requestAnimationFrame(() => setSpotlightVisible(true));
+    return () => cancelAnimationFrame(raf);
+  }, [hasBbox, target?.page, target?.bbox, pageDims.w]);
+
   // Signal parent once target page is loaded, located, and scrolled into view
   useEffect(() => {
     const triggerId = target?.spotlightTriggerId;
@@ -1762,8 +1771,8 @@ export function PdfInspector({
               {hasBbox && highlightOnLeft && (
                 <>
                   <svg
-                    className={`pointer-events-none absolute inset-0 h-full w-full ${scrimTransition} ${
-                      showScrim ? "opacity-100" : "opacity-0"
+                    className={`pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-200 ease-out ${
+                      showScrim && spotlightVisible ? "opacity-100" : "opacity-0"
                     }`}
                     viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
                   >
