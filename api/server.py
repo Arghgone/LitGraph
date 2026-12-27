@@ -263,7 +263,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="LitGraph API", version="3.0.0-alpha", lifespan=lifespan)
 
+from urllib.parse import urlparse
+
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 @app.middleware("http")
@@ -276,6 +279,12 @@ async def loopback_host_guard(request: Request, call_next):
             host_only = host_hdr.split(":", 1)[0]
         if host_only not in _LOOPBACK_HOSTS:
             return JSONResponse(status_code=403, content={"detail": f"Forbidden host: {host_only}"})
+    if request.method.upper() in _MUTATING_METHODS:
+        origin = (request.headers.get("origin") or "").strip()
+        if origin:
+            origin_host = (urlparse(origin).hostname or "").strip().lower()
+            if origin_host and origin_host not in _LOOPBACK_HOSTS:
+                return JSONResponse(status_code=403, content={"detail": f"Forbidden origin: {origin_host}"})
     return await call_next(request)
 
 app.add_middleware(
@@ -460,7 +469,7 @@ def _small_talk_reply(query: str, corpus_count: int) -> str | None:
     if any(k in ql for k in ("who are", "what can")):
         return (
             f"I'm LitGraph, your local citation-grounded research assistant. "
-            f"You currently have {corpus_count} paper{'s' if corpus_count != 1 else ''} indexed in this workspace?"
+            f"You currently have {corpus_count} paper{'s' if corpus_count != 1 else ''} indexed in this workspace — "
             f"ask me to compare methods, extract formulas or tables, or jump to exact page quotes."
         )
     if corpus_count > 0:
@@ -558,13 +567,15 @@ def get_status() -> dict[str, Any]:
     corpus = _list_corpus_items()
     llm_online = is_server_online()
     hybrid_online = is_hybrid_server_online()
-    if state.gpu_state not in (GpuState.LOADING_LLM, GpuState.SWAPPING_HYBRID, GpuState.ERROR):
+    # Compute effective GPU state without mutating state.gpu_state outside state.llm_lock
+    effective_gpu_state = state.gpu_state
+    if effective_gpu_state not in (GpuState.LOADING_LLM, GpuState.SWAPPING_HYBRID, GpuState.ERROR):
         if llm_online:
-            state.gpu_state = GpuState.LLM_READY
+            effective_gpu_state = GpuState.LLM_READY
         elif hybrid_online:
-            state.gpu_state = GpuState.HYBRID_READY
+            effective_gpu_state = GpuState.HYBRID_READY
         else:
-            state.gpu_state = GpuState.IDLE
+            effective_gpu_state = GpuState.IDLE
     return {
         "profile": s.profile,
         "has_gpu": s.has_gpu,
@@ -574,7 +585,7 @@ def get_status() -> dict[str, Any]:
         "use_neo4j": False,
         "llm_idle_timeout_s": s.llm_idle_timeout_s,
         "store": retriever.store_name,
-        "gpu_state": state.gpu_state.value,
+        "gpu_state": effective_gpu_state.value,
         "gpu_error": state.gpu_error,
         "llm_online": llm_online,
         "llm_model": s.llm_model_name,
@@ -1003,29 +1014,32 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
         state.active_requests += 1
         state.last_activity = time.monotonic()
         try:
+            # Answer zero-LLM small talk immediately without waiting on state.llm_lock
+            all_papers_fast = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
+            small_talk = _small_talk_reply(req.query, len(all_papers_fast))
+            if small_talk is not None:
+                yield _sse(
+                    "meta",
+                    {
+                        "run_id": run_id,
+                        "store": retriever.store_name,
+                        "mode": "CHAT",
+                        "standalone_query": req.query,
+                        "low_confidence": False,
+                        "mentioned": [],
+                        "inferred": [],
+                        "sub_queries": [],
+                        "retrieval_ms": 0.0,
+                        "records": [],
+                    },
+                )
+                yield _sse("token", {"text": small_talk})
+                yield _sse("done", {"run_id": run_id, "elapsed_ms": 5, "total_chars": len(small_talk)})
+                return
+
             async with state.llm_lock:
                 t_ret = time.perf_counter()
-                all_papers = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
-                small_talk = _small_talk_reply(req.query, len(all_papers))
-                if small_talk is not None:
-                    yield _sse(
-                        "meta",
-                        {
-                            "run_id": run_id,
-                            "store": retriever.store_name,
-                            "mode": "CHAT",
-                            "standalone_query": req.query,
-                            "low_confidence": False,
-                            "mentioned": [],
-                            "inferred": [],
-                            "sub_queries": [],
-                            "retrieval_ms": 0.0,
-                            "records": [],
-                        },
-                    )
-                    yield _sse("token", {"text": small_talk})
-                    yield _sse("done", {"run_id": run_id, "elapsed_ms": 5, "total_chars": len(small_talk)})
-                    return
+                all_papers = all_papers_fast
 
                 # Ensure clean GPU VRAM before LLM inference
                 if settings.vram_swap:
@@ -1996,75 +2010,12 @@ def _build_pure_python_pdf(
 def _render_chat_pdf_bytes(title: str, workspace_name: str, messages: list[dict[str, str]]) -> bytes:
     from datetime import datetime
 
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
     try:
-        import fitz  # PyMuPDF
+        from src.exporter import render_chat_pdf_bytes
 
-        doc = fitz.open()
-        page_w, page_h = 595.0, 842.0
-        margin = 48.0
-        y = 56.0
-        page = doc.new_page(width=page_w, height=page_h)
-
-        page.insert_text((margin, y), (title or "LitGraph Conversation")[:90], fontsize=16, fontname="hebo", color=(0.06, 0.06, 0.12))
-        y += 20
-        page.insert_text((margin, y), f"Workspace: {workspace_name}  |  Exported: {ts}", fontsize=9, fontname="helv", color=(0.42, 0.42, 0.50))
-        y += 12
-        page.draw_line((margin, y), (page_w - margin, y), color=(0.75, 0.75, 0.82), width=0.6)
-        y += 22
-
-        for msg in messages:
-            role = str(msg.get("role") or "assistant").strip().lower()
-            label = "YOU" if role == "user" else "LITGRAPH"
-            content = str(msg.get("content") or "").strip()
-            if not content:
-                continue
-
-            if y > page_h - 90:
-                page = doc.new_page(width=page_w, height=page_h)
-                y = 56.0
-
-            page.insert_text((margin, y), label, fontsize=9, fontname="hebo", color=(0.24, 0.24, 0.65) if role == "assistant" else (0.15, 0.15, 0.20))
-            y += 16
-
-            for raw_line in content.replace("\r\n", "\n").split("\n"):
-                kind, cleaned = _classify_markdown_line(raw_line)
-                if kind == "blank":
-                    y += 6
-                    continue
-                if kind == "heading":
-                    if y > page_h - 70:
-                        page = doc.new_page(width=page_w, height=page_h)
-                        y = 56.0
-                    y += 4
-                    for line in _wrap_text_lines(cleaned, max_chars=78):
-                        if y > page_h - 56:
-                            page = doc.new_page(width=page_w, height=page_h)
-                            y = 56.0
-                        page.insert_text((margin, y), line, fontsize=11, fontname="hebo", color=(0.06, 0.06, 0.12))
-                        y += 15
-                    y += 2
-                    continue
-                for line in _wrap_text_lines(cleaned, max_chars=88):
-                    if y > page_h - 56:
-                        page = doc.new_page(width=page_w, height=page_h)
-                        y = 56.0
-                    if line:
-                        page.insert_text((margin, y), line, fontsize=10, fontname="helv", color=(0.10, 0.10, 0.14))
-                    y += 14
-
-            y += 8
-            page.draw_line((margin, y), (page_w - margin, y), color=(0.88, 0.88, 0.92), width=0.4)
-            y += 16
-
-        total = len(doc)
-        for i in range(total):
-            doc[i].insert_text((margin, page_h - 28), f"Page {i + 1} of {total}  ·  LitGraph", fontsize=8, fontname="helv", color=(0.48, 0.48, 0.55))
-
-        pdf_bytes = doc.tobytes()
-        doc.close()
-        return pdf_bytes
+        return render_chat_pdf_bytes(title, workspace_name, messages)
     except Exception:
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M")
         return _build_pure_python_pdf(title, workspace_name, ts, messages)
 
 

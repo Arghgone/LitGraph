@@ -217,3 +217,77 @@ def build_citation_audit(
             f"| {rr_s} | {r['score']:.4f} | `{bbox_s}` | {r['snippet']} |"
         )
     return {"format": "markdown", "content": "\n".join(lines), "row_count": len(rows)}
+
+
+def render_chat_pdf_bytes(
+    title: str,
+    workspace_name: str,
+    messages: list[dict[str, Any]],
+) -> bytes:
+    """Render a Unicode & math-safe multi-page chat PDF via PyMuPDF Story + subset_fonts()."""
+    import html
+    from datetime import datetime
+
+    import pymupdf
+
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    safe_title = html.escape((title or "LitGraph Conversation").strip()[:120])
+    safe_ws = html.escape((workspace_name or "default").strip())
+
+    blocks: list[str] = [
+        f"<h1>{safe_title}</h1>",
+        f"<p class='meta'>Workspace: {safe_ws} &nbsp;|&nbsp; Exported: {html.escape(ts)}</p>",
+        "<hr/>",
+    ]
+    for msg in messages:
+        role = str(msg.get("role") or "assistant").strip().lower()
+        label = "YOU" if role == "user" else "LITGRAPH"
+        cls = "user" if role == "user" else "assistant"
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            continue
+        escaped = html.escape(content).replace("\r\n", "\n").replace("\n", "<br/>")
+        blocks.append(f"<div class='msg {cls}'><div class='role'>{label}</div><div class='body'>{escaped}</div></div>")
+
+    css = """
+    body { font-family: sans-serif; font-size: 9.8pt; color: #161622; line-height: 1.45; }
+    h1 { font-size: 16pt; color: #0f0f20; margin: 0 0 4pt 0; }
+    .meta { font-size: 8.5pt; color: #66667a; margin: 0 0 8pt 0; }
+    hr { border: none; border-top: 0.6pt solid #c4c4d4; margin: 4pt 0 12pt 0; }
+    .msg { margin: 0 0 12pt 0; padding-bottom: 8pt; border-bottom: 0.4pt solid #e2e2ec; }
+    .role { font-size: 8pt; font-weight: bold; letter-spacing: 0.5pt; margin-bottom: 3pt; color: #3c3ca6; }
+    .msg.user .role { color: #2b2b38; }
+    .body { font-size: 9.8pt; }
+    """
+    full_html = f"<html><head><style>{css}</style></head><body>{''.join(blocks)}</body></html>"
+
+    mediabox = pymupdf.paper_rect("a4")
+    where = mediabox + (44, 44, -44, -44)
+    story = pymupdf.Story(html=full_html)
+    writer = pymupdf.DocumentWriter
+    buf = io.BytesIO()
+    with writer(buf) as w:
+        more = 1
+        while more:
+            dev = w.begin_page(mediabox)
+            more, _ = story.place(where)
+            story.draw(dev)
+            w.end_page()
+
+    # Re-open to stamp page numbers and subset embedded fonts cleanly
+    doc = pymupdf.open(stream=buf.getvalue(), filetype="pdf")
+    total = len(doc)
+    for i in range(total):
+        doc[i].insert_text(
+            (44, mediabox.height - 24),
+            f"Page {i + 1} of {total}  ·  LitGraph",
+            fontsize=8,
+            color=(0.45, 0.45, 0.55),
+        )
+    try:
+        doc.subset_fonts()
+    except Exception:
+        pass
+    out_bytes = doc.tobytes(garbage=3, deflate=True)
+    doc.close()
+    return out_bytes

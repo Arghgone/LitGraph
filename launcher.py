@@ -15,7 +15,7 @@ from pathlib import Path
 
 from src.config import get_settings
 from src.hybrid_manager import stop_hybrid_server
-from src.paths import ROOT, ensure_dirs
+from src.paths import LOGS_DIR, ROOT, ensure_dirs
 from src.workspaces import get_workspace_paths
 from src.server_manager import (
     disable_ecoqos_and_set_normal_priority,
@@ -198,6 +198,51 @@ def _kill_proc_tree(proc: subprocess.Popen | None, *, has_job: bool = False) -> 
         pass
 
 
+_SINGLE_INSTANCE_MUTEX = "Local\\LitGraphSingleInstanceMutex"
+
+
+def _acquire_single_instance_mutex() -> tuple[int | None, bool]:
+    """Acquire a named Win32 mutex to prevent duplicate LitGraph launcher instances."""
+    if sys.platform != "win32":
+        return None, True
+    try:
+        import ctypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = k32.CreateMutexW(None, False, _SINGLE_INSTANCE_MUTEX)
+        if not handle:
+            return None, True
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            k32.CloseHandle(handle)
+            return None, False
+        return int(handle), True
+    except Exception:
+        return None, True
+
+
+def _write_launcher_error(message: str) -> Path:
+    err_path = LOGS_DIR / "launcher_error.log"
+    try:
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with err_path.open("a", encoding="utf-8", errors="replace") as fh:
+            fh.write(f"[{stamp}] {message.rstrip()}\n")
+    except Exception:
+        pass
+    return err_path
+
+
+def _show_error_dialog(title: str, message: str) -> None:
+    if sys.platform != "win32" or os.getenv("LITGRAPH_HEADLESS") == "1":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)  # MB_ICONERROR
+    except Exception:
+        pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="LitGraph v3.0 offline launcher")
     parser.add_argument(
@@ -214,6 +259,11 @@ def main() -> int:
     args = parser.parse_args()
 
     ensure_dirs()
+    mutex_handle, is_primary = _acquire_single_instance_mutex()
+    if not is_primary:
+        log_event("startup.duplicate_instance", "noop", mutex=_SINGLE_INSTANCE_MUTEX)
+        return 0
+
     run_id = new_run_id("startup")
     set_run_id(run_id)
     sched_self = disable_ecoqos_and_set_normal_priority()
@@ -272,7 +322,13 @@ def main() -> int:
         )
         _assign_to_job(job_handle, server_process)
         disable_ecoqos_and_set_normal_priority(handle=int(getattr(server_process, "_handle", 0)) or None)
-        _wait_for_health(f"{app_url}/api/health", timeout=30)
+        healthy = _wait_for_health(f"{app_url}/api/health", timeout=30)
+        if not healthy:
+            reason = f"FastAPI backend failed health check at {app_url}/api/health within 30s."
+            err_log = _write_launcher_error(reason)
+            log_event("startup.health_failed", "error", url=app_url, error_log=str(err_log))
+            _show_error_dialog("LitGraph Startup Failed", f"{reason}\n\nDetails: {err_log}")
+            return 1
 
         log_event(
             "startup.ready",
@@ -318,8 +374,25 @@ def main() -> int:
             stop_scientific_hybrid_worker()
             stop_llm_server()
         _close_job(job_handle)
+        if mutex_handle and sys.platform == "win32":
+            try:
+                import ctypes
+
+                ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(mutex_handle)
+            except Exception:
+                pass
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        import traceback
+
+        tb = traceback.format_exc()
+        err_log = _write_launcher_error(tb)
+        _show_error_dialog("LitGraph Unexpected Error", f"LitGraph encountered an error.\n\nDetails: {err_log}")
+        raise SystemExit(1)
