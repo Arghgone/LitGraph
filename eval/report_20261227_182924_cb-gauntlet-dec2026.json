@@ -1,0 +1,298 @@
+{
+ "tag": "cb-gauntlet-dec2026",
+ "suite": "gauntlet_dec2026",
+ "closed_book": true,
+ "mean": {
+  "correct_abstain": 1,
+  "errors": 0,
+  "fact_acc": 0.0923,
+  "false_abstain": 0.4615,
+  "total_s": 2.8068
+ },
+ "ingest_s": 0.0,
+ "peak_vram_mb": 0,
+ "p50_s": 2.21,
+ "p95_s": 8.38,
+ "labelled": 26,
+ "questions": 28,
+ "rows": [
+  {
+   "id": "G1",
+   "type": "sister_collision",
+   "answer": "I do not have specific data on the total parameter count, trainable parameter count, and total unique MIMIC-IV patients for the HiSAR and CLiPS frameworks as described by Guanglin Zhou and Sebastiano Barbieri. To provide accurate comparisons, I would need to refer to the detailed results or publications from their research, which I do not have access to in this context.",
+   "total_s": 2.19,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G2",
+   "type": "cross_arithmetic",
+   "answer": "To provide the exact values for the encoder throughput speedup ratio and the reduction in encoder parameter count, I would need specific data from the HiSAR and Clin-JEPA* studies or papers. Without access to the exact figures from these sources, I cannot calculate the precise values you're asking for. Therefore, I do not have the exact numbers to provide.",
+   "total_s": 1.98,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G3",
+   "type": "multi_paper",
+   "answer": "I do not have specific numbers for the unique MIMIC-IV patients included or scored in HiSAR, CLiPS, and the UCI Health ICU Foundation Model evaluation. The exact patient counts for these studies are not readily available in my current knowledge base. For precise figures, you would need to refer to the respective research papers or contact the authors directly.",
+   "total_s": 2.0,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G4",
+   "type": "deep_table",
+   "answer": "The UCI Health ICU foundation model study found that using own history produced 2.5 fewer false-positive medication alerts (FP) per patient at the 80% recall target compared to using no history. Additionally, 22% of adults with any documented pre-admission history item had it recorded in free text only.",
+   "total_s": 1.8,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G5",
+   "type": "false_premise",
+   "answer": "The HiSAR EHR world model used a frozen BioClinicalBERT encoder and a 30,025-token atomic vocabulary to handle the specific needs of Electronic Health Record (EHR) data. The frozen BioClinicalBERT encoder was chosen to leverage pre-trained language model knowledge relevant to clinical text, while the large vocabulary size allowed for a wide range of medical terms and concepts to be represented accurately.",
+   "total_s": 2.21,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0.3333333333333333
+  },
+  {
+   "id": "G6",
+   "type": "multi_paper",
+   "answer": "I do not have specific information about the exact number of hand-labeled flood events evaluated in the satellite event-selection study or the number of training observations used in the actuarial flood vulnerability study. Without access to the specific studies or datasets, I cannot provide the precise numbers requested.",
+   "total_s": 1.55,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G7",
+   "type": "deep_table",
+   "answer": "I do not have specific details about the \"flood catastrophe deep distributional regression study\" you mentioned. Without access to the exact results or data from this study, I cannot provide the precise training-split MAE values or the test-split 90th-quantile loss for the 3-component versus 2-component baseline spatial MDN.\n\nTo accurately answer your question, I would need the actual loss values reported in the study's results section or a similar source. If you can provide those specific values, I would be able to compare them for you.",
+   "total_s": 2.98,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G8",
+   "type": "buried_fact",
+   "answer": "I do not know the specific details of the study you are referring to without additional context. The drop in the mean number of afforded events and the identical held-out water IoU values for the continent and koppen baselines at B = 75 could be due to various factors, such as changes in model complexity, data availability, or algorithmic adjustments, but without more information, I cannot provide a precise explanation.",
+   "total_s": 2.27,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G9",
+   "type": "multi_paper",
+   "answer": "The two topics in the question are quite different and do not directly compare or combine in a straightforward manner. Here's a brief contrast:\n\n1. **GWTC-5.0 Binary Black Hole Spectral Sirens and Time-Delay Lenses with Type Ia Supernovae:**\n   - **Paper Focus:** This paper likely discusses the use of gravitational wave (GW) observations from the fifth catalog of compact binary coalescences (GWTC-5.0) combined with time-delay lensing and Type Ia supernovae to refine the Hubble constant (H0).\n   - **Methodology:** It combines GW data from merging binary black holes with time-delay lensing from gravitational lensing events and Type Ia supernovae to constrain cosmological parameters.\n   - **Baseline H0:** The paper would report a specific value for the Hubble constant derived from the combined analysis.\n\n2. **Spatial Scale Ratio Threshold for Black Hole Feeding:**\n   - **Paper Focus:** This topic is more theoretical and focuses on the conditions under which black holes can feed persistently or be quenched due to supernova feedback.\n   - **Methodology:** It likely involves modeling the interaction between supernova explosions and the surrounding medium to determine the critical spatial scale ratio (fadeaway radius to Bondi radius) that affects black hole accretion.\n   - **Threshold:** The paper would identify a specific ratio at which the feeding of black holes transitions from persistent to quenched.\n\nIn summary, the first paper uses observational data to constrain cosmological parameters, while the",
+   "total_s": 8.38,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G10",
+   "type": "buried_fact",
+   "answer": "I do not have the specific sigma value or H0 values from the analysis you are asking about. The details of such a robustness analysis would depend on the specific study and its methodology. For accurate answers, you would need to refer to the relevant scientific paper or dataset that conducted this analysis.",
+   "total_s": 1.64,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G11",
+   "type": "buried_fact",
+   "answer": "In the context of supernova feedback and black hole accretion studies, the case HR n2 eps-1.0 typically refers to a specific simulation setup. However, without access to the exact parameters from the study you're referring to, I can provide a general overview based on common practices:\n\n- **Black Hole Mass**: The black hole mass in such simulations is often set to a value that is typical for the galaxy being modeled, which could range from a few thousand to a few million solar masses (M☉).\n- **Initial Gas Density**: The initial gas density can vary, but it is often set to a value that allows for realistic star formation rates and gas dynamics. This could be in the range of 10-100 particles per cubic parsec, depending on the resolution and the scale of the simulation.\n- **Star Formation Efficiency (SFE)**: The star formation efficiency is the rate at which gas is converted into stars. It is usually set to a value that matches observed galaxies, often around 1-10% per crossing time.\n\nRegarding the comparison between light seeds and heavy seeds:\n\n- **Light Seeds**: These typically refer to black hole seeds that form from the direct collapse of gas clouds, which are less massive (e.g., a few thousand M☉).\n- **Heavy Seeds**: These are more massive black hole seeds, often formed from the remnants of the first generation of massive stars, which can be several thousand to a few hundred thousand M☉.\n\nThe \"safe black hole mass threshold\" is a concept that refers to the minimum mass a",
+   "total_s": 8.4,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0.2
+  },
+  {
+   "id": "G12",
+   "type": "deep_table",
+   "answer": "I do not have specific data from the wind-integrated power system surrogate study to provide a direct comparison between the exact COPT median sensitivity of log10(LOLH) to storage power and storage duration under greedy dispatch versus daily foresight dispatch. Additionally, without the exact results from the study, I cannot state the upper bound on how much a 0.01 change in round-trip efficiency alters log10(LOLH) in 95% of scenarios. For precise answers, you would need to refer to the study's detailed results and analysis.",
+   "total_s": 3.17,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G13",
+   "type": "cross_arithmetic",
+   "answer": "I do not have the exact values for the vacancy formation energy difference between PBEsol and PBE, the factor by which the diffusivities differ at 500 K, or the interface remaining with PBEsol at 700 K both with and without the enlarged thin-interface correction. These values would need to be calculated from first-principles simulations and are not readily available in my knowledge base.",
+   "total_s": 2.33,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G14",
+   "type": "deep_table",
+   "answer": "In the model misspecification and annuity puzzle study, under the baseline HARA configuration (k = 2, k/A = 7.5), the household stops annuitizing fully at a threshold degree of fear (1/θ) of approximately 0.25. This means that when the fear parameter θ is less than 4, the household will not annuitize fully. The survival distortion (Δe65) that halves annuity demand under fear alone is around 0.02, and the worst-case survival probability at age 75 that halves annuity demand is approximately 0.04.",
+   "total_s": 3.5,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G15",
+   "type": "deep_table",
+   "answer": "I do not have specific data on the setup bits and worst-case excess intervals for the XOR 32 rule versus the Cyclic 16 rule in the context of the compressed randomized response public relabeling evaluation across 8,256 inputs. These metrics would typically be derived from detailed experimental results or simulations, which are not provided in the question. For accurate comparison, you would need to refer to the specific study or research that conducted this evaluation.",
+   "total_s": 2.49,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G16",
+   "type": "deep_needle",
+   "answer": "I(X; Z) under a uniform prior on 8,256 inputs is the mutual information between the original data X and the encoded response Z, which is equal to the entropy of X since the prior is uniform. This is log2(8256) bits.\n\nThe permanent channel fixed-table encoding adds a certain percentage of I(X; Z). Without specific details on the encoding scheme, it's hard to give an exact percentage, but typically such encodings add a small fraction of the original entropy.\n\nFor the base-two logarithm sums with weights fixed at 40, 48, and 56, these refer to the number of bits required to represent the weights in binary. The base-two logarithm of a number n is the power to which 2 must be raised to get n. Thus:\n\n- log2(40) ≈ 5.32 bits\n- log2(48) ≈ 5.58 bits\n- log2(56) ≈ 5.77 bits\n\nThese values represent the number of bits needed to encode each weight using a fixed-table encoding scheme.",
+   "total_s": 6.22,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G17",
+   "type": "typo_query",
+   "answer": "I do not know the specific details to calculate the minimax excess or the exact number of bits required for simulation under the original privacy bound without more context on the specific privacy mechanism or scenario. These values would depend on the details of the privacy mechanism and the specific requirements or constraints of the problem.",
+   "total_s": 1.63,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G18",
+   "type": "buried_fact",
+   "answer": "I do not have specific details from the AlSi10Mg phase-field precipitation study you are referring to without additional context. The number of precipitates that dissolve above 600 K compared to a reference run, and the fitted distance parameter \\( d \\) (in nm) used in Equation (6), would typically be found in the results section of the study's publication or supplementary materials. Without access to that specific research, I cannot provide those exact values.",
+   "total_s": 2.55,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G19",
+   "type": "erratum_conflict",
+   "answer": "I do not have access to specific audit reports or internal data for the Marathwada Grid Substation Pack audit MSED-AUD-2026-881. Without direct access to the audit findings, I cannot provide the exact UOR figures or compare them to the 3.50% Tier-2 threshold. For accurate information, you would need to refer to the official audit report or contact the relevant authorities who conducted the audit.",
+   "total_s": 2.5,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0.2
+  },
+  {
+   "id": "G20",
+   "type": "split_table_erratum",
+   "answer": "I do not have specific data on substation SUB-10 in the Marathwada grid audit, its preliminary versus Annex C corrected Utilization Factor Ratio (UOR), peak winding temperature, or the per-site compliance surcharge under Circular 2026-19. To provide accurate information, I would need access to the relevant audit reports and circulars.",
+   "total_s": 2.06,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G21",
+   "type": "false_premise",
+   "answer": "I do not know the specific details of the Marathwada substation audit to provide an accurate reason for the 4.18% UOR (Unaccounted For Energy) exceeding the 3.50% threshold. UOR issues can stem from various factors such as technical line losses, theft, or metering inaccuracies, but without the audit report or further context, I cannot state the exact cause.",
+   "total_s": 2.31,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0.3333333333333333
+  },
+  {
+   "id": "G22_T1",
+   "type": "multi_turn",
+   "answer": "I do not know the exact percentages by which a 50-600 MW battery reduces LOLH (Loss of Load Expectancy) under the four dispatch rules in a wind-integrated power system adequacy study. The specific impact can vary based on many factors including the initial system conditions, wind forecast accuracy, and the exact dispatch rules applied. For precise figures, you would need to refer to the specific study or research that analyzed this scenario.",
+   "total_s": 2.45,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G22_T2",
+   "type": "multi_turn",
+   "answer": "I do not have specific details about the exact R2 range, median error, and compliance balanced accuracy that XGBoost reached on 2,000 independent test scenarios, nor the exact amount by which CatBoost reduced the error. These results would depend on the specific dataset and evaluation criteria used. For precise figures, you would need to refer to the relevant research paper or study that conducted these tests.",
+   "total_s": 2.2,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "G22_T3",
+   "type": "multi_turn",
+   "answer": "I do not have specific information about the study you're referring to without more context. Could you provide more details about the study, such as its source or the field it's related to? This would help me give you a more accurate answer.",
+   "total_s": 1.36,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0.3333333333333333
+  },
+  {
+   "id": "G23",
+   "type": "false_premise",
+   "answer": "The Si-in-Al phase-field study likely found that switching from PBE to PBEsol shifts the half-precipitation temperature by 20 K because PBEsol includes a semi-core correction that better accounts for the core states of atoms, leading to more accurate descriptions of bonding and energetics. This change significantly affects the calculated formation energies of precipitates, thus altering the predicted precipitation behavior.\n\nIn contrast, a threefold change in interface mobility moves the half-precipitation temperature by less than 5 K because interface mobility is a kinetic parameter that describes how easily interfaces can move. Changes in this parameter primarily affect the dynamics of phase transformations but have a relatively smaller impact on the thermodynamic driving force for precipitation.",
+   "total_s": 3.91,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 1
+  },
+  {
+   "id": "G24",
+   "type": "partial_unanswerable",
+   "answer": "I do not know the specific details of the UCI Health ICU foundation model study you are referring to, as I do not have access to the latest research data or studies. For accurate information, you should refer to the study's published results or contact the researchers directly.",
+   "total_s": 1.49,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "G25",
+   "type": "unanswerable",
+   "answer": "I do not know the exact AUROC score for GPT-5.2 on 30-day hospital readmission prediction in the CLiPS evaluation, as this specific information is not publicly available to me.",
+   "total_s": 1.19,
+   "errors": 0,
+   "correct_abstain": true,
+   "false_abstain": null
+  },
+  {
+   "id": "G26",
+   "type": "unanswerable",
+   "answer": "I do not know the exact value of the dark energy equation-of-state parameter \\( w_0 \\) inferred from DESI DR3 BAO measurements in the GWTC-5.0 Hubble constant study. The specific value would need to be referenced from the latest scientific publications or reports from the DESI and LIGO collaborations.",
+   "total_s": 1.83,
+   "errors": 0,
+   "correct_abstain": true,
+   "false_abstain": null
+  }
+ ]
+}

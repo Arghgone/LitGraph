@@ -136,8 +136,9 @@ def _select_score_driven(
     top_k: int,
     max_per_page: int = 2,
     doc_margin: float = 2.5,
+    num_subclauses: int = 0,
 ) -> list[dict]:
-    """Agnostic diversity selection driven purely by cross-encoder logits."""
+    """Agnostic diversity + xQuAD sub-clause aspect selection driven purely by cross-encoder logits."""
     if not pool_sorted:
         return []
     top1 = float(pool_sorted[0].get("rerank_score", 0.0))
@@ -170,7 +171,7 @@ def _select_score_driven(
         if page_counts.get(pk, 0) >= cap:
             return False
         v = Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
-        if any(_text_cosine(v, sv) > 0.88 for sv in sel_vecs):
+        if any(_text_cosine(v, sv) > 0.82 for sv in sel_vecs):
             return False
         chosen.append(r)
         seen_ids.add(id(r))
@@ -178,6 +179,23 @@ def _select_score_driven(
         sel_vecs.append(v)
         return True
 
+    # 1. Aspect guarantee (xQuAD-style): top-1 winner per sub-clause (if logit >= -1.5)
+    max_q_len = max((len(r.get("_q_scores") or []) for r in pool_sorted), default=0)
+    n_sub = max(num_subclauses, max(0, max_q_len - 1))
+    if n_sub >= 1:
+        for ci in range(1, n_sub + 1):
+            if len(chosen) >= top_k:
+                break
+            clause_cands = [
+                r for r in pool_sorted
+                if isinstance(r.get("_q_scores"), list) and len(r["_q_scores"]) > ci and float(r["_q_scores"][ci]) >= -1.5
+            ]
+            clause_cands.sort(key=lambda r: float(r["_q_scores"][ci]), reverse=True)
+            for r in clause_cands:
+                if _try_add(r):
+                    break
+
+    # 2. Competitive-document guarantee (only when >= 2 papers genuinely scored well)
     if len(competitive_docs) >= 2:
         per_doc_guarantee = 2 if len(competitive_docs) <= 3 and top_k >= 6 else 1
         for _ in range(per_doc_guarantee):
@@ -188,6 +206,7 @@ def _select_score_driven(
                     if r.get("paper_id") == pid and _try_add(r):
                         break
 
+    # 3. Fill remaining slots strictly by descending cross-encoder score
     for r in pool_sorted:
         if len(chosen) >= top_k:
             break
@@ -308,7 +327,7 @@ class LitGraphReranker:
             if self._encoder is not None:
                 return self._encoder
 
-            threads = min(4, max(1, (os.cpu_count() or 4) // 2))
+            threads = min(8, max(2, os.cpu_count() or 4))
             FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
             try:
                 from fastembed.rerank.cross_encoder import TextCrossEncoder
@@ -395,16 +414,40 @@ class LitGraphReranker:
             seen_cids.add(rcid)
             deduped_records.append(r)
 
-        scored_queries = valid_queries[:2]
-        scored_records = _cap_per_doc_pool(deduped_records, max_cands=20)
+        scored_queries = valid_queries[:3]
+        scored_records = _cap_per_doc_pool(deduped_records, max_cands=18)
 
         t0 = time.perf_counter()
         joined_q = " ".join(scored_queries)
         docs = [_build_candidate_doc(r, query=joined_q) for r in scored_records]
         top1_before = f"{scored_records[0].get('paper_id')}:p.{scored_records[0].get('page_no')}"
 
+        # Sparse cross-encoding: score ALL candidates vs full query (q0),
+        # and only candidates surfaced by sub-clause ci (up to 6 each) vs ci.
+        score_matrix: list[list[float]] = [[-99.0] * len(scored_records) for _ in scored_queries]
+        sparse_pairs: list[tuple[int, int]] = [(0, i) for i in range(len(scored_records))]
+        for ci in range(1, len(scored_queries)):
+            picked_for_ci: list[int] = []
+            for idx, rec in enumerate(scored_records):
+                cidxs = rec.get("_clause_idxs") or rec.get("_matched_clauses") or set()
+                if ci in cidxs:
+                    picked_for_ci.append(idx)
+                    if len(picked_for_ci) >= 6:
+                        break
+            if not picked_for_ci:
+                picked_for_ci = list(range(min(4, len(scored_records))))
+            for idx in picked_for_ci:
+                sparse_pairs.append((ci, idx))
+
         try:
-            score_matrix = [self._score_one(encoder, q, docs) for q in scored_queries]
+            by_q: dict[int, list[int]] = {}
+            for ci, idx in sparse_pairs:
+                by_q.setdefault(ci, []).append(idx)
+            for ci, idxs in by_q.items():
+                sub_docs = [docs[i] for i in idxs]
+                sub_scores = self._score_one(encoder, scored_queries[ci], sub_docs)
+                for idx, sc in zip(idxs, sub_scores):
+                    score_matrix[ci][idx] = float(sc)
         except Exception as exc:
             log_event(
                 "retrieve.rerank",
@@ -420,13 +463,17 @@ class LitGraphReranker:
         enriched_by_idx: list[dict] = []
         for idx, rec in enumerate(scored_records):
             item = dict(rec)
-            max_all = max(q_scores[idx] for q_scores in score_matrix)
-            if len(score_matrix) > 1:
-                full_q_sc = score_matrix[0][idx]
+            q_scores_for_rec = [float(qs[idx]) for qs in score_matrix]
+            scored_vals = [v for v in q_scores_for_rec if v > -90.0] or [0.0]
+            max_all = max(scored_vals)
+            if len(scored_vals) > 1:
+                full_q_sc = q_scores_for_rec[0] if q_scores_for_rec[0] > -90.0 else max_all
                 best_ce = 0.70 * full_q_sc + 0.30 * max_all
             else:
                 best_ce = max_all
             conf = _sigmoid(best_ce)
+            item["_q_scores"] = q_scores_for_rec
+            item["_ce_pairs_scored"] = len(sparse_pairs)
             item["wrrf_score"] = item.get("score", 0.0)
             item["rerank_score"] = round(best_ce, 4)
             item["confidence"] = round(conf, 4)
@@ -473,6 +520,7 @@ class LitGraphReranker:
                 enriched,
                 top_k=top_k,
                 max_per_page=effective_max_per_page or 2,
+                num_subclauses=max(0, len(scored_queries) - 1),
             )
             if low_conf:
                 for r in out:

@@ -631,6 +631,13 @@ class SQLiteBackend:
                             "INSERT OR REPLACE INTO mentions(doc_id, entity_id, count) VALUES (?, ?, ?)",
                             (doc_id, eid, int(c.get("count", 1))),
                         )
+                        for al in c.get("aliases") or []:
+                            al_norm = re.sub(r"[^a-z0-9]+", " ", str(al).lower()).strip()
+                            if al_norm:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO entity_aliases(alias_norm, entity_id) VALUES (?, ?)",
+                                    (al_norm, eid),
+                                )
 
                     for r in citations:
                         conn.execute(
@@ -1126,12 +1133,13 @@ class SQLiteBackend:
         with self._connect() as conn:
             c_rows = conn.execute(
                 """
-                SELECT e.name, e.kind, d.filename
+                SELECT e.id AS eid, e.name, e.kind, d.filename
                 FROM mentions m
                 JOIN entities e ON e.id = m.entity_id
                 JOIN documents d ON d.id = m.doc_id
                 """
             ).fetchall()
+            a_rows = conn.execute("SELECT entity_id, alias_norm FROM entity_aliases").fetchall()
             r_rows = conn.execute(
                 """
                 SELECT r.ref_key, r.label, d.filename
@@ -1149,17 +1157,23 @@ class SQLiteBackend:
                 """
             ).fetchall()
 
-        c_map: dict[tuple[str, str], tuple[str, set[str]]] = {}
+        aliases_by_eid: dict[int, set[str]] = {}
+        for ar in a_rows:
+            aliases_by_eid.setdefault(int(ar["entity_id"]), set()).add(str(ar["alias_norm"]))
+
+        c_map: dict[tuple[str, str], tuple[str, set[str], set[str]]] = {}
         for r in c_rows:
             key = (str(r["name"]).lower(), str(r["kind"]))
+            al_set = aliases_by_eid.get(int(r["eid"]), set())
             entry = c_map.get(key)
             if entry is None:
-                c_map[key] = (str(r["name"]), {str(r["filename"])})
+                c_map[key] = (str(r["name"]), {str(r["filename"])}, set(al_set))
             else:
                 entry[1].add(str(r["filename"]))
+                entry[2].update(al_set)
         shared_concepts = [
-            {"name": name, "kind": kind, "papers": sorted(pids)}
-            for (_nm, kind), (name, pids) in c_map.items()
+            {"name": name, "kind": kind, "papers": sorted(pids), "aliases": sorted(als)}
+            for (_nm, kind), (name, pids, als) in c_map.items()
             if len(pids) >= min_shared
         ]
         shared_concepts.sort(key=lambda x: (-len(x["papers"]), x["kind"], x["name"]))
@@ -1213,10 +1227,11 @@ class SQLiteBackend:
             with self._connect() as conn:
                 c_rows = conn.execute(
                     """
-                    SELECT e.norm, e.kind, e.name, d.filename
+                    SELECT e.id AS eid, e.norm, e.kind, e.name, d.filename, ea.alias_norm
                     FROM mentions m
                     JOIN entities e ON e.id = m.entity_id
                     JOIN documents d ON d.id = m.doc_id
+                    LEFT JOIN entity_aliases ea ON ea.entity_id = e.id
                     """
                 ).fetchall()
                 r_rows = conn.execute(
@@ -1233,7 +1248,14 @@ class SQLiteBackend:
                 if pid_set and fn not in pid_set:
                     continue
                 norm = str(r["norm"])
-                if any(t == norm or (len(t) >= 4 and (t in norm or norm in t)) for t in terms):
+                alias_norm = str(r["alias_norm"] or "")
+                matched = any(
+                    t == norm
+                    or (alias_norm and t == alias_norm)
+                    or (len(t) >= 4 and (t in norm or norm in t))
+                    for t in terms
+                )
+                if matched:
                     key = (norm, str(r["kind"]))
                     entry = c_map.get(key)
                     if entry is None:

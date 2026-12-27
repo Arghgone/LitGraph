@@ -137,7 +137,7 @@ class TestSprint2Rag(unittest.TestCase):
         ctx, meta = syn._build_context(records, query="compare", mode="MULTI_PAPER")
         ev_map = meta["evidence_map"]
         # Every [E#] header written in prompt must match meta["evidence_map"]["E#"]["paper_id"] identically
-        headers = re.findall(r"\[(E\d+)\]\s*\(paper:\s*([^,\)]+),\s*page:\s*(\d+)", ctx)
+        headers = re.findall(r"\[(E\d+)\]\s*\(paper:\s*([^|\)]+)\|[^)]*?page:\s*(\d+)", ctx)
         self.assertGreaterEqual(len(headers), 4)
         for eid, pid, pno in headers:
             self.assertIn(eid, ev_map)
@@ -234,6 +234,112 @@ class TestSprint2Rag(unittest.TestCase):
         phrase = "quantum models were consistently more accurate"
         self.assertFalse(has_unnegated_term(f"The statement that {phrase} is not supported.", phrase))
         self.assertTrue(has_unnegated_term(f"We confirmed that {phrase} on every grid.", phrase))
+
+    def test_decompose_query_splits_comparative_and_multi_aspect(self):
+        from src.decomposer import decompose_query
+
+        q1 = "Compare HiSAR versus CLiPS: state total params"
+        s1 = decompose_query(q1, enabled=True, use_llm=False)
+        self.assertGreaterEqual(len(s1), 2)
+        self.assertEqual(s1[0], q1)
+
+        q2 = "In study X, what is the baseline accuracy, and what percentage had missing values?"
+        s2 = decompose_query(q2, enabled=True, use_llm=False)
+        self.assertGreaterEqual(len(s2), 2)
+        self.assertEqual(s2[0], q2)
+
+    def test_retriever_soft_mention_never_excludes_other_papers(self):
+        import numpy as np
+        from src.retriever import LitGraphRetriever
+
+        backend = MagicMock()
+        backend.name = "sqlite"
+        backend.indexed_paper_ids.return_value = {"a.pdf", "b.pdf"}
+
+        def _fake_local(query, q_emb, top_k=6, *, paper_ids=None, lexical_query=None):
+            if paper_ids == {"a.pdf"}:
+                return [{"cid": "a_c0", "paper_id": "a.pdf", "page_no": 1, "text": "Paper A result", "score": 0.9}]
+            return [
+                {"cid": "a_c0", "paper_id": "a.pdf", "page_no": 1, "text": "Paper A result", "score": 0.9},
+                {"cid": "b_c0", "paper_id": "b.pdf", "page_no": 2, "text": "Paper B comparison", "score": 0.85},
+            ]
+
+        backend.retrieve_local.side_effect = _fake_local
+        embedder = MagicMock()
+        embedder.embed.return_value = [np.array([0.1] * 384, dtype=np.float32)]
+        ret = LitGraphRetriever(backend=backend, embedder=embedder)
+        cands = ret._federated_clause_candidates(
+            "Compare a.pdf against others", [0.1] * 384, ["Compare a.pdf against others"], cand_k=24, mentioned=["a.pdf"]
+        )
+        pids = {c["paper_id"] for c in cands}
+        self.assertIn("a.pdf", pids)
+        self.assertIn("b.pdf", pids)
+
+    def test_select_score_driven_preserves_subclause_aspect(self):
+        from src.reranker import _select_score_driven
+
+        pool = [
+            {"paper_id": "A.pdf", "page_no": 1, "text": "clause one alpha", "rerank_score": 8.0, "_q_scores": [8.0, 8.5, -4.0]},
+            {"paper_id": "A.pdf", "page_no": 2, "text": "clause one beta", "rerank_score": 7.8, "_q_scores": [7.8, 8.2, -3.5]},
+            {"paper_id": "A.pdf", "page_no": 3, "text": "clause one gamma", "rerank_score": 7.6, "_q_scores": [7.6, 8.0, -3.8]},
+            {"paper_id": "A.pdf", "page_no": 4, "text": "clause one delta", "rerank_score": 7.4, "_q_scores": [7.4, 7.9, -3.9]},
+            {"paper_id": "B.pdf", "page_no": 36, "text": "clause two target answer", "rerank_score": 2.9, "_q_scores": [1.5, -3.0, 7.0]},
+        ]
+        chosen = _select_score_driven(pool, top_k=3, max_per_page=2, num_subclauses=2)
+        self.assertTrue(any(r["page_no"] == 36 for r in chosen))
+
+    def test_rerank_multi_sparse_pair_count(self):
+        from src.reranker import LitGraphReranker
+
+        rr = LitGraphReranker(enabled=True)
+        total_pairs = 0
+
+        class _CountingEncoder:
+            def rerank(self, query, docs, batch_size=16):
+                nonlocal total_pairs
+                total_pairs += len(docs)
+                return [float(i) for i in range(len(docs))]
+
+        rr._encoder = _CountingEncoder()
+        recs = [
+            {
+                "cid": f"c{i}",
+                "paper_id": f"p{i % 3}.pdf",
+                "page_no": i + 1,
+                "text": f"Distinct evidence paragraph number {i} with unique tokens w{i}x.",
+                "score": 1.0 - i * 0.02,
+                "_clause_idxs": {0, 1} if i < 4 else ({0, 2} if i < 8 else {0}),
+            }
+            for i in range(18)
+        ]
+        rr.rerank_multi(["full query", "clause one", "clause two"], recs, top_k=6, score_driven=True)
+        self.assertLess(total_pairs, 3 * 18)
+        self.assertLessEqual(total_pairs, 30)
+
+    def test_rewrite_evidence_ids_expands_range(self):
+        from src.synthesizer import rewrite_evidence_ids
+
+        emap = {
+            "E1": {"paper_id": "a.pdf", "page_no": 1},
+            "E2": {"paper_id": "a.pdf", "page_no": 2},
+            "E3": {"paper_id": "b.pdf", "page_no": 5},
+        }
+        out, warns = rewrite_evidence_ids("Supported by [E1-E3].", emap)
+        self.assertEqual(warns, [])
+        self.assertIn("[a.pdf, Page 1]", out)
+        self.assertIn("[a.pdf, Page 2]", out)
+        self.assertIn("[b.pdf, Page 5]", out)
+
+    def test_build_context_embeds_paper_title_in_header(self):
+        from src.synthesizer import LitGraphSynthesizer
+
+        syn = LitGraphSynthesizer()
+        ctx, _meta = syn._build_context(
+            [{"paper_id": "2612.09457.pdf", "paper_title": "Simulating the Patient, Not Just the Population", "page_no": 11, "section": "Table S3", "text": "body text"}],
+            query="patient",
+            mode="LOCAL",
+        )
+        self.assertIn("title: Simulating the Patient, Not Just the Population", ctx)
 
     def test_sqlite_workspace_switch_zero_leak(self):
         import importlib

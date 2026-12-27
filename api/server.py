@@ -39,6 +39,7 @@ from src.ingest import run_ingest_pipeline
 from src.paths import ensure_dirs
 from src.reranker import get_reranker
 from src.voice_engine import synthesize_wav_bytes, transcribe_wav_bytes, voice_status, warmup_stt
+from src.voice_gate import MAX_AUDIO_BYTES, get_voice_readiness, validate_audio_payload
 from src.workspaces import (
     create_workspace,
     delete_workspace,
@@ -121,12 +122,45 @@ class GpuState(str, Enum):
     ERROR = "ERROR"
 
 
+class _ScopedLock:
+    """Thread-safe lock usable with both sync `with` and FastAPI `async with`."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    def __enter__(self) -> "_ScopedLock":
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self._lock.release()
+
+    async def __aenter__(self) -> "_ScopedLock":
+        await asyncio.to_thread(self._lock.acquire)
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        self._lock.release()
+
+
 class AppState:
     def __init__(self) -> None:
         self.retriever: LitGraphRetriever | None = None
         self.synthesizer: LitGraphSynthesizer | None = None
-        self.store_lock = asyncio.Lock()
-        self.llm_lock = asyncio.Lock()
+        self.ingest_lock = _ScopedLock()
+        self.db_reload_lock = _ScopedLock()
+        self.llm_lock = _ScopedLock()
+        self.voice_lock = _ScopedLock()
+        self.store_lock = self.ingest_lock  # backward-compatible alias
         self.gpu_state: GpuState = GpuState.IDLE
         self.gpu_error: str | None = None
         self.last_activity: float = time.monotonic()
@@ -581,7 +615,7 @@ async def wipe_corpus() -> dict[str, Any]:
                     fp.unlink(missing_ok=True)
                     removed_files += 1
         await asyncio.to_thread(retriever.backend.clear_all)
-        await asyncio.to_thread(retriever.reload_store)
+        await asyncio.to_thread(_reload_retriever_store, retriever)
         log_event("api.clear_corpus", "ok", run_id=rid, backend=retriever.store_name, removed_files=removed_files)
     return {"ok": True, "removed_files": removed_files, "store": retriever.store_name}
 
@@ -605,7 +639,7 @@ async def delete_corpus_item(paper_id: str) -> dict[str, Any]:
         if cache_path.parent == docling_cache.resolve():
             cache_path.unlink(missing_ok=True)
         await asyncio.to_thread(retriever.backend.delete_paper, safe_name)
-        await asyncio.to_thread(retriever.reload_store)
+        await asyncio.to_thread(_reload_retriever_store, retriever)
         log_event("api.delete_paper", "ok", run_id=rid, paper_id=safe_name, backend=retriever.store_name)
     return {"ok": True, "deleted": safe_name, "store": retriever.store_name}
 
@@ -1495,7 +1529,7 @@ async def ingest_stream(
                     yield _sse("log", {"line": _stamp("LLM server online." if ok else "WARNING: LLM server did not come online.")})
 
             if retriever.store_name != "local":
-                await asyncio.to_thread(retriever.reload_store)
+                await asyncio.to_thread(_reload_retriever_store, retriever)
             total_s = round(time.perf_counter() - t_batch, 2)
             yield f"data: {json.dumps({'type': 'phase', 'phase': 'complete', 'ts_ms': round(time.time() * 1000, 1), 'meta': {'returncode': rc, 'elapsed_s': total_s}}, ensure_ascii=False)}\n\n"
             log_event(
@@ -1615,7 +1649,7 @@ async def api_sync_cache() -> dict[str, Any]:
                 idx.close()
 
         synced = await asyncio.to_thread(_do_sync)
-        await asyncio.to_thread(retriever.reload_store)
+        await asyncio.to_thread(_reload_retriever_store, retriever)
         await asyncio.to_thread(save_report)
     return {"ok": True, "synced": synced, "store": retriever.store_name}
 
@@ -1673,7 +1707,7 @@ async def api_create_workspace(req: CreateWorkspaceRequest) -> dict[str, Any]:
     if req.switch:
         async with state.store_lock:
             ws = await asyncio.to_thread(switch_workspace, ws["id"])
-            await asyncio.to_thread(retriever.reload_store)
+            await asyncio.to_thread(_reload_retriever_store, retriever)
     return {
         "ok": True,
         "workspace": ws,
@@ -1690,7 +1724,7 @@ async def api_switch_workspace(workspace_id: str) -> dict[str, Any]:
             ws = await asyncio.to_thread(switch_workspace, workspace_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        await asyncio.to_thread(retriever.reload_store)
+        await asyncio.to_thread(_reload_retriever_store, retriever)
         corpus = _list_corpus_items()
     return {
         "ok": True,
@@ -1709,7 +1743,7 @@ async def api_delete_workspace(workspace_id: str) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if res.get("switched_to_default"):
-            await asyncio.to_thread(retriever.reload_store)
+            await asyncio.to_thread(_reload_retriever_store, retriever)
     return {"ok": True, **res, "workspaces": list_workspaces()}
 
 
@@ -2108,6 +2142,12 @@ class VoiceSpeakRequest(BaseModel):
     speed: float = 1.05
 
 
+def _reload_retriever_store(retriever: LitGraphRetriever) -> None:
+    """Fast pointer-swap reload guarded only by db_reload_lock."""
+    with state.db_reload_lock:
+        retriever.reload_store()
+
+
 @app.get("/api/voice/status")
 def api_voice_status() -> dict[str, Any]:
     return voice_status()
@@ -2121,7 +2161,10 @@ class VoiceWarmupRequest(BaseModel):
 async def api_voice_warmup(req: VoiceWarmupRequest | None = None) -> dict[str, Any]:
     model = req.model if req else None
     try:
-        return await asyncio.to_thread(warmup_stt, model)
+        async with state.voice_lock:
+            return await asyncio.to_thread(warmup_stt, model)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"STT warmup failed: {exc}") from exc
 
@@ -2133,10 +2176,14 @@ async def api_voice_transcribe(
     partial: bool = Form(False),
 ) -> dict[str, Any]:
     data = await audio.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty audio upload")
     try:
-        result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
+        validate_audio_payload(len(data))
+    except ValueError as exc:
+        code = 413 if len(data) > MAX_AUDIO_BYTES else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    try:
+        async with state.voice_lock:
+            result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
         return {
             "text": result.get("text", ""),
             "model": result.get("model", ""),
@@ -2145,6 +2192,8 @@ async def api_voice_transcribe(
             "peak": result.get("peak", 0.0),
             "duration_s": result.get("duration_s", 0.0),
         }
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -2154,9 +2203,10 @@ async def api_voice_speak(req: VoiceSpeakRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Empty text")
     try:
-        wav_bytes, tier = await asyncio.to_thread(
-            synthesize_wav_bytes, req.text, req.voice, req.speed
-        )
+        async with state.voice_lock:
+            wav_bytes, tier = await asyncio.to_thread(
+                synthesize_wav_bytes, req.text, req.voice, req.speed
+            )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:

@@ -14,6 +14,7 @@ httpx>=0.27.0
 psutil>=5.9.0
 faster-whisper>=1.1.0
 kokoro-onnx>=0.4.0
+yake>=0.4.8
 
 # Optional GPU / Hybrid AI table+OCR backend (install on GPU machines):
 # pip install "opendataloader-pdf[hybrid]"

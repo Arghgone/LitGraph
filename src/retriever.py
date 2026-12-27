@@ -426,6 +426,77 @@ class LitGraphRetriever:
                 break
         return targets[:max_targets]
 
+    def _federated_clause_candidates(
+        self,
+        full_query: str,
+        full_emb: list[float],
+        sub_queries: list[str],
+        *,
+        cand_k: int,
+        mentioned: list[str],
+    ) -> list[dict]:
+        """Union soft-mention boost + unscoped full-query pool + per-clause sub-query pools."""
+        merged: dict[str, dict] = {}
+
+        def _merge(hits: list[dict], clause_idx: int) -> None:
+            for rec in hits:
+                cid = str(rec.get("cid") or f"{rec.get('paper_id')}_{rec.get('page_no')}_{id(rec)}")
+                existing = merged.get(cid)
+                if existing is None:
+                    item = dict(rec)
+                    item["signals"] = list(rec.get("signals") or [])
+                    item["_matched_clauses"] = {clause_idx}
+                    item["_clause_idxs"] = {clause_idx}
+                    merged[cid] = item
+                else:
+                    if float(rec.get("score") or 0.0) > float(existing.get("score") or 0.0):
+                        existing["score"] = rec["score"]
+                    existing["signals"] = sorted(set(existing.get("signals") or []) | set(rec.get("signals") or []))
+                    existing.setdefault("_matched_clauses", set()).add(clause_idx)
+                    existing.setdefault("_clause_idxs", set()).add(clause_idx)
+                    if rec.get("table_markdown") and not existing.get("table_markdown"):
+                        existing["table_markdown"] = rec["table_markdown"]
+
+        # 1. Soft mention boost (never hard-exclude the rest of the corpus on auto-detected mentions)
+        full_unscoped = self.backend.retrieve_local(
+            full_query, full_emb, top_k=cand_k, paper_ids=None, lexical_query=full_query
+        )
+        if mentioned:
+            mention_hits = self.backend.retrieve_local(
+                full_query, full_emb, top_k=14, paper_ids=set(mentioned), lexical_query=full_query
+            )
+            _merge(mention_hits, 0)
+        _merge(full_unscoped, 0)
+
+        # 2. Per-clause federated retrieval in one single batched embed call
+        clauses = [sq for sq in sub_queries[1:] if sq and sq.lower() != full_query.lower()]
+        clause_pools: list[list[dict]] = []
+        if clauses:
+            c_embs = embed_texts(self.embedder, clauses)
+            for ci, (sq, sq_emb) in enumerate(zip(clauses, c_embs), start=1):
+                c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq)
+                _merge(c_hits, ci)
+                clause_pools.append(c_hits[:4])
+
+        # 3. Interleave top 10 from full query + top 4 from each sub-clause (up to 18 unique)
+        ordered: list[dict] = []
+        seen_cids: set[str] = set()
+        for src_list in [full_unscoped[:10], *clause_pools]:
+            for rec in src_list:
+                cid = str(rec.get("cid") or "")
+                if cid and cid in merged and cid not in seen_cids:
+                    ordered.append(merged[cid])
+                    seen_cids.add(cid)
+                    if len(ordered) >= 18:
+                        return ordered
+        for cid, rec in sorted(merged.items(), key=lambda kv: float(kv[1].get("score") or 0.0), reverse=True):
+            if cid not in seen_cids:
+                ordered.append(rec)
+                seen_cids.add(cid)
+                if len(ordered) >= 18:
+                    break
+        return ordered
+
     def _retrieve_pool_for_subqueries(
         self,
         sub_queries: list[str],
@@ -596,25 +667,27 @@ class LitGraphRetriever:
             cards = self.backend.retrieve_global()
             cand_k = max(40, k * 6)
             t_r0 = time.perf_counter()
-            candidates = self.backend.retrieve_local(
+            candidates = self._federated_clause_candidates(
                 effective_query,
                 q_emb,
-                top_k=cand_k,
-                lexical_query=effective_query,
+                sub_queries_raw,
+                cand_k=cand_k,
+                mentioned=mentioned,
             )
             recall_ms = (time.perf_counter() - t_r0) * 1000
             raw_candidates = list(candidates)
+            effective_k = min(10, max(k, 8))
             if use_rerank and candidates:
                 t_rr0 = time.perf_counter()
                 reranked = self.reranker.rerank_multi(
-                    clean_subs,
+                    sub_queries_raw,
                     candidates,
-                    top_k=min(10, max(k, 8)),
+                    top_k=effective_k,
                     score_driven=True,
                 )
                 rerank_ms += (time.perf_counter() - t_rr0) * 1000
             else:
-                reranked = candidates[: min(10, max(k, 8))]
+                reranked = candidates[:effective_k]
             records = list(reranked)
             covered = {r.get("paper_id") for r in records}
             n_cards = max(1, len(cards))
@@ -710,29 +783,30 @@ class LitGraphRetriever:
                 records.insert(0, kg_rec)
 
         else:
-            scoped = set(mentioned) if mentioned else None
             cand_k = max(40, k * 6) if use_rerank else k
             t_r0 = time.perf_counter()
-            records = self._retrieve_pool_for_subqueries(
-                clean_subs,
-                sub_embs,
+            records = self._federated_clause_candidates(
+                effective_query,
+                q_emb,
+                sub_queries_raw,
                 cand_k=cand_k,
-                paper_ids=scoped,
+                mentioned=mentioned,
             )
             recall_ms = (time.perf_counter() - t_r0) * 1000
             raw_candidates = list(records)
+            effective_k = min(10, max(k, 8)) if len(sub_queries_raw) >= 2 else min(10, max(k, 8))
             if use_rerank:
                 t_rr0 = time.perf_counter()
-                rerank_subs = [effective_query] + [sq for sq in clean_subs if sq.lower() != effective_query.lower()]
+                rerank_subs = [effective_query] + [sq for sq in sub_queries_raw[1:] if sq.lower() != effective_query.lower()]
                 records = self.reranker.rerank_multi(
                     rerank_subs,
                     records,
-                    top_k=min(10, max(k, 8)),
+                    top_k=effective_k,
                     score_driven=True,
                 )
                 rerank_ms = (time.perf_counter() - t_rr0) * 1000
             else:
-                records = records[:k]
+                records = records[:effective_k]
 
             distinct_selected = {
                 str(r.get("paper_id") or "")

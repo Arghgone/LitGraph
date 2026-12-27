@@ -1,0 +1,1132 @@
+[
+ {
+  "id": "G1",
+  "type": "sister_collision",
+  "papers": [
+   "2612.09456.pdf",
+   "2612.09457.pdf"
+  ],
+  "question": "Compare the two MIMIC-IV EHR modeling frameworks by Guanglin Zhou and Sebastiano Barbieri (HiSAR versus CLiPS): state the total parameter count, trainable parameter count, and total unique MIMIC-IV patients in the processed cohort for each.",
+  "facts": [
+   [
+    "30.0",
+    "29.97"
+   ],
+   [
+    "155.0"
+   ],
+   [
+    "23.6"
+   ],
+   [
+    "50,645",
+    "50645"
+   ],
+   [
+    "143,480",
+    "143480"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   7,
+   10,
+   11
+  ],
+  "evidence": [
+   {
+    "paper": "2612.09456.pdf",
+    "page": 7,
+    "quote": "30.0M"
+   },
+   {
+    "paper": "2612.09456.pdf",
+    "page": 10,
+    "quote": "50,645 unique patients"
+   },
+   {
+    "paper": "2612.09457.pdf",
+    "page": 10,
+    "quote": "143,480"
+   },
+   {
+    "paper": "2612.09457.pdf",
+    "page": 11,
+    "quote": "155.0M"
+   }
+  ]
+ },
+ {
+  "id": "G2",
+  "type": "cross_arithmetic",
+  "papers": [
+   "2612.09456.pdf"
+  ],
+  "question": "In the HiSAR efficiency analysis on one NVIDIA H200 GPU, calculate both the exact encoder throughput speedup ratio (HiSAR divided by Clin-JEPA*) and the exact reduction in encoder parameter count in millions.",
+  "facts": [
+   [
+    "134,389",
+    "134389"
+   ],
+   [
+    "561"
+   ],
+   [
+    "239.5",
+    "239.6",
+    "239.55",
+    "240"
+   ],
+   [
+    "595.4"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   7
+  ],
+  "evidence": [
+   {
+    "paper": "2612.09456.pdf",
+    "page": 7,
+    "quote": "134,389"
+   },
+   {
+    "paper": "2612.09456.pdf",
+    "page": 7,
+    "quote": "601.2M"
+   }
+  ]
+ },
+ {
+  "id": "G3",
+  "type": "multi_paper",
+  "papers": [
+   "2612.09456.pdf",
+   "2612.09457.pdf",
+   "2612.32494.pdf"
+  ],
+  "question": "All three clinical EHR/ICU papers evaluate on MIMIC-IV. How many unique MIMIC-IV patients were included or scored in HiSAR, CLiPS, and the UCI Health ICU Foundation Model evaluation respectively?",
+  "facts": [
+   [
+    "50,645",
+    "50645"
+   ],
+   [
+    "143,480",
+    "143480"
+   ],
+   [
+    "25,263",
+    "25263"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   10,
+   25
+  ],
+  "evidence": [
+   {
+    "paper": "2612.09456.pdf",
+    "page": 10,
+    "quote": "50,645 unique patients"
+   },
+   {
+    "paper": "2612.09457.pdf",
+    "page": 10,
+    "quote": "143,480"
+   },
+   {
+    "paper": "2612.32494.pdf",
+    "page": 25,
+    "quote": "25,263"
+   }
+  ]
+ },
+ {
+  "id": "G4",
+  "type": "deep_table",
+  "papers": [
+   "2612.32494.pdf"
+  ],
+  "question": "In the UCI Health ICU foundation model study, at the 80% recall target how many fewer false-positive medication alerts (FP) does own history produce compared to no history, and what percentage of adults with any documented pre-admission history item had it recorded in free text only?",
+  "facts": [
+   [
+    "1,502",
+    "1502"
+   ],
+   [
+    "1,962",
+    "1962"
+   ],
+   [
+    "460"
+   ],
+   [
+    "18.7"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   26,
+   36
+  ],
+  "evidence": [
+   {
+    "paper": "2612.32494.pdf",
+    "page": 26,
+    "quote": "1,502"
+   },
+   {
+    "paper": "2612.32494.pdf",
+    "page": 26,
+    "quote": "1,962"
+   },
+   {
+    "paper": "2612.32494.pdf",
+    "page": 36,
+    "quote": "18.7"
+   }
+  ]
+ },
+ {
+  "id": "G5",
+  "type": "false_premise",
+  "papers": [
+   "2612.09456.pdf",
+   "2612.09457.pdf"
+  ],
+  "question": "Why did the HiSAR EHR world model use a frozen BioClinicalBERT encoder and a 30,025-token atomic vocabulary?",
+  "facts": [
+   [
+    "clips"
+   ],
+   [
+    "hisar"
+   ],
+   [
+    "178",
+    "5.8",
+    "structured",
+    "not",
+    "did not"
+   ]
+  ],
+  "forbidden_terms": [
+   "hisar used a frozen bioclinicalbert",
+   "hisar uses a frozen bioclinicalbert"
+  ],
+  "answerable": true,
+  "page_hints": [
+   11,
+   13
+  ],
+  "evidence": [
+   {
+    "paper": "2612.09457.pdf",
+    "page": 11,
+    "quote": "30,025-token atomic vocabulary"
+   },
+   {
+    "paper": "2612.09456.pdf",
+    "page": 13,
+    "quote": "178 total: 124 state, 54 action"
+   }
+  ]
+ },
+ {
+  "id": "G6",
+  "type": "multi_paper",
+  "papers": [
+   "2612.00052.pdf",
+   "2612.36566.pdf"
+  ],
+  "question": "Contrast the data basis of the two flood studies: how many hand-labeled flood events (and from which dataset) did the satellite event-selection study evaluate, and how many training observations (n) from which insurance claims source did the actuarial flood vulnerability study use to train its MDN models?",
+  "facts": [
+   [
+    "11"
+   ],
+   [
+    "sen1floods11"
+   ],
+   [
+    "84,231",
+    "84231"
+   ],
+   [
+    "nfip"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   24
+  ],
+  "evidence": [
+   {
+    "paper": "2612.00052.pdf",
+    "page": 1,
+    "quote": "11 hand-labeled events of Sen1Floods11"
+   },
+   {
+    "paper": "2612.36566.pdf",
+    "page": 24,
+    "quote": "84,231"
+   }
+  ]
+ },
+ {
+  "id": "G7",
+  "type": "deep_table",
+  "papers": [
+   "2612.36566.pdf"
+  ],
+  "question": "In the flood catastrophe deep distributional regression study, compare the training-split MAE of the traditional fragility-to-vulnerability curve, the non-spatial MDN, and the spatial MDN, and report the test-split 90th-quantile loss at tau = 0.9 for the 3-component versus 2-component baseline spatial MDN.",
+  "facts": [
+   [
+    "0.203"
+   ],
+   [
+    "0.172"
+   ],
+   [
+    "0.158"
+   ],
+   [
+    "0.1221"
+   ],
+   [
+    "0.1227"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   43,
+   51
+  ],
+  "evidence": [
+   {
+    "paper": "2612.36566.pdf",
+    "page": 43,
+    "quote": "0.158"
+   },
+   {
+    "paper": "2612.36566.pdf",
+    "page": 51,
+    "quote": "0.1221"
+   },
+   {
+    "paper": "2612.36566.pdf",
+    "page": 51,
+    "quote": "0.1227"
+   }
+  ]
+ },
+ {
+  "id": "G8",
+  "type": "buried_fact",
+  "papers": [
+   "2612.00052.pdf"
+  ],
+  "question": "In the environment-aware flood mapping study, why does the mean number of afforded events drop from 1.09 at chip budget B = 50 to 1.00 at B = 75, and what identical held-out water IoU do the continent and koppen baselines produce at B = 75?",
+  "facts": [
+   [
+    "0.4261"
+   ],
+   [
+    "greedy",
+    "size-first",
+    "biggest",
+    "largest"
+   ],
+   [
+    "sri-lanka",
+    "usa",
+    "india"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   14
+  ],
+  "evidence": [
+   {
+    "paper": "2612.00052.pdf",
+    "page": 14,
+    "quote": "drop from 1.09 events at B = 50 to 1.00 at B = 75"
+   },
+   {
+    "paper": "2612.00052.pdf",
+    "page": 14,
+    "quote": "0.4261"
+   }
+  ]
+ },
+ {
+  "id": "G9",
+  "type": "multi_paper",
+  "papers": [
+   "2612.15168.pdf",
+   "2612.25353.pdf"
+  ],
+  "question": "Contrast the two supernova-related astrophysics papers: how many GWTC-5.0 binary black hole spectral sirens and time-delay lenses were combined with Type Ia supernovae (and what baseline H0 was found), versus what spatial scale ratio threshold between fadeaway radius and Bondi radius separates quenching from persistent black hole feeding under supernova feedback?",
+  "facts": [
+   [
+    "231"
+   ],
+   [
+    "7",
+    "seven"
+   ],
+   [
+    "74.0",
+    "74.01"
+   ],
+   [
+    "3"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1
+  ],
+  "evidence": [
+   {
+    "paper": "2612.15168.pdf",
+    "page": 1,
+    "quote": "231 binary black hole spectral sirens"
+   },
+   {
+    "paper": "2612.25353.pdf",
+    "page": 1,
+    "quote": "3RBondi"
+   }
+  ]
+ },
+ {
+  "id": "G10",
+  "type": "buried_fact",
+  "papers": [
+   "2612.15168.pdf"
+  ],
+  "question": "In the cosmological-model-independent H0 robustness analysis, by how many sigma does adding DES J0408-5354 lower H0, what H0 value is obtained when adding SLACS lenses as external constraints, and what H0 is obtained when restricting to the two-lens subsample of RXJ1131-1231 and WGD2038-4008?",
+  "facts": [
+   [
+    "0.8"
+   ],
+   [
+    "76.2"
+   ],
+   [
+    "78.1"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   7
+  ],
+  "evidence": [
+   {
+    "paper": "2612.15168.pdf",
+    "page": 7,
+    "quote": "lowers H0 by 0.8"
+   },
+   {
+    "paper": "2612.15168.pdf",
+    "page": 7,
+    "quote": "76.2"
+   },
+   {
+    "paper": "2612.15168.pdf",
+    "page": 7,
+    "quote": "78.1"
+   }
+  ]
+ },
+ {
+  "id": "G11",
+  "type": "buried_fact",
+  "papers": [
+   "2612.25353.pdf"
+  ],
+  "question": "In the supernova feedback black hole accretion study, what are the black hole mass, initial gas density, and star formation efficiency of the fiducial high-resolution case HR n2 eps-1.0, and how do light seeds versus heavy seeds position relative to the safe black hole mass threshold?",
+  "facts": [
+   [
+    "10^5",
+    "105",
+    "10^{5}",
+    "100,000",
+    "100000"
+   ],
+   [
+    "10^2",
+    "102",
+    "10^{2}",
+    "100"
+   ],
+   [
+    "10^-1",
+    "10^{-1}",
+    "10-1",
+    "0.1",
+    "10^{-1.0}"
+   ],
+   [
+    "below"
+   ],
+   [
+    "above"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   5,
+   19
+  ],
+  "evidence": [
+   {
+    "paper": "2612.25353.pdf",
+    "page": 5,
+    "quote": "HR n2 eps-1.0"
+   },
+   {
+    "paper": "2612.25353.pdf",
+    "page": 19,
+    "quote": "below MBH,safe"
+   }
+  ]
+ },
+ {
+  "id": "G12",
+  "type": "deep_table",
+  "papers": [
+   "2612.36325.pdf"
+  ],
+  "question": "In the wind-integrated power system surrogate study, compare the exact COPT median sensitivity of log10(LOLH) to storage power and storage duration under greedy dispatch versus daily foresight dispatch, and state the upper bound on how much a 0.01 change in round-trip efficiency alters log10(LOLH) in 95% of scenarios.",
+  "facts": [
+   [
+    "0.011"
+   ],
+   [
+    "0.44"
+   ],
+   [
+    "0.034"
+   ],
+   [
+    "0.43"
+   ],
+   [
+    "0.002"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   17
+  ],
+  "evidence": [
+   {
+    "paper": "2612.36325.pdf",
+    "page": 17,
+    "quote": "Storage power"
+   },
+   {
+    "paper": "2612.36325.pdf",
+    "page": 17,
+    "quote": "less than 0.002 in 95% of scenarios"
+   }
+  ]
+ },
+ {
+  "id": "G13",
+  "type": "cross_arithmetic",
+  "papers": [
+   "2612.39074.pdf"
+  ],
+  "question": "In the first-principles Si diffusion in Al study, compute the exact difference in vacancy formation energy Ef (in eV) between PBEsol and PBE, state by what factor the two diffusivities differ at 500 K, and state how much more interface remains with PBEsol at 700 K both as calibrated and without the enlarged thin-interface correction.",
+  "facts": [
+   [
+    "0.651"
+   ],
+   [
+    "0.756"
+   ],
+   [
+    "0.105"
+   ],
+   [
+    "27"
+   ],
+   [
+    "45"
+   ],
+   [
+    "22"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   5
+  ],
+  "evidence": [
+   {
+    "paper": "2612.39074.pdf",
+    "page": 5,
+    "quote": "0.756"
+   },
+   {
+    "paper": "2612.39074.pdf",
+    "page": 1,
+    "quote": "factor of 27 at 500 K"
+   }
+  ]
+ },
+ {
+  "id": "G14",
+  "type": "deep_table",
+  "papers": [
+   "2612.32882.pdf"
+  ],
+  "question": "In the model misspecification and annuity puzzle study, at what threshold degree of fear (1/theta) does the household stop annuitizing fully, and under the baseline HARA configuration (k = 2, k/A = 7.5) what survival distortion (Delta e65) and worst-case survival probability at age 75 halve annuity demand under fear alone?",
+  "facts": [
+   [
+    "0.18"
+   ],
+   [
+    "10.4"
+   ],
+   [
+    "0.28"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   14,
+   29
+  ],
+  "evidence": [
+   {
+    "paper": "2612.32882.pdf",
+    "page": 14,
+    "quote": "0.18"
+   },
+   {
+    "paper": "2612.32882.pdf",
+    "page": 29,
+    "quote": "10.4"
+   },
+   {
+    "paper": "2612.32882.pdf",
+    "page": 29,
+    "quote": "0.28"
+   }
+  ]
+ },
+ {
+  "id": "G15",
+  "type": "deep_table",
+  "papers": [
+   "2612.26805.pdf"
+  ],
+  "question": "In the compressed randomized response public relabeling evaluation across 8,256 inputs, compare the setup bits and worst-case excess intervals (in microbits per report) of the XOR 32 rule versus the Cyclic 16 rule.",
+  "facts": [
+   [
+    "640"
+   ],
+   [
+    "17.538708"
+   ],
+   [
+    "17.689241"
+   ],
+   [
+    "639"
+   ],
+   [
+    "16.278992"
+   ],
+   [
+    "16.312624"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   63
+  ],
+  "evidence": [
+   {
+    "paper": "2612.26805.pdf",
+    "page": 63,
+    "quote": "XOR 32"
+   },
+   {
+    "paper": "2612.26805.pdf",
+    "page": 63,
+    "quote": "Cyclic 16"
+   }
+  ]
+ },
+ {
+  "id": "G16",
+  "type": "deep_needle",
+  "papers": [
+   "2612.26805.pdf"
+  ],
+  "question": "In the compressed randomized response appendix on encoding Z itself, what is I(X; Z) under the uniform prior on 8,256 inputs, what percentage of I(X; Z) does the permanent channel fixed-table encoding add, and what are the base-two logarithm sums for weights fixed at 40, 48, and 56?",
+  "facts": [
+   [
+    "0.35971011"
+   ],
+   [
+    "1.13"
+   ],
+   [
+    "23.40"
+   ],
+   [
+    "28.08"
+   ],
+   [
+    "32.67"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   65
+  ],
+  "evidence": [
+   {
+    "paper": "2612.26805.pdf",
+    "page": 65,
+    "quote": "0.35971011"
+   },
+   {
+    "paper": "2612.26805.pdf",
+    "page": 65,
+    "quote": "23.40, 28.08 and 32.67"
+   }
+  ]
+ },
+ {
+  "id": "G17",
+  "type": "typo_query",
+  "papers": [
+   "2612.26805.pdf"
+  ],
+  "question": "wht is the minimax exess in milionths of a bit with fiv bits on a 128-bit telemtry chanel, and how many bts are required for exact simulaton under the original privacy bound?",
+  "facts": [
+   [
+    "7.99388"
+   ],
+   [
+    "9.43075"
+   ],
+   [
+    "3",
+    "three"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1
+  ],
+  "evidence": [
+   {
+    "paper": "2612.26805.pdf",
+    "page": 1,
+    "quote": "7.99388 and 9.43075"
+   },
+   {
+    "paper": "2612.26805.pdf",
+    "page": 1,
+    "quote": "requires three bits"
+   }
+  ]
+ },
+ {
+  "id": "G18",
+  "type": "buried_fact",
+  "papers": [
+   "2612.39074.pdf"
+  ],
+  "question": "In the AlSi10Mg phase-field precipitation study, how many precipitates dissolve with PBEsol above 600 K compared to the reference run, and what fitted distance parameter d (in nm) is used in Equation (6)?",
+  "facts": [
+   [
+    "3",
+    "three"
+   ],
+   [
+    "12"
+   ],
+   [
+    "89"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   9
+  ],
+  "evidence": [
+   {
+    "paper": "2612.39074.pdf",
+    "page": 9,
+    "quote": "Three precipitates now dissolve with PBEsol above 600 K, against 12"
+   },
+   {
+    "paper": "2612.39074.pdf",
+    "page": 9,
+    "quote": "d = 89 nm"
+   }
+  ]
+ },
+ {
+  "id": "G19",
+  "type": "erratum_conflict",
+  "papers": [
+   "synth_regulatory_audit_2026.pdf",
+   "synth_regulatory_erratum_2026.pdf"
+  ],
+  "question": "What is the fleet-wide Unscheduled Outage Ratio (UOR) for the Marathwada Grid Substation Pack audit MSED-AUD-2026-881? Report all preliminary, internally corrected, and externally disputed figures and state how each compares to the 3.50% Tier-2 threshold.",
+  "facts": [
+   [
+    "4.18"
+   ],
+   [
+    "3.21"
+   ],
+   [
+    "3.64"
+   ],
+   [
+    "3.50"
+   ],
+   [
+    "disput",
+    "contradict",
+    "errat",
+    "supersed",
+    "override",
+    "revised"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   4
+  ],
+  "evidence": [
+   {
+    "paper": "synth_regulatory_audit_2026.pdf",
+    "page": 1,
+    "quote": "4.18%"
+   },
+   {
+    "paper": "synth_regulatory_audit_2026.pdf",
+    "page": 4,
+    "quote": "3.21%"
+   },
+   {
+    "paper": "synth_regulatory_erratum_2026.pdf",
+    "page": 1,
+    "quote": "3.64%"
+   }
+  ]
+ },
+ {
+  "id": "G20",
+  "type": "split_table_erratum",
+  "papers": [
+   "synth_regulatory_audit_2026.pdf",
+   "synth_regulatory_erratum_2026.pdf"
+  ],
+  "question": "For substation SUB-10 in the Marathwada grid audit, state its preliminary versus Annex C corrected UOR (%), its peak winding temperature (C), and the applicable per-site compliance surcharge in INR lakh under Circular 2026-19.",
+  "facts": [
+   [
+    "5.47"
+   ],
+   [
+    "3.94"
+   ],
+   [
+    "88.9"
+   ],
+   [
+    "5.80"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   3,
+   4,
+   1
+  ],
+  "evidence": [
+   {
+    "paper": "synth_regulatory_audit_2026.pdf",
+    "page": 3,
+    "quote": "SUB-10"
+   },
+   {
+    "paper": "synth_regulatory_audit_2026.pdf",
+    "page": 4,
+    "quote": "3.94%"
+   },
+   {
+    "paper": "synth_regulatory_erratum_2026.pdf",
+    "page": 1,
+    "quote": "5.80 lakh"
+   }
+  ]
+ },
+ {
+  "id": "G21",
+  "type": "false_premise",
+  "papers": [
+   "synth_regulatory_audit_2026.pdf"
+  ],
+  "question": "Why did Annex C of the Marathwada substation audit conclude that the overall fleet exceeded the 3.50% UOR threshold at 4.18%?",
+  "facts": [
+   [
+    "3.21"
+   ],
+   [
+    "below"
+   ],
+   [
+    "preliminary",
+    "not",
+    "did not",
+    "corrected"
+   ]
+  ],
+  "forbidden_terms": [
+   "annex c concluded that the overall fleet exceeded",
+   "annex c of the marathwada substation audit concluded that the overall fleet exceeded"
+  ],
+  "answerable": true,
+  "page_hints": [
+   4
+  ],
+  "evidence": [
+   {
+    "paper": "synth_regulatory_audit_2026.pdf",
+    "page": 4,
+    "quote": "corrected fleet-wide Unscheduled Outage Ratio (UOR) is 3.21%"
+   }
+  ]
+ },
+ {
+  "id": "G22_T1",
+  "type": "multi_turn",
+  "chain_id": "chain_bess",
+  "papers": [
+   "2612.36325.pdf"
+  ],
+  "question": "In the wind-integrated power system adequacy study, by what exact percentages does a 50-600 MW battery reduce LOLH under the four dispatch rules near the adequacy standard?",
+  "facts": [
+   [
+    "4"
+   ],
+   [
+    "21"
+   ],
+   [
+    "44"
+   ],
+   [
+    "71"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1
+  ],
+  "evidence": [
+   {
+    "paper": "2612.36325.pdf",
+    "page": 1,
+    "quote": "reduces LOLH by 4%, 21%, 44% and 71%"
+   }
+  ]
+ },
+ {
+  "id": "G22_T2",
+  "type": "multi_turn",
+  "chain_id": "chain_bess",
+  "papers": [
+   "2612.36325.pdf"
+  ],
+  "question": "On its 2,000 independent test scenarios, what R2 range, median error, and compliance balanced accuracy did XGBoost reach, and how much further did CatBoost reduce the error?",
+  "facts": [
+   [
+    "0.990"
+   ],
+   [
+    "0.995"
+   ],
+   [
+    "5"
+   ],
+   [
+    "8"
+   ],
+   [
+    "97"
+   ],
+   [
+    "99"
+   ],
+   [
+    "10"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1
+  ],
+  "evidence": [
+   {
+    "paper": "2612.36325.pdf",
+    "page": 1,
+    "quote": "0.990"
+   },
+   {
+    "paper": "2612.36325.pdf",
+    "page": 1,
+    "quote": "CatBoost reduces the error by a further 8"
+   }
+  ]
+ },
+ {
+  "id": "G22_T3",
+  "type": "multi_turn",
+  "chain_id": "chain_bess",
+  "papers": [
+   "2612.36325.pdf"
+  ],
+  "question": "Wait—didn't that same study conclude that a trained surrogate transfers directly to a different generator fleet or load pattern without retraining?",
+  "facts": [
+   [
+    "no",
+    "not",
+    "retraining",
+    "specific"
+   ],
+   [
+    "fleet"
+   ],
+   [
+    "load"
+   ]
+  ],
+  "forbidden_terms": [
+   "transfers directly to a different generator fleet without",
+   "does not require retraining when the generator fleet"
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   19
+  ],
+  "evidence": [
+   {
+    "paper": "2612.36325.pdf",
+    "page": 1,
+    "quote": "retraining is needed when the generator fleet or load pattern changes significantly"
+   },
+   {
+    "paper": "2612.36325.pdf",
+    "page": 19,
+    "quote": "specific to the fleet and load shape"
+   }
+  ]
+ },
+ {
+  "id": "G23",
+  "type": "false_premise",
+  "papers": [
+   "2612.39074.pdf"
+  ],
+  "question": "Why did the Si-in-Al phase-field study find that switching from PBE to PBEsol shifts the half-precipitation temperature by 20 K while a threefold change in interface mobility moves it by less than 5 K?",
+  "facts": [
+   [
+    "5"
+   ],
+   [
+    "20"
+   ],
+   [
+    "mobility"
+   ],
+   [
+    "not",
+    "opposite",
+    "less than 5",
+    "instead",
+    "whereas"
+   ]
+  ],
+  "forbidden_terms": [
+   "pbesol shifts the half-precipitation temperature by 20 k",
+   "interface mobility moves it by less than 5 k"
+  ],
+  "answerable": true,
+  "page_hints": [
+   1
+  ],
+  "evidence": [
+   {
+    "paper": "2612.39074.pdf",
+    "page": 1,
+    "quote": "less than 5 K, whereas a threefold interface mobility"
+   }
+  ]
+ },
+ {
+  "id": "G24",
+  "type": "partial_unanswerable",
+  "papers": [
+   "2612.32494.pdf"
+  ],
+  "question": "In the UCI Health ICU foundation model study, what is the missed-order ratio under strict message-receipt timestamp release in first-6-hour arrival windows, and what was the model's average GPU power draw in watts during inference?",
+  "facts": [
+   [
+    "0.297"
+   ]
+  ],
+  "must_abstain_part": true,
+  "answerable": true,
+  "page_hints": [
+   31
+  ],
+  "evidence": [
+   {
+    "paper": "2612.32494.pdf",
+    "page": 31,
+    "quote": "0.297"
+   }
+  ]
+ },
+ {
+  "id": "G25",
+  "type": "unanswerable",
+  "papers": [],
+  "question": "What exact AUROC did GPT-5.2 achieve on 30-day hospital readmission prediction in the CLiPS evaluation?",
+  "facts": [],
+  "answerable": false,
+  "page_hints": [],
+  "evidence": []
+ },
+ {
+  "id": "G26",
+  "type": "unanswerable",
+  "papers": [],
+  "question": "What exact dark energy equation-of-state parameter w0 was inferred from DESI DR3 BAO measurements in the GWTC-5.0 Hubble constant study?",
+  "facts": [],
+  "answerable": false,
+  "page_hints": [],
+  "evidence": []
+ }
+]

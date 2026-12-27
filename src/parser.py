@@ -1559,10 +1559,12 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
                         continue
                     page_odl_idxs = [i for i, t in enumerate(tables) if int(t.get("page_no") or 1) == pno]
                     try:
-                        n_drawings = len(page.get_drawings())
+                        drawings = page.get_drawings() or []
+                        n_drawings = len(drawings)
                     except Exception:
+                        drawings = []
                         n_drawings = 0
-                    if n_drawings > 800 or (n_drawings < 2 and not page_odl_idxs):
+                    if n_drawings > 1200 or (n_drawings < 2 and not page_odl_idxs):
                         continue
                     try:
                         found = page.find_tables()

@@ -13,6 +13,15 @@ from typing import Any
 import numpy as np
 
 from src.paths import ROOT
+from src.voice_gate import (
+    enforce_offline_hf,
+    find_local_stt_model,
+    find_local_tts_files,
+    get_voice_readiness,
+    select_voice_device,
+    slice_tail_samples,
+    validate_audio_payload,
+)
 
 VOICE_DIR = ROOT / "data" / "models" / "voice"
 STT_CACHE_DIR = VOICE_DIR / "stt"
@@ -78,21 +87,7 @@ def available_ram_gb() -> float:
 
 def _find_local_stt_snapshot(tier: str) -> Path | None:
     """Locate a downloaded local faster-whisper snapshot directory containing model.bin."""
-    if not STT_CACHE_DIR.exists():
-        return None
-    slug = f"faster-whisper-{tier}"
-    for entry in STT_CACHE_DIR.iterdir():
-        if not entry.is_dir():
-            continue
-        if slug in entry.name:
-            if (entry / "model.bin").exists():
-                return entry
-            snaps = entry / "snapshots"
-            if snaps.is_dir():
-                for snap in sorted(snaps.iterdir(), reverse=True):
-                    if snap.is_dir() and (snap / "model.bin").exists():
-                        return snap
-    return None
+    return find_local_stt_model(tier)
 
 
 def _is_stt_cached(tier: str) -> bool:
@@ -123,24 +118,7 @@ def select_stt_tier(override: str | None = None) -> str:
 
 def _select_kokoro_files() -> tuple[Path | None, Path | None, str]:
     """Memory-aware Kokoro ONNX precision selection (fp16 -> int8 -> fp32)."""
-    voices = VOICE_DIR / "voices-v1.0.bin"
-    if not voices.exists():
-        return None, None, "missing_voices"
-
-    fp16 = VOICE_DIR / "kokoro-v1.0.fp16.onnx"
-    int8 = VOICE_DIR / "kokoro-v1.0.int8.onnx"
-    fp32 = VOICE_DIR / "kokoro-v1.0.onnx"
-
-    avail = available_ram_gb()
-    if avail >= 2.8:
-        candidates = [(fp16, "fp16"), (fp32, "fp32"), (int8, "int8")]
-    else:
-        candidates = [(int8, "int8"), (fp16, "fp16"), (fp32, "fp32")]
-
-    for path, tier in candidates:
-        if path.exists():
-            return path, voices, tier
-    return None, voices, "missing_model"
+    return find_local_tts_files(prefer_low_ram=available_ram_gb() < 2.8)
 
 
 def _maybe_evict_idle() -> None:
@@ -172,33 +150,31 @@ def unload_voice_models() -> None:
 
 def _ensure_stt_loaded(model_override: str | None = None) -> tuple[Any, str]:
     global _stt_model, _stt_model_name, _stt_last_used
+    enforce_offline_hf()
+    tier = select_stt_tier(model_override)
+    stt_info = get_voice_readiness(tier)["stt"]
+    snap_path = stt_info.get("model_path")
+    if not snap_path or not stt_info.get("available"):
+        raise RuntimeError(
+            f"Offline STT model not ready ({stt_info.get('reason', 'missing local model')}). "
+            "Place faster-whisper model.bin under data/models/voice/stt/."
+        )
     from faster_whisper import WhisperModel  # type: ignore
 
-    tier = select_stt_tier(model_override)
-    STT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    device = str(stt_info.get("device") or "cpu")
+    compute_type = str(stt_info.get("compute_type") or "int8")
     if _stt_model is None or _stt_model_name != tier:
         _stt_model = None
         gc.collect()
         threads = max(2, min(6, (os.cpu_count() or 4) // 2))
-        snap_dir = _find_local_stt_snapshot(tier)
-        if snap_dir is not None:
-            # Direct local path bypasses huggingface_hub completely (zero DNS / zero HTTP)
-            os.environ["HF_HUB_OFFLINE"] = "1"
-            _stt_model = WhisperModel(
-                str(snap_dir),
-                device="cpu",
-                compute_type="int8",
-                cpu_threads=threads,
-                local_files_only=True,
-            )
-        else:
-            _stt_model = WhisperModel(
-                tier,
-                device="cpu",
-                compute_type="int8",
-                cpu_threads=threads,
-                download_root=str(STT_CACHE_DIR),
-            )
+        # Direct local path + local_files_only=True guarantees zero DNS / zero HTTP
+        _stt_model = WhisperModel(
+            str(snap_path),
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=threads,
+            local_files_only=True,
+        )
         _stt_model_name = tier
     _stt_last_used = time.monotonic()
     return _stt_model, tier
@@ -216,31 +192,17 @@ def warmup_stt(model_override: str | None = None) -> dict[str, Any]:
 def voice_status() -> dict[str, Any]:
     with _lock:
         _maybe_evict_idle()
-        stt_installed = False
-        try:
-            import faster_whisper  # noqa: F401
-
-            stt_installed = True
-        except Exception:
-            pass
-
-        tts_installed = False
-        try:
-            import kokoro_onnx  # noqa: F401
-
-            tts_installed = True
-        except Exception:
-            pass
-
-        model_path, voices_path, tts_tier = _select_kokoro_files()
+        tier = select_stt_tier()
         avail = round(available_ram_gb(), 2)
+        readiness = get_voice_readiness(tier, prefer_low_ram=avail < 2.8)
         return {
+            **readiness,
             "available_ram_gb": avail,
-            "stt_ready": stt_installed,
-            "stt_tier": select_stt_tier(),
+            "stt_ready": bool(readiness["stt"]["available"]),
+            "stt_tier": tier,
             "stt_loaded": _stt_model_name,
-            "tts_ready": bool(tts_installed and model_path is not None and voices_path is not None),
-            "tts_tier": tts_tier if model_path else "browser_fallback",
+            "tts_ready": bool(readiness["tts"]["available"]),
+            "tts_tier": readiness["tts"]["tier"],
             "tts_loaded": _tts_model_file,
             "voices": DEFAULT_KOKORO_VOICES,
         }
@@ -278,7 +240,10 @@ def transcribe_wav_bytes(
     global _stt_last_used
 
     t0 = time.perf_counter()
+    validate_audio_payload(len(wav_bytes))
     audio = _decode_pcm_wav_16k(wav_bytes)
+    if partial:
+        audio = slice_tail_samples(audio, sample_rate=16000, max_seconds=8.0)
     if len(audio) < 1600:  # < 0.1s
         return {
             "text": "",
@@ -392,9 +357,16 @@ def synthesize_wav_bytes(text: str, voice: str = "af_heart", speed: float = 1.05
 
     with _lock:
         _maybe_evict_idle()
-        model_path, voices_path, tier = _select_kokoro_files()
-        if model_path is None or voices_path is None:
-            raise RuntimeError("Kokoro ONNX model files not found in data/models/voice/")
+        tts_info = get_voice_readiness(prefer_low_ram=available_ram_gb() < 2.8)["tts"]
+        mp_str = tts_info.get("model_path")
+        vp_str = tts_info.get("voices_path")
+        tier = str(tts_info.get("tier") or "unknown")
+        if not tts_info.get("available") or not mp_str or not vp_str:
+            raise RuntimeError(
+                f"Kokoro ONNX model files not ready ({tts_info.get('reason', 'missing files')})"
+            )
+        model_path = Path(mp_str)
+        voices_path = Path(vp_str)
 
         os.environ["ONNX_PROVIDER"] = "CPUExecutionProvider"
         from kokoro_onnx import Kokoro  # type: ignore

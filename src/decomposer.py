@@ -222,6 +222,71 @@ def _decompose_llm(query: str, *, max_subqueries: int = 3) -> list[str]:
         return _decompose_rules(query, max_subqueries=max_subqueries)
 
 
+_SPLIT_CLAUSE_RE = re.compile(
+    r";\s+|,?\s+and\s+(?=(?:what|how|which|where|when|why|report|state|compare|calculate|compute|list)\b)|,?\s+while\s+",
+    re.I,
+)
+_VS_CLAUSE_RE = re.compile(r"\s+(?:versus|vs\.?)\s+", re.I)
+
+
+def _split_grammatical_clauses(query: str, max_subqueries: int = 3) -> list[str]:
+    """Pure English grammatical splitter: returns [full_query, clause_1, ...] up to max_subqueries."""
+    q = re.sub(r"\s+", " ", (query or "").strip())
+    if not q:
+        return []
+    out: list[str] = [q]
+    seen_low = {q.lower().rstrip("?.!")}
+
+    def _add_clause(raw: str) -> None:
+        c = re.sub(r"\s+", " ", (raw or "").strip(" ,;:")).strip()
+        if not c:
+            return
+        if _content_word_count(c) < 3:
+            return
+        key = c.lower().rstrip("?.!")
+        if key in seen_low or len(out) >= max_subqueries:
+            return
+        seen_low.add(key)
+        out.append(c)
+
+    # 1. Explicit 'versus' / 'vs.' comparison: keep shared prefix/suffix context when a side is short
+    m_vs = _VS_CLAUSE_RE.search(q)
+    if m_vs:
+        left_full = q[: m_vs.start()].strip()
+        right_full = q[m_vs.end() :].strip()
+        shared_suffix = ""
+        if ":" in right_full:
+            r_head, r_tail = right_full.split(":", 1)
+            right_entity = r_head.strip(" ,;:")
+            shared_suffix = r_tail.strip()
+        else:
+            right_entity = right_full.rstrip("?.!")
+        left_clean = re.sub(r"^(?:compare|contrast)\s+", "", left_full, flags=re.I).strip(" ,;:")
+        if len(left_clean.split()) < 4 or len(right_entity.split()) < 4:
+            if shared_suffix:
+                _add_clause(f"{left_clean} {shared_suffix}")
+                _add_clause(f"{right_entity} {shared_suffix}")
+            else:
+                _add_clause(left_clean)
+                _add_clause(right_entity)
+        else:
+            _add_clause(left_full)
+            _add_clause(right_full)
+
+    # 2. Structural separators: '; ', ', and what/how/...', ', while '
+    if len(out) < max_subqueries:
+        for part in _split_top_level(q, _SPLIT_CLAUSE_RE):
+            if part.strip() != q:
+                _add_clause(part)
+
+    # 3. Fallback to existing rule splitter for multi-question / 'both X and Y' prompts
+    if len(out) == 1:
+        for part in _decompose_rules(q, max_subqueries=max_subqueries):
+            _add_clause(part)
+
+    return out[:max_subqueries]
+
+
 def decompose_query(
     query: str,
     *,
@@ -241,13 +306,4 @@ def decompose_query(
     want_llm = (env_llm or s.decompose_use_llm) if use_llm is None else use_llm
     if want_llm:
         return _decompose_llm(q_clean, max_subqueries=max_subqueries)
-    if len(q_clean.split()) < 14 and not any(sep in q_clean.lower() for sep in (";", " versus ", " vs ")):
-        return [q_clean] if q_clean else []
-    parts = _decompose_rules(q_clean, max_subqueries=max_subqueries)
-    if not parts:
-        return [q_clean] if q_clean else []
-    out = [q_clean]
-    for p in parts:
-        if p.lower() != q_clean.lower() and len(out) < max_subqueries:
-            out.append(p)
-    return out
+    return _split_grammatical_clauses(q_clean, max_subqueries=max_subqueries)
