@@ -2103,6 +2103,7 @@ def parse_pdfs(
     force: bool = False,
     deep_scientific: bool = False,
     event_cb: Callable[[dict], None] | None = None,
+    preinspected: dict[str, tuple[dict[int, float], dict]] | None = None,
 ) -> list[Path]:
     """Parse one or more PDFs in a single JVM batch (or pure-Python PyMuPDF fallback) and save canonical AST JSONs."""
     ensure_dirs()
@@ -2117,14 +2118,17 @@ def parse_pdfs(
             "meta": {"file_count": len(pdf_paths), "mode": "hybrid_scientific" if deep_scientific else resolved_mode, "deep_scientific": deep_scientific},
         },
     )
+    fallback_warnings: list[str] = []
     if not use_pymupdf:
         try:
             with timed_span("parser.check_java"):
                 _check_runtime()
         except RuntimeError as exc:
             use_pymupdf = True
+            warn_msg = f"Java unavailable ({exc}); fell back to pure-Python PyMuPDF parser."
+            fallback_warnings.append(warn_msg)
             log_event("parser.java_missing_fallback", "pymupdf", error=str(exc), status="warn")
-            print(f"[Parser] {exc} Falling back to pure-Python PyMuPDF parser.", flush=True)
+            print(f"[Parser] {warn_msg}", flush=True)
 
     staged: list[Path] = []
     heights_map: dict[str, dict[int, float]] = {}
@@ -2142,7 +2146,10 @@ def parse_pdfs(
             if src != dest:
                 dest.write_bytes(src.read_bytes())
             staged.append(dest)
-            heights, st_info = _inspect_pdf(dest)
+            if preinspected and dest.name in preinspected:
+                heights, st_info = preinspected[dest.name]
+            else:
+                heights, st_info = _inspect_pdf(dest)
             heights_map[dest.name] = heights
             sha_map[dest.name] = _sha256_file(dest)
             pdf_stats.append(st_info)
@@ -2212,6 +2219,8 @@ def parse_pdfs(
         for idx_done, pdf_file in enumerate(pdfs_to_parse, start=1):
             t_ast = time.perf_counter()
             ast_data = _apply_coverage_guard_and_links(_parse_with_pymupdf(pdf_file), pdf_file)
+            if fallback_warnings:
+                ast_data.setdefault("fallback_warnings", []).extend(fallback_warnings)
             ast_data["source_sha256"] = sha_map[pdf_file.name]
             ast_data["parse_mode"] = "pymupdf"
             out_file = docling_cache_dir / f"{pdf_file.stem}.json"

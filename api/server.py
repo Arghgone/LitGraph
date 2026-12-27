@@ -38,7 +38,14 @@ from src.indexer import Neo4jIndexer, get_embedder
 from src.ingest import run_ingest_pipeline
 from src.paths import ensure_dirs
 from src.reranker import get_reranker
-from src.voice_engine import synthesize_wav_bytes, transcribe_wav_bytes, voice_status, warmup_stt
+from src.voice_engine import (
+    _maybe_evict_idle as _evict_idle_voice_models,
+    synthesize_wav_bytes,
+    transcribe_wav_bytes,
+    unload_voice_models,
+    voice_status,
+    warmup_stt,
+)
 from src.voice_gate import MAX_AUDIO_BYTES, get_voice_readiness, validate_audio_payload
 from src.workspaces import (
     create_workspace,
@@ -63,6 +70,7 @@ from src.server_manager import (
     start_llm_server,
     stop_llm_server,
     stop_scientific_hybrid_worker,
+    unload_llm_model,
 )
 from src.synthesizer import LitGraphSynthesizer, validate_citations
 from src.telemetry import (
@@ -159,7 +167,9 @@ class AppState:
         self.ingest_lock = _ScopedLock()
         self.db_reload_lock = _ScopedLock()
         self.llm_lock = _ScopedLock()
-        self.voice_lock = _ScopedLock()
+        self.stt_lock = _ScopedLock()
+        self.tts_lock = _ScopedLock()
+        self.voice_lock = self.stt_lock  # backward-compatible alias
         self.store_lock = self.ingest_lock  # backward-compatible alias
         self.gpu_state: GpuState = GpuState.IDLE
         self.gpu_error: str | None = None
@@ -174,6 +184,7 @@ async def _llm_idle_watchdog() -> None:
     while True:
         await asyncio.sleep(30)
         try:
+            _evict_idle_voice_models()
             s = get_settings()
             if s.llm_idle_timeout_s <= 0:
                 continue
@@ -186,7 +197,10 @@ async def _llm_idle_watchdog() -> None:
                         continue
                     if (time.monotonic() - state.last_activity) < s.llm_idle_timeout_s:
                         continue
-                    await asyncio.to_thread(stop_llm_server)
+                    if router_mode_enabled():
+                        await asyncio.to_thread(unload_llm_model)
+                    else:
+                        await asyncio.to_thread(stop_llm_server)
                     state.gpu_state = GpuState.HYBRID_READY if is_hybrid_server_online() else GpuState.IDLE
                     state.gpu_error = None
                     log_event(
@@ -1322,9 +1336,12 @@ async def ingest_stream(
     if req_mode not in {"auto", "local", "hybrid", "pymupdf"}:
         raise HTTPException(status_code=400, detail=f"Invalid parser mode: {mode}")
 
-    # Validate & persist uploads BEFORE smart triage & returning StreamingResponse
-    saved_paths: list[Path] = []
-    file_meta: list[dict[str, Any]] = []
+    # Atomic all-or-nothing validation BEFORE writing any file into raw_pdfs/
+    import tempfile
+    from src.parser import _inspect_pdf
+
+    staged_bytes: list[tuple[str, bytes]] = []
+    preinspected: dict[str, tuple[dict[int, float], dict]] = {}
     rejected: list[str] = []
     for uf in files:
         safe_name = Path(uf.filename or "document.pdf").name
@@ -1335,32 +1352,49 @@ async def ingest_stream(
         if not raw or len(raw) < 5 or not raw[:1024].lstrip().startswith(b"%PDF-"):
             rejected.append(f"{safe_name}: empty or invalid PDF header")
             continue
-        dest = get_workspace_paths()["raw_pdfs"] / safe_name
+        # Validate PDF opens cleanly via _inspect_pdf on a temp file before touching raw_pdfs/
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+                tf.write(raw)
+                tmp_path = Path(tf.name)
+            heights, st_info = _inspect_pdf(tmp_path)
+            st_info = {**st_info, "file": safe_name}
+            preinspected[safe_name] = (heights, st_info)
+        except Exception as exc:
+            rejected.append(f"{safe_name}: corrupt or unreadable PDF ({exc})")
+            continue
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+        staged_bytes.append((safe_name, raw))
+
+    if rejected:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Upload rejected (no files saved): {'; '.join(rejected)}",
+        )
+    if not staged_bytes:
+        raise HTTPException(status_code=400, detail="No valid PDF files provided.")
+
+    saved_paths: list[Path] = []
+    file_meta: list[dict[str, Any]] = []
+    raw_pdfs_dir = get_workspace_paths()["raw_pdfs"]
+    for safe_name, raw in staged_bytes:
+        dest = raw_pdfs_dir / safe_name
         dest.write_bytes(raw)
         saved_paths.append(dest)
         file_meta.append({"name": safe_name, "size_mb": round(len(raw) / (1024 ** 2), 2)})
-
-    if not saved_paths:
-        detail = "No valid PDF files provided." + (f" Rejected: {'; '.join(rejected)}" if rejected else "")
-        raise HTTPException(status_code=400, detail=detail)
 
     scanned_detected = False
     if deep_scientific:
         resolved_mode = "hybrid"
     elif req_mode == "auto":
-        # Smart born-digital vs scanned triage (~20ms): inspect ALL uploaded files (no early break)
-        from src.parser import _inspect_pdf
-
-        has_scanned = False
-        for sp in saved_paths:
-            try:
-                _, st_info = _inspect_pdf(sp)
-            except Exception as exc:
-                sp.unlink(missing_ok=True)
-                raise HTTPException(status_code=400, detail=f"Corrupt or unreadable PDF '{sp.name}': {exc}") from exc
-            if st_info.get("likely_scanned_pages", 0) > 0:
-                has_scanned = True
-                scanned_detected = True
+        has_scanned = any(
+            st_info.get("likely_scanned_pages", 0) > 0
+            for _, st_info in preinspected.values()
+        )
+        scanned_detected = has_scanned
         resolved_mode = "hybrid" if has_scanned else "local"
     else:
         resolved_mode = req_mode
@@ -1372,7 +1406,7 @@ async def ingest_stream(
     if vram_swap is None:
         should_swap = bool(vram_decision["evict_llm"]) and settings.vram_swap
     else:
-        should_swap = bool(vram_swap) and (resolved_mode == "hybrid")
+        should_swap = bool(vram_swap)
 
     run_id = new_run_id("upload")
     set_run_id(run_id)
@@ -1416,6 +1450,7 @@ async def ingest_stream(
             )
 
             did_evict = False
+            await asyncio.to_thread(unload_voice_models)
             if should_swap or (resolved_mode == "hybrid" and keep_hybrid_warm):
                 async with state.llm_lock:
                     state.gpu_state = GpuState.SWAPPING_HYBRID
@@ -1493,6 +1528,7 @@ async def ingest_stream(
                             gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
                             force=force,
                             deep_scientific=deep_scientific,
+                            preinspected=preinspected,
                         )
                         sub_meta["indexed"] = len(indexed)
                         sub_meta["returncode"] = 0
@@ -2112,7 +2148,7 @@ class VoiceWarmupRequest(BaseModel):
 async def api_voice_warmup(req: VoiceWarmupRequest | None = None) -> dict[str, Any]:
     model = req.model if req else None
     try:
-        async with state.voice_lock:
+        async with state.stt_lock:
             return await asyncio.to_thread(warmup_stt, model)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -2133,7 +2169,7 @@ async def api_voice_transcribe(
         code = 413 if len(data) > MAX_AUDIO_BYTES else 400
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     try:
-        async with state.voice_lock:
+        async with state.stt_lock:
             result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
         return {
             "text": result.get("text", ""),
@@ -2154,7 +2190,7 @@ async def api_voice_speak(req: VoiceSpeakRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Empty text")
     try:
-        async with state.voice_lock:
+        async with state.tts_lock:
             wav_bytes, tier = await asyncio.to_thread(
                 synthesize_wav_bytes, req.text, req.voice, req.speed
             )

@@ -19,7 +19,6 @@ class TestSprint5VoiceLocks(unittest.TestCase):
             with mock.patch.object(voice_gate, "_candidate_voice_dirs", return_value=[empty_dir]):
                 res = voice_gate.get_voice_readiness("base.en")
             self.assertTrue(res["offline_only"])
-            self.assertEqual(os.environ.get("HF_HUB_OFFLINE"), "1")
             self.assertFalse(res["stt"]["available"])
             self.assertIsNone(res["stt"]["model_path"])
             self.assertFalse(res["tts"]["available"])

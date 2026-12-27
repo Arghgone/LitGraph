@@ -14,12 +14,14 @@ import numpy as np
 
 from src.paths import ROOT
 from src.voice_gate import (
-    enforce_offline_hf,
     find_local_stt_model,
     find_local_tts_files,
     get_voice_readiness,
-    select_voice_device,
+    keep_segment,
+    list_cached_stt_tiers,
+    normalize_pcm_percentile,
     slice_tail_samples,
+    trim_speech_edges_silero,
     validate_audio_payload,
 )
 
@@ -41,7 +43,9 @@ _HALLUCINATION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_lock = threading.RLock()
+_stt_lock = threading.RLock()
+_tts_lock = threading.RLock()
+_lock = _stt_lock  # backward-compatible alias
 _stt_model: Any = None
 _stt_model_name: str | None = None
 _stt_last_used: float = 0.0
@@ -73,7 +77,7 @@ def available_ram_gb() -> float:
                     ("ullAvailPageFile", ctypes.c_ulonglong),
                     ("ullTotalVirtual", ctypes.c_ulonglong),
                     ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
                 ]
 
             stat = MEMORYSTATUSEX()
@@ -125,14 +129,22 @@ def _maybe_evict_idle() -> None:
     global _stt_model, _stt_model_name, _tts_model, _tts_model_file
     now = time.monotonic()
     evicted = False
-    if _stt_model is not None and (now - _stt_last_used) > IDLE_UNLOAD_SEC:
-        _stt_model = None
-        _stt_model_name = None
-        evicted = True
-    if _tts_model is not None and (now - _tts_last_used) > IDLE_UNLOAD_SEC:
-        _tts_model = None
-        _tts_model_file = None
-        evicted = True
+    if _stt_lock.acquire(blocking=False):
+        try:
+            if _stt_model is not None and (now - _stt_last_used) > IDLE_UNLOAD_SEC:
+                _stt_model = None
+                _stt_model_name = None
+                evicted = True
+        finally:
+            _stt_lock.release()
+    if _tts_lock.acquire(blocking=False):
+        try:
+            if _tts_model is not None and (now - _tts_last_used) > IDLE_UNLOAD_SEC:
+                _tts_model = None
+                _tts_model_file = None
+                evicted = True
+        finally:
+            _tts_lock.release()
     if evicted:
         gc.collect()
 
@@ -140,17 +152,21 @@ def _maybe_evict_idle() -> None:
 def unload_voice_models() -> None:
     """Explicitly release STT & TTS RAM (e.g., before heavy ingest)."""
     global _stt_model, _stt_model_name, _tts_model, _tts_model_file
-    with _lock:
+    with _stt_lock:
         _stt_model = None
         _stt_model_name = None
+    with _tts_lock:
         _tts_model = None
         _tts_model_file = None
-        gc.collect()
+    gc.collect()
+
+
+def _whisper_language_for_model(tier: str) -> str | None:
+    return "en" if str(tier or "").strip().lower().endswith(".en") else None
 
 
 def _ensure_stt_loaded(model_override: str | None = None) -> tuple[Any, str]:
     global _stt_model, _stt_model_name, _stt_last_used
-    enforce_offline_hf()
     tier = select_stt_tier(model_override)
     stt_info = get_voice_readiness(tier)["stt"]
     snap_path = stt_info.get("model_path")
@@ -167,7 +183,7 @@ def _ensure_stt_loaded(model_override: str | None = None) -> tuple[Any, str]:
         _stt_model = None
         gc.collect()
         threads = max(2, min(6, (os.cpu_count() or 4) // 2))
-        # Direct local path + local_files_only=True guarantees zero DNS / zero HTTP
+        # Direct local path + local_files_only=True guarantees zero DNS / zero HTTP without mutating os.environ
         _stt_model = WhisperModel(
             str(snap_path),
             device=device,
@@ -183,29 +199,30 @@ def _ensure_stt_loaded(model_override: str | None = None) -> tuple[Any, str]:
 def warmup_stt(model_override: str | None = None) -> dict[str, Any]:
     """Pre-load faster-whisper into RAM on mic open so the first live partial is instant."""
     t0 = time.perf_counter()
-    with _lock:
+    with _stt_lock:
         _maybe_evict_idle()
         _model, tier = _ensure_stt_loaded(model_override)
     return {"model": tier, "elapsed_ms": int((time.perf_counter() - t0) * 1000)}
 
 
 def voice_status() -> dict[str, Any]:
-    with _lock:
-        _maybe_evict_idle()
-        tier = select_stt_tier()
-        avail = round(available_ram_gb(), 2)
-        readiness = get_voice_readiness(tier, prefer_low_ram=avail < 2.8)
-        return {
-            **readiness,
-            "available_ram_gb": avail,
-            "stt_ready": bool(readiness["stt"]["available"]),
-            "stt_tier": tier,
-            "stt_loaded": _stt_model_name,
-            "tts_ready": bool(readiness["tts"]["available"]),
-            "tts_tier": readiness["tts"]["tier"],
-            "tts_loaded": _tts_model_file,
-            "voices": DEFAULT_KOKORO_VOICES,
-        }
+    _maybe_evict_idle()
+    tier = select_stt_tier()
+    avail = round(available_ram_gb(), 2)
+    readiness = get_voice_readiness(tier, prefer_low_ram=avail < 2.8)
+    cached_tiers = list_cached_stt_tiers()
+    return {
+        **readiness,
+        "available_ram_gb": avail,
+        "cached_stt_tiers": cached_tiers,
+        "stt_ready": bool(readiness["stt"]["available"]),
+        "stt_tier": tier,
+        "stt_loaded": _stt_model_name,
+        "tts_ready": bool(readiness["tts"]["available"]),
+        "tts_tier": readiness["tts"]["tier"],
+        "tts_loaded": _tts_model_file,
+        "voices": DEFAULT_KOKORO_VOICES,
+    }
 
 
 def _decode_pcm_wav_16k(wav_bytes: bytes) -> np.ndarray:
@@ -253,8 +270,8 @@ def transcribe_wav_bytes(
             "duration_s": round(len(audio) / 16000.0, 2),
         }
 
-    # Fast pure-NumPy silence gate + high-gain normalization for quiet laptop mics
-    peak = float(np.max(np.abs(audio)))
+    # 99.5th-percentile gain normalization (ignores key-click spikes, caps fan/room hiss gain)
+    audio, peak = normalize_pcm_percentile(audio, percentile=99.5, target_peak=0.85, max_gain=12.0)
     if peak < 0.0004:
         return {
             "text": "",
@@ -263,12 +280,20 @@ def transcribe_wav_bytes(
             "peak": round(peak, 5),
             "duration_s": round(len(audio) / 16000.0, 2),
         }
-    if peak < 0.75:
-        gain = min(35.0, 0.85 / peak)
-        audio = np.clip(audio * gain, -1.0, 1.0).astype(np.float32)
+
+    # Offline Silero VAD outer-edge speech gate (never cuts mid-utterance pauses)
+    has_speech, audio = trim_speech_edges_silero(audio, sample_rate=16000, threshold=0.35, speech_pad_ms=400)
+    if not has_speech or len(audio) < 1600:
+        return {
+            "text": "",
+            "model": _stt_model_name or select_stt_tier(model_override),
+            "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+            "peak": round(peak, 5),
+            "duration_s": 0.0,
+        }
 
     if partial:
-        acquired = _lock.acquire(blocking=False)
+        acquired = _stt_lock.acquire(blocking=False)
         if not acquired:
             return {
                 "text": "",
@@ -279,7 +304,7 @@ def transcribe_wav_bytes(
                 "duration_s": round(len(audio) / 16000.0, 2),
             }
     else:
-        acquired = _lock.acquire(timeout=8.0)
+        acquired = _stt_lock.acquire(timeout=8.0)
         if not acquired:
             raise TimeoutError("STT engine busy — please try again")
 
@@ -290,7 +315,7 @@ def transcribe_wav_bytes(
 
         segments, _info = model.transcribe(
             audio,
-            language="en",
+            language=_whisper_language_for_model(tier),
             beam_size=1,
             best_of=1,
             vad_filter=False,
@@ -299,13 +324,13 @@ def transcribe_wav_bytes(
             no_speech_threshold=0.72,
             temperature=0.0,
         )
-        parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
+        parts = [seg.text.strip() for seg in segments if keep_segment(seg)]
         text = re.sub(r"\s+", " ", " ".join(parts)).strip()
         if len(audio) < 16000 * 1.4 and _HALLUCINATION_RE.match(text):
             text = ""
         _stt_last_used = time.monotonic()
     finally:
-        _lock.release()
+        _stt_lock.release()
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     return {
@@ -319,12 +344,14 @@ def transcribe_wav_bytes(
 
 
 def clean_text_for_speech(text: str) -> str:
-    """Strip citations, markdown syntax, code blocks, and LaTeX noise for natural TTS."""
+    """Strip citations, markdown links/syntax, code blocks, and LaTeX noise for natural TTS."""
     s = text or ""
     s = re.sub(r"```[\s\S]*?```", " code block omitted. ", s)
     s = re.sub(r"\$\$[\s\S]*?\$\$", " equation. ", s)
     s = re.sub(r"\$[^$\n]+\$", " formula ", s)
+    s = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", s)
     s = re.sub(r"\[[^\]]*\.pdf[^\]]*\]", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\[E\d+(?:\s*[-–,]\s*E?\d+)*\]", "", s)
     s = re.sub(r"\[(\d+)\]", "", s)
     s = re.sub(r"https?://\S+", "", s)
     s = re.sub(r"[#*_`~>|]", " ", s)
@@ -355,7 +382,7 @@ def synthesize_wav_bytes(text: str, voice: str = "af_heart", speed: float = 1.05
     lang = "en-gb" if voice.startswith("b") else "en-us"
     speed = max(0.7, min(1.5, float(speed)))
 
-    with _lock:
+    with _tts_lock:
         _maybe_evict_idle()
         tts_info = get_voice_readiness(prefer_low_ram=available_ram_gb() < 2.8)["tts"]
         mp_str = tts_info.get("model_path")

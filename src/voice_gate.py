@@ -1,10 +1,12 @@
-"""100% offline voice readiness gate, VRAM-safe device policy, and bounded audio slicing."""
+"""100% offline voice readiness gate, VRAM-safe device policy, VAD outer-edge trimming & audio slicing."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from src.config import MODELS_DIR
 from src.paths import DATA_DIR, ROOT
@@ -14,12 +16,13 @@ MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_AUDIO_SECONDS = 180.0
 MIN_FREE_VRAM_FOR_VOICE_CUDA_MB = 1500
 DEFAULT_STT_TIERS = ("base.en", "tiny.en", "small.en")
+ALL_KNOWN_STT_TIERS = (
+    "tiny.en", "base.en", "small.en", "medium.en",
+    "tiny", "base", "small", "medium", "large-v3", "large-v3-turbo",
+)
 
-
-def enforce_offline_hf() -> None:
-    """Guarantee faster-whisper / huggingface_hub never attempt network downloads at runtime."""
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+_silero_session: Any = None
+_silero_load_attempted = False
 
 
 def validate_audio_payload(size_bytes: int) -> None:
@@ -68,6 +71,151 @@ def slice_tail_samples(
     return samples[-max_len:]
 
 
+def normalize_pcm_percentile(
+    samples: np.ndarray,
+    *,
+    percentile: float = 99.5,
+    target_peak: float = 0.85,
+    max_gain: float = 12.0,
+    min_rms: float = 0.0008,
+) -> tuple[np.ndarray, float]:
+    """Normalize float32 audio using percentile amplitude to ignore key-click spikes and cap hiss gain."""
+    arr = np.asarray(samples, dtype=np.float32)
+    if arr.size == 0:
+        return arr, 0.0
+    rms = float(np.sqrt(np.mean(arr * arr)))
+    peak = float(np.max(np.abs(arr)))
+    if rms < min_rms or peak < 0.0004:
+        return arr, peak
+    ref = float(np.percentile(np.abs(arr), percentile))
+    if ref <= 1e-6:
+        return arr, peak
+    gain = min(float(max_gain), float(target_peak) / ref)
+    if gain <= 1.0:
+        return arr, peak
+    normed = np.clip(arr * gain, -1.0, 1.0).astype(np.float32)
+    return normed, float(np.max(np.abs(normed)))
+
+
+def _get_silero_session() -> Any:
+    """Load faster-whisper's bundled offline Silero VAD ONNX model once (zero downloads)."""
+    global _silero_session, _silero_load_attempted
+    if _silero_load_attempted:
+        return _silero_session
+    _silero_load_attempted = True
+    try:
+        import faster_whisper  # type: ignore
+        import onnxruntime as ort  # type: ignore
+
+        assets_dir = Path(faster_whisper.__file__).resolve().parent / "assets"
+        vad_path = None
+        for name in ("silero_vad_v6.onnx", "silero_vad.onnx"):
+            cand = assets_dir / name
+            if cand.exists():
+                vad_path = cand
+                break
+        if vad_path is None:
+            return None
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 1
+        opts.inter_op_num_threads = 1
+        _silero_session = ort.InferenceSession(
+            str(vad_path),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
+    except Exception:
+        _silero_session = None
+    return _silero_session
+
+
+def _energy_speech_probs(arr: np.ndarray, window: int = 512) -> np.ndarray:
+    n_win = len(arr) // window
+    if n_win == 0:
+        return np.array([], dtype=np.float32)
+    frames = arr[: n_win * window].reshape(n_win, window)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    # Map RMS softly into [0, 1] around typical speech energy
+    return np.clip((rms - 0.004) / 0.025, 0.0, 1.0).astype(np.float32)
+
+
+def trim_speech_edges_silero(
+    samples: np.ndarray,
+    *,
+    sample_rate: int = 16000,
+    threshold: float = 0.35,
+    speech_pad_ms: int = 400,
+) -> tuple[bool, np.ndarray]:
+    """Outer-edge speech gate & trimmer: preserves mid-utterance pauses completely.
+
+    Returns (has_speech, trimmed_audio).
+    """
+    arr = np.asarray(samples, dtype=np.float32)
+    window = 512  # 32ms at 16 kHz (Silero v5/v6 standard)
+    if arr.size < window:
+        return False, np.array([], dtype=np.float32)
+
+    probs: np.ndarray | None = None
+    if sample_rate == 16000:
+        sess = _get_silero_session()
+        if sess is not None:
+            try:
+                input_names = {i.name for i in sess.get_inputs()}
+                n_win = len(arr) // window
+                p_list: list[float] = []
+                if "state" in input_names:
+                    state = np.zeros((2, 1, 128), dtype=np.float32)
+                    sr_arr = np.array(16000, dtype=np.int64)
+                    context = np.zeros((1, 64), dtype=np.float32)
+                    for i in range(n_win):
+                        chunk = arr[i * window : (i + 1) * window].reshape(1, window)
+                        inp = np.concatenate([context, chunk], axis=1)
+                        out = sess.run(None, {"input": inp, "state": state, "sr": sr_arr})
+                        p_list.append(float(np.asarray(out[0]).reshape(-1)[0]))
+                        state = out[1]
+                        context = chunk[:, -64:]
+                elif "h" in input_names and "c" in input_names:
+                    h = np.zeros((2, 1, 64), dtype=np.float32)
+                    c = np.zeros((2, 1, 64), dtype=np.float32)
+                    sr_arr = np.array(16000, dtype=np.int64)
+                    for i in range(n_win):
+                        chunk = arr[i * window : (i + 1) * window].reshape(1, window)
+                        out = sess.run(None, {"input": chunk, "h": h, "c": c, "sr": sr_arr})
+                        p_list.append(float(np.asarray(out[0]).reshape(-1)[0]))
+                        h, c = out[1], out[2]
+                if p_list:
+                    probs = np.asarray(p_list, dtype=np.float32)
+            except Exception:
+                probs = None
+
+    if probs is None:
+        probs = _energy_speech_probs(arr, window=window)
+
+    hits = np.where(probs >= float(threshold))[0]
+    if hits.size == 0:
+        return False, np.array([], dtype=np.float32)
+
+    pad_samples = int(round((float(speech_pad_ms) / 1000.0) * float(sample_rate)))
+    start = max(0, int(hits[0]) * window - pad_samples)
+    end = min(len(arr), (int(hits[-1]) + 1) * window + pad_samples)
+    return True, arr[start:end].astype(np.float32)
+
+
+def keep_segment(seg: Any) -> bool:
+    """Dual-signal hallucination/noise filter preserving quiet valid speech."""
+    text = str(getattr(seg, "text", "") or "").strip()
+    if not text:
+        return False
+    no_speech = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
+    avg_lp = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+    comp = float(getattr(seg, "compression_ratio", 1.0) or 1.0)
+    if no_speech > 0.72 and avg_lp < -0.8:
+        return False
+    if comp > 2.6 and avg_lp < -0.6:
+        return False
+    return True
+
+
 def select_voice_device() -> tuple[str, str]:
     """Return VRAM-safe (device, compute_type) for STT. Defaults to CPU int8 under 6 GB budget."""
     requested = os.getenv("LITGRAPH_VOICE_DEVICE", "cpu").strip().lower()
@@ -113,7 +261,7 @@ def find_local_stt_model(tier: str | None = None) -> Path | None:
             for entry in stt_root.iterdir():
                 if not entry.is_dir():
                     continue
-                if slug in entry.name:
+                if entry.name.endswith(slug) or slug in entry.name:
                     if (entry / "model.bin").exists():
                         return entry
                     snaps = entry / "snapshots"
@@ -122,6 +270,34 @@ def find_local_stt_model(tier: str | None = None) -> Path | None:
                             if snap.is_dir() and (snap / "model.bin").exists():
                                 return snap
     return None
+
+
+def list_cached_stt_tiers() -> list[str]:
+    """Return sorted list of faster-whisper tiers actually present locally on disk."""
+    found: set[str] = set()
+    for vdir in _candidate_voice_dirs():
+        stt_root = vdir / "stt"
+        if not stt_root.exists():
+            continue
+        for entry in stt_root.iterdir():
+            if not entry.is_dir():
+                continue
+            has_bin = (entry / "model.bin").exists()
+            if not has_bin:
+                snaps = entry / "snapshots"
+                if snaps.is_dir():
+                    has_bin = any(
+                        s.is_dir() and (s / "model.bin").exists()
+                        for s in snaps.iterdir()
+                    )
+            if not has_bin:
+                continue
+            name_low = entry.name.lower()
+            for t in sorted(ALL_KNOWN_STT_TIERS, key=len, reverse=True):
+                if name_low.endswith(f"faster-whisper-{t}") or f"faster-whisper-{t}" == name_low:
+                    found.add(t)
+                    break
+    return sorted(found)
 
 
 def find_local_tts_files(prefer_low_ram: bool = False) -> tuple[Path | None, Path | None, str]:
@@ -150,9 +326,9 @@ def get_voice_readiness(
     *,
     prefer_low_ram: bool = False,
 ) -> dict[str, Any]:
-    """Check offline STT/TTS package + local model readiness with zero outbound calls."""
-    enforce_offline_hf()
+    """Check offline STT/TTS package + local model readiness with zero outbound calls and zero env mutation."""
     device, compute_type = select_voice_device()
+    cached_tiers = list_cached_stt_tiers()
 
     stt_pkg = False
     try:
@@ -194,12 +370,14 @@ def get_voice_readiness(
 
     return {
         "offline_only": True,
+        "cached_stt_tiers": cached_tiers,
         "stt": {
             "available": stt_avail,
             "engine": "faster-whisper",
             "device": device,
             "compute_type": compute_type,
             "model_path": str(stt_path) if stt_path else None,
+            "cached_tiers": cached_tiers,
             "reason": stt_reason,
         },
         "tts": {
