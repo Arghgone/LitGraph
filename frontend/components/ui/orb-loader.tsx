@@ -230,8 +230,10 @@ export function OrbLoader({
     }
 
     const prog = gl.createProgram()!
-    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT))
-    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG))
+    const vs = compile(gl, gl.VERTEX_SHADER, VERT)
+    const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG)
+    gl.attachShader(prog, vs)
+    gl.attachShader(prog, fs)
     gl.linkProgram(prog)
     gl.useProgram(prog)
 
@@ -324,13 +326,30 @@ export function OrbLoader({
       if (canAnimate()) raf = requestAnimationFrame(frame)
     }
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault()
+      if (raf) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      }
+    }
+    const onContextRestored = () => {
+      schedule()
+    }
+    canvas.addEventListener("webglcontextlost", onContextLost)
+    canvas.addEventListener("webglcontextrestored", onContextRestored)
+
     drawFrame(performance.now())
     schedule()
 
     return () => {
       cancelAnimationFrame(raf)
       io.disconnect()
+      canvas.removeEventListener("webglcontextlost", onContextLost)
+      canvas.removeEventListener("webglcontextrestored", onContextRestored)
       document.removeEventListener("visibilitychange", onVisibilityChange)
+      gl.deleteShader(vs)
+      gl.deleteShader(fs)
       gl.deleteProgram(prog)
       gl.deleteBuffer(buf)
       gl.deleteTexture(tex)

@@ -1,6 +1,6 @@
 {
   "name": "litgraph-workspace",
-  "version": "3.0.0-alpha",
+  "version": "4.0.0",
   "private": true,
   "scripts": {
     "copy-pdf-worker": "node scripts/copy-pdf-worker.mjs",
