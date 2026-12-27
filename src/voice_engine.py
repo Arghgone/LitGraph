@@ -1,0 +1,384 @@
+from __future__ import annotations
+
+import gc
+import io
+import os
+import re
+import threading
+import time
+import wave
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from src.paths import ROOT
+from src.voice_gate import (
+    enforce_offline_hf,
+    find_local_stt_model,
+    find_local_tts_files,
+    get_voice_readiness,
+    select_voice_device,
+    slice_tail_samples,
+    validate_audio_payload,
+)
+
+VOICE_DIR = ROOT / "data" / "models" / "voice"
+STT_CACHE_DIR = VOICE_DIR / "stt"
+IDLE_UNLOAD_SEC = 300.0  # Reclaim RAM after 5 min idle
+
+DEFAULT_KOKORO_VOICES = [
+    {"id": "af_heart", "label": "Heart (US Female)", "lang": "en-us"},
+    {"id": "af_bella", "label": "Bella (US Female)", "lang": "en-us"},
+    {"id": "am_michael", "label": "Michael (US Male)", "lang": "en-us"},
+    {"id": "am_adam", "label": "Adam (US Male)", "lang": "en-us"},
+    {"id": "bf_emma", "label": "Emma (UK Female)", "lang": "en-gb"},
+    {"id": "bm_george", "label": "George (UK Male)", "lang": "en-gb"},
+]
+
+_HALLUCINATION_RE = re.compile(
+    r"^(?:thank you\.?|thanks for watching\.?|thanks\.?|you\.?|bye\.?|\.+|\[blank_audio\]|\(blank audio\))$",
+    re.IGNORECASE,
+)
+
+_lock = threading.RLock()
+_stt_model: Any = None
+_stt_model_name: str | None = None
+_stt_last_used: float = 0.0
+
+_tts_model: Any = None
+_tts_model_file: str | None = None
+_tts_last_used: float = 0.0
+
+
+def available_ram_gb() -> float:
+    """Return available system RAM in GB without touching GPU VRAM."""
+    try:
+        import psutil  # type: ignore
+
+        return psutil.virtual_memory().available / (1024.0**3)
+    except Exception:
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return stat.ullAvailPhys / (1024.0**3)
+        except Exception:
+            pass
+    return 4.0
+
+
+def _find_local_stt_snapshot(tier: str) -> Path | None:
+    """Locate a downloaded local faster-whisper snapshot directory containing model.bin."""
+    return find_local_stt_model(tier)
+
+
+def _is_stt_cached(tier: str) -> bool:
+    return _find_local_stt_snapshot(tier) is not None
+
+
+def select_stt_tier(override: str | None = None) -> str:
+    """Memory-aware faster-whisper CPU int8 tier selection (prefers cached local tiers for offline speed)."""
+    if override and override in {"tiny.en", "base.en", "small.en"}:
+        if _is_stt_cached(override):
+            return override
+        for fb in ("base.en", "tiny.en", "small.en"):
+            if _is_stt_cached(fb):
+                return fb
+        return override
+    env_override = os.getenv("LITGRAPH_STT_MODEL", "").strip()
+    if env_override in {"tiny.en", "base.en", "small.en"}:
+        return env_override
+
+    avail = available_ram_gb()
+    if avail < 2.0 and _is_stt_cached("tiny.en"):
+        return "tiny.en"
+    for candidate in ("base.en", "tiny.en", "small.en"):
+        if _is_stt_cached(candidate):
+            return candidate
+    return "tiny.en" if avail < 2.0 else "base.en"
+
+
+def _select_kokoro_files() -> tuple[Path | None, Path | None, str]:
+    """Memory-aware Kokoro ONNX precision selection (fp16 -> int8 -> fp32)."""
+    return find_local_tts_files(prefer_low_ram=available_ram_gb() < 2.8)
+
+
+def _maybe_evict_idle() -> None:
+    global _stt_model, _stt_model_name, _tts_model, _tts_model_file
+    now = time.monotonic()
+    evicted = False
+    if _stt_model is not None and (now - _stt_last_used) > IDLE_UNLOAD_SEC:
+        _stt_model = None
+        _stt_model_name = None
+        evicted = True
+    if _tts_model is not None and (now - _tts_last_used) > IDLE_UNLOAD_SEC:
+        _tts_model = None
+        _tts_model_file = None
+        evicted = True
+    if evicted:
+        gc.collect()
+
+
+def unload_voice_models() -> None:
+    """Explicitly release STT & TTS RAM (e.g., before heavy ingest)."""
+    global _stt_model, _stt_model_name, _tts_model, _tts_model_file
+    with _lock:
+        _stt_model = None
+        _stt_model_name = None
+        _tts_model = None
+        _tts_model_file = None
+        gc.collect()
+
+
+def _ensure_stt_loaded(model_override: str | None = None) -> tuple[Any, str]:
+    global _stt_model, _stt_model_name, _stt_last_used
+    enforce_offline_hf()
+    tier = select_stt_tier(model_override)
+    stt_info = get_voice_readiness(tier)["stt"]
+    snap_path = stt_info.get("model_path")
+    if not snap_path or not stt_info.get("available"):
+        raise RuntimeError(
+            f"Offline STT model not ready ({stt_info.get('reason', 'missing local model')}). "
+            "Place faster-whisper model.bin under data/models/voice/stt/."
+        )
+    from faster_whisper import WhisperModel  # type: ignore
+
+    device = str(stt_info.get("device") or "cpu")
+    compute_type = str(stt_info.get("compute_type") or "int8")
+    if _stt_model is None or _stt_model_name != tier:
+        _stt_model = None
+        gc.collect()
+        threads = max(2, min(6, (os.cpu_count() or 4) // 2))
+        # Direct local path + local_files_only=True guarantees zero DNS / zero HTTP
+        _stt_model = WhisperModel(
+            str(snap_path),
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=threads,
+            local_files_only=True,
+        )
+        _stt_model_name = tier
+    _stt_last_used = time.monotonic()
+    return _stt_model, tier
+
+
+def warmup_stt(model_override: str | None = None) -> dict[str, Any]:
+    """Pre-load faster-whisper into RAM on mic open so the first live partial is instant."""
+    t0 = time.perf_counter()
+    with _lock:
+        _maybe_evict_idle()
+        _model, tier = _ensure_stt_loaded(model_override)
+    return {"model": tier, "elapsed_ms": int((time.perf_counter() - t0) * 1000)}
+
+
+def voice_status() -> dict[str, Any]:
+    with _lock:
+        _maybe_evict_idle()
+        tier = select_stt_tier()
+        avail = round(available_ram_gb(), 2)
+        readiness = get_voice_readiness(tier, prefer_low_ram=avail < 2.8)
+        return {
+            **readiness,
+            "available_ram_gb": avail,
+            "stt_ready": bool(readiness["stt"]["available"]),
+            "stt_tier": tier,
+            "stt_loaded": _stt_model_name,
+            "tts_ready": bool(readiness["tts"]["available"]),
+            "tts_tier": readiness["tts"]["tier"],
+            "tts_loaded": _tts_model_file,
+            "voices": DEFAULT_KOKORO_VOICES,
+        }
+
+
+def _decode_pcm_wav_16k(wav_bytes: bytes) -> np.ndarray:
+    """Decode standard 16-bit PCM WAV bytes into float32 mono array (no ffmpeg needed)."""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        rate = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+
+    if sampwidth != 2:
+        raise ValueError(f"Expected 16-bit PCM WAV, got {sampwidth * 8}-bit")
+
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+
+    if rate != 16000 and len(audio) > 0:
+        target_len = max(1, int(round(len(audio) * 16000.0 / rate)))
+        x_old = np.linspace(0.0, 1.0, num=len(audio), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
+        audio = np.interp(x_new, x_old, audio).astype(np.float32)
+    return audio
+
+
+def transcribe_wav_bytes(
+    wav_bytes: bytes,
+    model_override: str | None = None,
+    partial: bool = False,
+) -> dict[str, Any]:
+    """Run 100% offline faster-whisper CPU int8 transcription on 16kHz PCM WAV."""
+    global _stt_last_used
+
+    t0 = time.perf_counter()
+    validate_audio_payload(len(wav_bytes))
+    audio = _decode_pcm_wav_16k(wav_bytes)
+    if partial:
+        audio = slice_tail_samples(audio, sample_rate=16000, max_seconds=8.0)
+    if len(audio) < 1600:  # < 0.1s
+        return {
+            "text": "",
+            "model": _stt_model_name or select_stt_tier(model_override),
+            "elapsed_ms": 0,
+            "peak": 0.0,
+            "duration_s": round(len(audio) / 16000.0, 2),
+        }
+
+    # Fast pure-NumPy silence gate + high-gain normalization for quiet laptop mics
+    peak = float(np.max(np.abs(audio)))
+    if peak < 0.0004:
+        return {
+            "text": "",
+            "model": _stt_model_name or select_stt_tier(model_override),
+            "elapsed_ms": 0,
+            "peak": round(peak, 5),
+            "duration_s": round(len(audio) / 16000.0, 2),
+        }
+    if peak < 0.75:
+        gain = min(35.0, 0.85 / peak)
+        audio = np.clip(audio * gain, -1.0, 1.0).astype(np.float32)
+
+    if partial:
+        acquired = _lock.acquire(blocking=False)
+        if not acquired:
+            return {
+                "text": "",
+                "skipped": True,
+                "model": _stt_model_name or select_stt_tier(model_override),
+                "elapsed_ms": 0,
+                "peak": round(peak, 5),
+                "duration_s": round(len(audio) / 16000.0, 2),
+            }
+    else:
+        acquired = _lock.acquire(timeout=8.0)
+        if not acquired:
+            raise TimeoutError("STT engine busy — please try again")
+
+    try:
+        _maybe_evict_idle()
+        model, tier = _ensure_stt_loaded(model_override)
+        _stt_last_used = time.monotonic()
+
+        segments, _info = model.transcribe(
+            audio,
+            language="en",
+            beam_size=1,
+            best_of=1,
+            vad_filter=False,
+            without_timestamps=True,
+            condition_on_previous_text=False,
+            no_speech_threshold=0.72,
+            temperature=0.0,
+        )
+        parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
+        text = re.sub(r"\s+", " ", " ".join(parts)).strip()
+        if len(audio) < 16000 * 1.4 and _HALLUCINATION_RE.match(text):
+            text = ""
+        _stt_last_used = time.monotonic()
+    finally:
+        _lock.release()
+
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    return {
+        "text": text,
+        "skipped": False,
+        "model": tier,
+        "elapsed_ms": elapsed_ms,
+        "peak": round(peak, 5),
+        "duration_s": round(len(audio) / 16000.0, 2),
+    }
+
+
+def clean_text_for_speech(text: str) -> str:
+    """Strip citations, markdown syntax, code blocks, and LaTeX noise for natural TTS."""
+    s = text or ""
+    s = re.sub(r"```[\s\S]*?```", " code block omitted. ", s)
+    s = re.sub(r"\$\$[\s\S]*?\$\$", " equation. ", s)
+    s = re.sub(r"\$[^$\n]+\$", " formula ", s)
+    s = re.sub(r"\[[^\]]*\.pdf[^\]]*\]", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\[(\d+)\]", "", s)
+    s = re.sub(r"https?://\S+", "", s)
+    s = re.sub(r"[#*_`~>|]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:1800]
+
+
+def _encode_wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
+    arr = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
+    pcm = (arr * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def synthesize_wav_bytes(text: str, voice: str = "af_heart", speed: float = 1.05) -> tuple[bytes, str]:
+    """Run 100% offline Kokoro ONNX TTS on CPU and return (wav_bytes, tier)."""
+    global _tts_model, _tts_model_file, _tts_last_used
+
+    cleaned = clean_text_for_speech(text)
+    if not cleaned:
+        raise ValueError("Empty text after cleaning")
+
+    lang = "en-gb" if voice.startswith("b") else "en-us"
+    speed = max(0.7, min(1.5, float(speed)))
+
+    with _lock:
+        _maybe_evict_idle()
+        tts_info = get_voice_readiness(prefer_low_ram=available_ram_gb() < 2.8)["tts"]
+        mp_str = tts_info.get("model_path")
+        vp_str = tts_info.get("voices_path")
+        tier = str(tts_info.get("tier") or "unknown")
+        if not tts_info.get("available") or not mp_str or not vp_str:
+            raise RuntimeError(
+                f"Kokoro ONNX model files not ready ({tts_info.get('reason', 'missing files')})"
+            )
+        model_path = Path(mp_str)
+        voices_path = Path(vp_str)
+
+        os.environ["ONNX_PROVIDER"] = "CPUExecutionProvider"
+        from kokoro_onnx import Kokoro  # type: ignore
+
+        if _tts_model is None or _tts_model_file != model_path.name:
+            _tts_model = None
+            gc.collect()
+            _tts_model = Kokoro(str(model_path), str(voices_path))
+            _tts_model_file = model_path.name
+
+        _tts_last_used = time.monotonic()
+        samples, sample_rate = _tts_model.create(cleaned, voice=voice, speed=speed, lang=lang)
+        _tts_last_used = time.monotonic()
+
+    return _encode_wav_bytes(samples, sample_rate), tier

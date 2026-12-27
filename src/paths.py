@@ -1,7 +1,8 @@
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA_DIR = ROOT / "data"
+DATA_DIR = Path(os.getenv("LITGRAPH_DATA_DIR") or (ROOT / "data")).resolve()
 RAW_PDFS = DATA_DIR / "raw_pdfs"
 DOCLING_CACHE = DATA_DIR / "docling_cache"
 LOCAL_GRAPH_DIR = DATA_DIR / "local_graph"

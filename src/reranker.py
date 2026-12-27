@@ -1,22 +1,44 @@
-"""CPU ONNX Cross-Encoder reranker with multi-subquery fusion & page diversity (0 MB VRAM)."""
+"""CPU ONNX Cross-Encoder reranker with MMR semantic deduplication & sigmoid calibration."""
 
 from __future__ import annotations
 
+import math
 import os
 import re
+import threading
 import time
-from collections import defaultdict
+from collections import Counter
 from typing import Any
 
-from src.config import get_settings
-from src.graph import STOPWORDS, tokenize
+from src.config import FASTEMBED_CACHE_DIR, get_settings
 from src.telemetry import log_event, timed_span
 
 MD_SEP_LINE_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_RERANKER_LOCK = threading.RLock()
+_RERANKER_CACHE: dict[tuple[str, bool], "LitGraphReranker"] = {}
 
 
-def _compact_table_for_ce(tbl: str, *, max_chars: int = 950, query: str = "") -> str:
-    """Strip Markdown divider lines; keep caption + header + query-matched middle rows + tail."""
+def _sigmoid(logit: float) -> float:
+    return 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, logit))))
+
+
+def _text_cosine(a: Counter[str], b: Counter[str]) -> float:
+    if not a or not b:
+        return 0.0
+    common = set(a) & set(b)
+    if not common:
+        return 0.0
+    dot = sum(a[k] * b[k] for k in common)
+    na = math.sqrt(sum(v * v for v in a.values()))
+    nb = math.sqrt(sum(v * v for v in b.values()))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
+def _compact_table_for_ce(tbl: str, *, max_chars: int = 950) -> str:
+    """Strip Markdown divider lines and cap length for cross-attention."""
     cleaned_lines = [
         re.sub(r"\s+", " ", ln).strip()
         for ln in tbl.splitlines()
@@ -25,130 +47,264 @@ def _compact_table_for_ce(tbl: str, *, max_chars: int = 950, query: str = "") ->
     compact = "\n".join(cleaned_lines)
     if len(compact) <= max_chars:
         return compact
-
-    if len(cleaned_lines) <= 4:
-        head = compact[: int(max_chars * 0.56)].rstrip()
-        tail = compact[-int(max_chars * 0.40) :].lstrip()
-        return f"{head}\n...\n{tail}"
-
-    # Reserve space for caption/header (first 2 lines) and bottom summary/total (last 2 lines)
-    head_lines = cleaned_lines[:2]
-    tail_lines = cleaned_lines[-2:]
-    mid_lines = cleaned_lines[2:-2]
-
-    used = sum(len(ln) + 1 for ln in head_lines) + sum(len(ln) + 1 for ln in tail_lines) + 8
-    mid_budget = max(0, max_chars - used)
-
-    picked_mid: list[tuple[int, str]] = []
-    if mid_lines and mid_budget > 40:
-        q_toks = {t for t in tokenize(query, drop_stopwords=True) if t not in STOPWORDS and len(t) > 1}
-        if q_toks:
-            scored_mid = []
-            for idx, ln in enumerate(mid_lines):
-                ln_toks = set(tokenize(ln, drop_stopwords=True))
-                overlap = len(q_toks & ln_toks)
-                if overlap > 0:
-                    scored_mid.append((overlap, -idx, idx, ln))
-            scored_mid.sort(reverse=True)
-            rem = mid_budget
-            for _, _, idx, ln in scored_mid:
-                if len(ln) + 1 <= rem:
-                    picked_mid.append((idx, ln))
-                    rem -= len(ln) + 1
-            picked_mid.sort(key=lambda x: x[0])
-
-    if picked_mid:
-        mid_block = [ln for _, ln in picked_mid]
-        return "\n".join([*head_lines, *mid_block, *tail_lines])
-
-    head = compact[: int(max_chars * 0.56)].rstrip()
-    tail = compact[-int(max_chars * 0.40) :].lstrip()
+    head = compact[: int(max_chars * 0.60)].rstrip()
+    tail = compact[-int(max_chars * 0.35) :].lstrip()
     return f"{head}\n...\n{tail}"
 
 
-def _build_candidate_doc(rec: dict, *, query: str = "") -> str:
-    """Assemble a compact, high-signal passage + table header/tail snippet for cross-attention."""
+def _query_centered_window(text: str, query: str, max_chars: int = 560) -> str:
+    txt = (text or "").strip()
+    if len(txt) <= max_chars:
+        return txt
+    q_terms = [t for t in _WORD_RE.findall((query or "").lower()) if len(t) >= 3]
+    if not q_terms:
+        return txt[:max_chars]
+    low = txt.lower()
+    best_pos = 0
+    best_hits = -1
+    step = 80
+    for start in range(0, max(1, len(txt) - max_chars + 1), step):
+        seg = low[start : start + max_chars]
+        hits = sum(1 for t in q_terms if t in seg)
+        if hits > best_hits:
+            best_hits = hits
+            best_pos = start
+    if best_hits <= 0:
+        return txt[:max_chars]
+    return txt[best_pos : best_pos + max_chars]
+
+
+def _build_candidate_doc(rec: dict, query: str = "", *, max_chars: int = 720) -> str:
+    """Assemble a query-centered passage + table snippet capped at 720 chars for fast CPU cross-attention."""
     parts: list[str] = []
     title = (rec.get("paper_title") or rec.get("paper_id") or "").strip()
     section = (rec.get("section") or "").strip()
     page_no = rec.get("page_no") or 1
 
-    header = f"Paper: {title}"
+    header = f"Paper: {title[:80]}"
     if section:
-        header += f" | Section: {section}"
+        header += f" | Section: {section[:50]}"
     header += f" | Page {page_no}"
     parts.append(header)
 
     text = (rec.get("text") or "").strip()
     if text:
-        parts.append(text[:850])
+        parts.append(_query_centered_window(text, query, max_chars=560))
 
     tbl = (rec.get("table_markdown") or "").strip()
     if tbl:
-        parts.append(f"Table:\n{_compact_table_for_ce(tbl, max_chars=950, query=query)}")
+        parts.append(f"Table:\n{_compact_table_for_ce(tbl, max_chars=420)}")
 
     figs = rec.get("figure_captions") or []
     if figs:
-        parts.append("Figures: " + "; ".join(figs[:2])[:200])
+        parts.append("Figures: " + "; ".join(figs[:1])[:100])
 
-    return "\n".join(parts)
+    return "\n".join(parts)[:max_chars]
 
 
-def _select_with_page_diversity(
+def _cap_per_doc_pool(records: list[dict], max_cands: int = 20, max_per_doc: int = 8) -> list[dict]:
+    """Keep top WRRF hits intact while ensuring no single document takes all slots when other docs also rank high."""
+    distinct_docs = {str(r.get("paper_id") or "") for r in records if r.get("paper_id")}
+    if len(distinct_docs) <= 1 or len(records) <= max_cands:
+        return records[:max_cands]
+    top10_docs = {str(r.get("paper_id") or "") for r in records[:10] if r.get("paper_id")}
+    effective_cap = 5 if len(top10_docs) >= 3 else (7 if len(top10_docs) == 2 else 10)
+    picked: list[dict] = []
+    picked_ids: set[int] = set()
+    doc_counts: dict[str, int] = {}
+    for r in records:
+        if len(picked) >= max_cands:
+            break
+        pid = str(r.get("paper_id") or "")
+        if doc_counts.get(pid, 0) >= effective_cap:
+            continue
+        picked.append(r)
+        picked_ids.add(id(r))
+        doc_counts[pid] = doc_counts.get(pid, 0) + 1
+    if len(picked) < max_cands:
+        for r in records:
+            if len(picked) >= max_cands:
+                break
+            if id(r) not in picked_ids:
+                picked.append(r)
+                picked_ids.add(id(r))
+    return picked
+
+
+def _select_score_driven(
+    pool_sorted: list[dict],
+    top_k: int,
+    max_per_page: int = 2,
+    doc_margin: float = 2.5,
+    num_subclauses: int = 0,
+) -> list[dict]:
+    """Agnostic diversity + xQuAD sub-clause aspect selection driven purely by cross-encoder logits."""
+    if not pool_sorted:
+        return []
+    top1 = float(pool_sorted[0].get("rerank_score", 0.0))
+    floor = max(-1.5, top1 - doc_margin)
+
+    best_per_doc: dict[str, float] = {}
+    for r in pool_sorted:
+        pid = str(r.get("paper_id") or "")
+        if not pid or pid == "knowledge-graph":
+            continue
+        sc = float(r.get("rerank_score", -99.0))
+        if pid not in best_per_doc or sc > best_per_doc[pid]:
+            best_per_doc[pid] = sc
+
+    competitive_docs = [
+        pid for pid, sc in sorted(best_per_doc.items(), key=lambda kv: kv[1], reverse=True)
+        if sc >= floor
+    ][:4]
+
+    chosen: list[dict] = []
+    seen_ids: set[int] = set()
+    page_counts: dict[tuple[str, int], int] = {}
+    sel_vecs: list[Counter] = []
+    cap = max_per_page if (max_per_page is not None and max_per_page > 0) else 10**6
+
+    def _try_add(r: dict) -> bool:
+        if id(r) in seen_ids:
+            return False
+        pk = (str(r.get("paper_id") or ""), int(r.get("page_no") or 0))
+        if page_counts.get(pk, 0) >= cap:
+            return False
+        v = Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
+        if any(_text_cosine(v, sv) > 0.82 for sv in sel_vecs):
+            return False
+        chosen.append(r)
+        seen_ids.add(id(r))
+        page_counts[pk] = page_counts.get(pk, 0) + 1
+        sel_vecs.append(v)
+        return True
+
+    # 1. Aspect guarantee (xQuAD-style): top-1 winner per sub-clause (if logit >= -1.5)
+    max_q_len = max((len(r.get("_q_scores") or []) for r in pool_sorted), default=0)
+    n_sub = max(num_subclauses, max(0, max_q_len - 1))
+    if n_sub >= 1:
+        for ci in range(1, n_sub + 1):
+            if len(chosen) >= top_k:
+                break
+            clause_cands = [
+                r for r in pool_sorted
+                if isinstance(r.get("_q_scores"), list) and len(r["_q_scores"]) > ci and float(r["_q_scores"][ci]) >= -1.5
+            ]
+            clause_cands.sort(key=lambda r: float(r["_q_scores"][ci]), reverse=True)
+            for r in clause_cands:
+                if _try_add(r):
+                    break
+
+    # 2. Competitive-document guarantee (only when >= 2 papers genuinely scored well)
+    if len(competitive_docs) >= 2:
+        per_doc_guarantee = 2 if len(competitive_docs) <= 3 and top_k >= 6 else 1
+        for _ in range(per_doc_guarantee):
+            for pid in competitive_docs:
+                if len(chosen) >= top_k:
+                    break
+                for r in pool_sorted:
+                    if r.get("paper_id") == pid and _try_add(r):
+                        break
+
+    # 3. Fill remaining slots strictly by descending cross-encoder score
+    for r in pool_sorted:
+        if len(chosen) >= top_k:
+            break
+        _try_add(r)
+
+    chosen.sort(key=lambda r: float(r.get("rerank_score", -99.0)), reverse=True)
+    return chosen[:top_k]
+
+
+def _select_multi_paper_balanced(
+    pool_sorted: list[dict],
+    targets: list[str],
+    top_k: int,
+    min_per_paper: int,
+    max_per_page: int,
+) -> list[dict]:
+    chosen: list[dict] = []
+    seen_ids: set[int] = set()
+    page_counts: dict[tuple[str, int], int] = {}
+    sel_vecs: list[Counter] = []
+    cap = max_per_page if (max_per_page is not None and max_per_page > 0) else 10**6
+
+    def _try_add(r: dict) -> bool:
+        if id(r) in seen_ids:
+            return False
+        pk = (str(r.get("paper_id") or ""), int(r.get("page_no") or 0))
+        if page_counts.get(pk, 0) >= cap:
+            return False
+        v = Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
+        if any(_text_cosine(v, sv) > 0.90 for sv in sel_vecs):
+            return False
+        chosen.append(r)
+        seen_ids.add(id(r))
+        page_counts[pk] = page_counts.get(pk, 0) + 1
+        sel_vecs.append(v)
+        return True
+
+    # Pass 1: Guarantee up to min_per_paper top-scoring chunks for every target paper
+    for _round_i in range(min_per_paper):
+        for pid in targets:
+            if len(chosen) >= top_k:
+                break
+            for r in pool_sorted:
+                if r.get("paper_id") == pid and _try_add(r):
+                    break
+
+    # Pass 2: Fill remaining slots by global cross-encoder score
+    for r in pool_sorted:
+        if len(chosen) >= top_k:
+            break
+        _try_add(r)
+    return chosen[:top_k]
+
+
+def _select_with_mmr(
     scored: list[dict],
     *,
     top_k: int,
-    max_per_page: int = 2,
-    pinned_cids: list[str] | None = None,
+    dup_cosine: float = 0.90,
+    max_per_page: int | None = None,
 ) -> list[dict]:
-    """Select top_k items honoring pinned sub-query winners and a soft per-page cap."""
+    """Select top_k diverse candidates via lightweight cosine dedup (> 0.90) + soft max_per_page cap."""
+    if not scored:
+        return []
+    tf_vecs = [
+        Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
+        for r in scored
+    ]
     selected: list[dict] = []
-    deferred: list[dict] = []
-    used_cids: set[str] = set()
-    page_counts: dict[tuple[str, int], int] = defaultdict(int)
+    selected_vecs: list[Counter[str]] = []
+    skipped_for_page_cap: list[dict] = []
+    page_counts: dict[tuple[str, int], int] = {}
+    enforce_cap = max_per_page is not None and max_per_page > 0
 
-    by_cid = {r["cid"]: r for r in scored}
-
-    # 1. Pin each sub-query's top winner first so no sub-question is starved
-    for cid in pinned_cids or []:
+    for rec, vec in zip(scored, tf_vecs):
         if len(selected) >= top_k:
             break
-        rec = by_cid.get(cid)
-        if not rec or cid in used_cids:
+        if any(_text_cosine(vec, sv) > dup_cosine for sv in selected_vecs):
             continue
-        pkey = (str(rec.get("paper_id") or ""), int(rec.get("page_no") or 1))
-        if page_counts[pkey] >= max_per_page:
-            continue
-        selected.append(rec)
-        used_cids.add(cid)
-        page_counts[pkey] += 1
-
-    # 2. Fill remaining slots by score, deferring overflow chunks from already-saturated pages
-    for rec in scored:
-        if len(selected) >= top_k:
-            break
-        cid = rec["cid"]
-        if cid in used_cids:
-            continue
-        pkey = (str(rec.get("paper_id") or ""), int(rec.get("page_no") or 1))
-        if page_counts[pkey] >= max_per_page:
-            deferred.append(rec)
+        pkey = (str(rec.get("paper_id") or ""), int(rec.get("page_no", 0) or 0))
+        if enforce_cap and page_counts.get(pkey, 0) >= max_per_page:
+            skipped_for_page_cap.append(rec)
             continue
         selected.append(rec)
-        used_cids.add(cid)
-        page_counts[pkey] += 1
+        selected_vecs.append(vec)
+        page_counts[pkey] = page_counts.get(pkey, 0) + 1
 
-    # 3. Backfill from deferred only if we still have fewer than top_k candidates
-    for rec in deferred:
-        if len(selected) >= top_k:
-            break
-        selected.append(rec)
-
+    # Soft fallback: never starve short/single-page PDFs if page cap left slots unfilled
+    if enforce_cap and len(selected) < top_k and skipped_for_page_cap:
+        for rec in skipped_for_page_cap:
+            if len(selected) >= top_k:
+                break
+            selected.append(rec)
     return selected
 
 
 class LitGraphReranker:
-    """Lazy-loading FastEmbed TextCrossEncoder wrapper with graceful fallback."""
+    """Lazy-loading FastEmbed TextCrossEncoder wrapper with MMR dedup & sigmoid confidence gating."""
 
     def __init__(self, model_name: str | None = None, *, enabled: bool | None = None):
         s = get_settings()
@@ -157,6 +313,7 @@ class LitGraphReranker:
         self.default_max_per_page = s.reranker_max_per_page
         self._encoder: Any = None
         self._load_failed = False
+        self._lock = threading.RLock()
 
     def _ensure_loaded(self) -> Any | None:
         if not self.enabled or self._load_failed:
@@ -164,27 +321,50 @@ class LitGraphReranker:
         if self._encoder is not None:
             return self._encoder
 
-        threads = min(4, max(1, (os.cpu_count() or 4) // 2))
-        try:
-            from fastembed.rerank.cross_encoder import TextCrossEncoder
+        with self._lock:
+            if not self.enabled or self._load_failed:
+                return None
+            if self._encoder is not None:
+                return self._encoder
 
-            with timed_span("rerank.model_load", model=self.model_name, threads=threads):
-                self._encoder = TextCrossEncoder(model_name=self.model_name, threads=threads)
-            return self._encoder
-        except Exception as exc:
-            self._load_failed = True
-            log_event(
-                "rerank.model_load",
-                "unavailable_fallback_wrrf",
-                model=self.model_name,
-                error=f"{type(exc).__name__}: {exc}",
-                status="warn",
-            )
-            return None
+            threads = min(8, max(2, os.cpu_count() or 4))
+            FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            try:
+                from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+                with timed_span("rerank.model_load", model=self.model_name, threads=threads):
+                    try:
+                        self._encoder = TextCrossEncoder(
+                            model_name=self.model_name,
+                            cache_dir=str(FASTEMBED_CACHE_DIR),
+                            threads=threads,
+                            providers=["CPUExecutionProvider"],
+                        )
+                    except TypeError:
+                        self._encoder = TextCrossEncoder(
+                            model_name=self.model_name,
+                            cache_dir=str(FASTEMBED_CACHE_DIR),
+                            threads=threads,
+                        )
+                return self._encoder
+            except Exception as exc:
+                self._load_failed = True
+                log_event(
+                    "rerank.model_load",
+                    "unavailable_fallback_wrrf",
+                    model=self.model_name,
+                    error=f"{type(exc).__name__}: {exc}",
+                    status="warn",
+                )
+                return None
+
+    def warm(self) -> bool:
+        """Eagerly load the cross-encoder model into memory."""
+        return self._ensure_loaded() is not None
 
     def _score_one(self, encoder: Any, query: str, docs: list[str]) -> list[float]:
         try:
-            return [float(sc) for sc in encoder.rerank(query, docs, batch_size=8)]
+            return [float(sc) for sc in encoder.rerank(query, docs, batch_size=16)]
         except TypeError:
             return [float(sc) for sc in encoder.rerank(query, docs)]
 
@@ -205,82 +385,287 @@ class LitGraphReranker:
         *,
         top_k: int,
         max_per_page: int | None = None,
+        target_papers: list[str] | None = None,
+        min_per_paper: int = 0,
+        score_driven: bool = False,
     ) -> list[dict]:
-        """Score candidates across 1+ sub-queries, pin top hits per sub-query, and enforce page diversity."""
-        page_cap = max_per_page if max_per_page is not None else self.default_max_per_page
-        if not records or len(records) <= 1 or not self.enabled:
-            return _select_with_page_diversity(records, top_k=top_k, max_per_page=page_cap) if records else []
+        """Score candidates across 1+ queries, apply MMR dedup, and gate on sigmoid relative margin."""
+        effective_max_per_page = self.default_max_per_page if max_per_page is None else max_per_page
+        if not records:
+            return []
+        if len(records) <= 1 or not self.enabled:
+            return _select_with_mmr(records, top_k=top_k, max_per_page=effective_max_per_page)
 
         encoder = self._ensure_loaded()
         if encoder is None:
-            return _select_with_page_diversity(records, top_k=top_k, max_per_page=page_cap)
+            return _select_with_mmr(records, top_k=top_k, max_per_page=effective_max_per_page)
 
         valid_queries = [q.strip() for q in queries if q and q.strip()]
         if not valid_queries:
             return records[:top_k]
 
+        # Deduplicate by cid BEFORE scoring and cap pool for <=400ms CPU reranking
+        deduped_records: list[dict] = []
+        seen_cids: set[str] = set()
+        for r in records:
+            rcid = str(r.get("cid") or id(r))
+            if rcid in seen_cids:
+                continue
+            seen_cids.add(rcid)
+            deduped_records.append(r)
+
+        scored_queries = valid_queries[:3]
+        scored_records = _cap_per_doc_pool(deduped_records, max_cands=18)
+
         t0 = time.perf_counter()
-        combined_q = " ".join(valid_queries)
-        docs = [_build_candidate_doc(r, query=combined_q) for r in records]
-        top1_before = f"{records[0].get('paper_id')}:p.{records[0].get('page_no')}"
+        joined_q = " ".join(scored_queries)
+        docs = [_build_candidate_doc(r, query=joined_q) for r in scored_records]
+        top1_before = f"{scored_records[0].get('paper_id')}:p.{scored_records[0].get('page_no')}"
+
+        # Sparse cross-encoding: score ALL candidates vs full query (q0),
+        # and only candidates surfaced by sub-clause ci (up to 6 each) vs ci.
+        score_matrix: list[list[float]] = [[-99.0] * len(scored_records) for _ in scored_queries]
+        sparse_pairs: list[tuple[int, int]] = [(0, i) for i in range(len(scored_records))]
+        for ci in range(1, len(scored_queries)):
+            picked_for_ci: list[int] = []
+            for idx, rec in enumerate(scored_records):
+                cidxs = rec.get("_clause_idxs") or rec.get("_matched_clauses") or set()
+                if ci in cidxs:
+                    picked_for_ci.append(idx)
+                    if len(picked_for_ci) >= 6:
+                        break
+            if not picked_for_ci:
+                picked_for_ci = list(range(min(4, len(scored_records))))
+            for idx in picked_for_ci:
+                sparse_pairs.append((ci, idx))
 
         try:
-            score_matrix = [self._score_one(encoder, q, docs) for q in valid_queries]
+            by_q: dict[int, list[int]] = {}
+            for ci, idx in sparse_pairs:
+                by_q.setdefault(ci, []).append(idx)
+            for ci, idxs in by_q.items():
+                sub_docs = [docs[i] for i in idxs]
+                sub_scores = self._score_one(encoder, scored_queries[ci], sub_docs)
+                for idx, sc in zip(idxs, sub_scores):
+                    score_matrix[ci][idx] = float(sc)
         except Exception as exc:
             log_event(
                 "retrieve.rerank",
                 "error_fallback_wrrf",
                 model=self.model_name,
-                candidates=len(records),
-                queries=len(valid_queries),
+                candidates=len(scored_records),
+                queries=len(scored_queries),
                 error=f"{type(exc).__name__}: {exc}",
                 status="warn",
             )
-            return _select_with_page_diversity(records, top_k=top_k, max_per_page=page_cap)
+            return _select_with_mmr(records, top_k=top_k, max_per_page=effective_max_per_page)
 
-        # Pin a sub-query's top winner only when its score is positive or close to the global best
-        global_max = max(max(qs) for qs in score_matrix)
-        pinned_cids: list[str] = []
-        if len(valid_queries) > 1:
-            for q_scores in score_matrix:
-                best_idx = max(range(len(q_scores)), key=lambda i: q_scores[i])
-                if q_scores[best_idx] > 0.0 or q_scores[best_idx] >= (global_max - 2.0):
-                    pinned_cids.append(records[best_idx]["cid"])
-
-        enriched: list[dict] = []
-        for idx, rec in enumerate(records):
+        enriched_by_idx: list[dict] = []
+        for idx, rec in enumerate(scored_records):
             item = dict(rec)
-            per_q = [q_scores[idx] for q_scores in score_matrix]
-            best_ce = max(per_q)
+            q_scores_for_rec = [float(qs[idx]) for qs in score_matrix]
+            scored_vals = [v for v in q_scores_for_rec if v > -90.0] or [0.0]
+            max_all = max(scored_vals)
+            if len(scored_vals) > 1:
+                full_q_sc = q_scores_for_rec[0] if q_scores_for_rec[0] > -90.0 else max_all
+                best_ce = 0.70 * full_q_sc + 0.30 * max_all
+            else:
+                best_ce = max_all
+            conf = _sigmoid(best_ce)
+            item["_q_scores"] = q_scores_for_rec
+            item["_ce_pairs_scored"] = len(sparse_pairs)
             item["wrrf_score"] = item.get("score", 0.0)
             item["rerank_score"] = round(best_ce, 4)
+            item["confidence"] = round(conf, 4)
+            item["low_confidence"] = False
             sigs = set(item.get("signals") or [])
             sigs.add("reranked")
             if len(valid_queries) > 1:
                 sigs.add("subquery")
             item["signals"] = sorted(sigs)
-            enriched.append(item)
+            enriched_by_idx.append(item)
 
-        enriched.sort(key=lambda r: (r["rerank_score"], r["wrrf_score"]), reverse=True)
-        out = _select_with_page_diversity(
-            enriched,
-            top_k=top_k,
-            max_per_page=page_cap,
-            pinned_cids=pinned_cids,
+        enriched = sorted(
+            enriched_by_idx,
+            key=lambda r: (r["confidence"], r["rerank_score"], r["wrrf_score"]),
+            reverse=True,
         )
-        top1_after = f"{out[0].get('paper_id')}:p.{out[0].get('page_no')}"
+        top1_conf = float(enriched[0]["confidence"])
+        low_conf = top1_conf < 0.10
 
+        def _pad_non_dup(current: list[dict], pool_sorted: list[dict], limit: int) -> list[dict]:
+            if len(current) >= limit:
+                return current[:limit]
+            seen_ids = {id(r) for r in current}
+            sel_vecs = [
+                Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
+                for r in current
+            ]
+            res = list(current)
+            for r in pool_sorted:
+                if len(res) >= limit:
+                    break
+                if id(r) in seen_ids:
+                    continue
+                v = Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
+                if any(_text_cosine(v, sv) > 0.90 for sv in sel_vecs):
+                    continue
+                res.append(r)
+                seen_ids.add(id(r))
+                sel_vecs.append(v)
+            return res[:limit]
+
+        if score_driven:
+            out = _select_score_driven(
+                enriched,
+                top_k=top_k,
+                max_per_page=effective_max_per_page or 2,
+                num_subclauses=max(0, len(scored_queries) - 1),
+            )
+            if low_conf:
+                for r in out:
+                    r["low_confidence"] = True
+        elif target_papers and min_per_paper > 0:
+            out = _select_multi_paper_balanced(
+                enriched,
+                target_papers,
+                top_k=top_k,
+                min_per_paper=min_per_paper,
+                max_per_page=effective_max_per_page or 0,
+            )
+            out.sort(key=lambda r: (float(r.get("rerank_score") or -99.0), float(r.get("wrrf_score") or 0.0)), reverse=True)
+            if low_conf:
+                for r in out:
+                    r["low_confidence"] = True
+        elif len(scored_queries) > 1:
+            # Balanced sub-query coverage: pick top-2 unique non-duplicate candidates per sub-query first
+            target_k = min(len(enriched_by_idx), 4) if low_conf else top_k
+            selected: list[dict] = []
+            selected_idxs: set[int] = set()
+            selected_vecs: list[Counter[str]] = []
+            page_counts: dict[tuple[str, int], int] = {}
+            enforce_cap = effective_max_per_page is not None and effective_max_per_page > 0
+            cand_vecs = [
+                Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
+                for r in enriched_by_idx
+            ]
+            for qi in range(len(scored_queries)):
+                q_order = sorted(
+                    range(len(scored_records)),
+                    key=lambda i: score_matrix[qi][i],
+                    reverse=True,
+                )
+                picked_for_q = 0
+                for idx in q_order:
+                    if idx in selected_idxs:
+                        continue
+                    cand = enriched_by_idx[idx]
+                    vec = cand_vecs[idx]
+                    if any(_text_cosine(vec, sv) > 0.90 for sv in selected_vecs):
+                        continue
+                    pkey = (str(cand.get("paper_id") or ""), int(cand.get("page_no", 0) or 0))
+                    if enforce_cap and page_counts.get(pkey, 0) >= effective_max_per_page:
+                        continue
+                    selected.append(cand)
+                    selected_idxs.add(idx)
+                    selected_vecs.append(vec)
+                    page_counts[pkey] = page_counts.get(pkey, 0) + 1
+                    picked_for_q += 1
+                    if picked_for_q >= 2 or len(selected) >= target_k:
+                        break
+                if len(selected) >= target_k:
+                    break
+
+            # Fill remaining slots up to target_k by max score, sharing the same page_counts & dup filter
+            if len(selected) < target_k:
+                leftover_idxs = [idx for idx in range(len(enriched_by_idx)) if idx not in selected_idxs]
+                leftover_idxs.sort(
+                    key=lambda i: (
+                        enriched_by_idx[i]["confidence"],
+                        enriched_by_idx[i]["rerank_score"],
+                        enriched_by_idx[i]["wrrf_score"],
+                    ),
+                    reverse=True,
+                )
+                skipped_cap: list[int] = []
+                for idx in leftover_idxs:
+                    if len(selected) >= target_k:
+                        break
+                    cand = enriched_by_idx[idx]
+                    vec = cand_vecs[idx]
+                    if any(_text_cosine(vec, sv) > 0.90 for sv in selected_vecs):
+                        continue
+                    pkey = (str(cand.get("paper_id") or ""), int(cand.get("page_no", 0) or 0))
+                    if enforce_cap and page_counts.get(pkey, 0) >= effective_max_per_page:
+                        skipped_cap.append(idx)
+                        continue
+                    selected.append(cand)
+                    selected_idxs.add(idx)
+                    selected_vecs.append(vec)
+                    page_counts[pkey] = page_counts.get(pkey, 0) + 1
+                if enforce_cap and len(selected) < target_k and skipped_cap:
+                    for idx in skipped_cap:
+                        if len(selected) >= target_k:
+                            break
+                        selected.append(enriched_by_idx[idx])
+                        selected_idxs.add(idx)
+            out = selected[:target_k]
+            if low_conf:
+                for r in out:
+                    r["low_confidence"] = True
+        elif low_conf:
+            # Keep up to 4 top candidates so header/metadata chunks still reach the synthesizer
+            target_k = min(top_k, len(enriched), 4)
+            out = _select_with_mmr(enriched, top_k=target_k, max_per_page=effective_max_per_page)
+            out = _pad_non_dup(out, enriched, target_k)
+            for r in out:
+                r["low_confidence"] = True
+        else:
+            # Relative-margin sigmoid filter with guaranteed floor of min(top_k, len, max(1, top_k - 2))
+            floor_k = min(top_k, len(enriched), max(1, top_k - 2))
+            filtered = [
+                r for i, r in enumerate(enriched)
+                if i == 0 or r["confidence"] >= 0.15 or r["confidence"] >= (top1_conf - 0.35)
+            ]
+            if len(filtered) < floor_k:
+                filtered = enriched[:floor_k]
+            out = _select_with_mmr(filtered, top_k=top_k, max_per_page=effective_max_per_page)
+            out = _pad_non_dup(out, enriched, floor_k)
+
+        top1_after = f"{out[0].get('paper_id')}:p.{out[0].get('page_no')}" if out else "none"
         log_event(
             "retrieve.rerank",
             "ok",
             model=self.model_name,
-            queries=len(valid_queries),
-            candidates=len(records),
+            queries=len(scored_queries),
+            candidates=len(scored_records),
+            kept=len(out),
             top_k=top_k,
-            max_per_page=page_cap,
             top1_before=top1_before,
             top1_after=top1_after,
-            top1_score=out[0]["rerank_score"],
+            top1_confidence=round(top1_conf, 4),
+            low_confidence=low_conf,
             elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
         )
         return out
+
+
+def get_reranker(
+    model_name: str | None = None,
+    *,
+    enabled: bool | None = None,
+    warm: bool = False,
+) -> LitGraphReranker:
+    """Thread-safe cached LitGraphReranker accessor keyed by (model_name, enabled)."""
+    s = get_settings()
+    resolved_model = model_name or s.reranker_model
+    resolved_enabled = s.reranker_enabled if enabled is None else bool(enabled)
+    key = (resolved_model, resolved_enabled)
+    with _RERANKER_LOCK:
+        inst = _RERANKER_CACHE.get(key)
+        if inst is None:
+            inst = LitGraphReranker(model_name=resolved_model, enabled=resolved_enabled)
+            _RERANKER_CACHE[key] = inst
+    if warm and resolved_enabled:
+        inst.warm()
+    return inst

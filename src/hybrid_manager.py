@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from src.config import get_settings
 from src.paths import LOGS_DIR, ROOT, ensure_dirs
+from src.server_manager import hidden_subprocess_kwargs
 from src.telemetry import log_event, timed_span
 
 STATE_FILE = LOGS_DIR / "hybrid_server.json"
@@ -111,12 +112,18 @@ def stop_hybrid_server() -> bool:
     with timed_span("hybrid_warm.stop", include_hw=True, pid=pid) as meta:
         if pid:
             if os.name == "nt":
-                res = subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(pid)],
-                    capture_output=True,
-                    text=True,
-                )
-                stopped = res.returncode == 0
+                try:
+                    res = subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        **hidden_subprocess_kwargs(),
+                    )
+                    stopped = res.returncode == 0
+                except subprocess.TimeoutExpired:
+                    stopped = False
+                    meta["timeout"] = True
             else:
                 try:
                     os.kill(int(pid), 15)
@@ -153,7 +160,7 @@ def start_hybrid_server(*, do_ocr: bool = False, idle_s: int | None = None, time
 
     ensure_dirs()
     log_path = LOGS_DIR / "hybrid_server.log"
-    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    win_kw = hidden_subprocess_kwargs()
     with timed_span("hybrid_warm.boot", include_hw=True, do_ocr=do_ocr, idle_s=idle_timeout) as meta:
         with open(log_path, "ab") as log_f:
             proc = subprocess.Popen(
@@ -162,7 +169,7 @@ def start_hybrid_server(*, do_ocr: bool = False, idle_s: int | None = None, time
                 stdout=log_f,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
-                creationflags=creationflags,
+                **win_kw,
             )
         t0 = time.time()
         while time.time() - t0 < timeout:

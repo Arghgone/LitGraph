@@ -1,311 +1,322 @@
-"""Deterministic cross-paper knowledge graph extraction (concepts, citations, internal links)."""
+"""Domain-agnostic, 100% offline Knowledge Graph extraction (real YAKE KeywordExtractor + Schwartz-Hearst aliases + strict citations)."""
 
 from __future__ import annotations
 
 import re
-from collections import Counter
 from typing import Any
 
-from src.graph import STOPWORDS, tokenize
+import yake
 
-# Generalized linguistic patterns for datasets/benchmarks, metrics, and technical acronyms
-DATASET_PHRASE_RE = re.compile(
-    r"\b([A-Z][A-Za-z0-9\-]*(?:\s+[A-Z0-9][A-Za-z0-9\-]*){0,3})\s+"
-    r"(?:dataset|datasets|corpus|corpora|benchmark|benchmarks|treebank)\b"
-)
-METRIC_PATTERNS = [
-    ("IoU", re.compile(r"\b(?:overall\s+)?IoU\b|intersection[- ]over[- ]union", re.I)),
-    ("F1", re.compile(r"\bF1[- ]?(?:score|measure)?\b")),
-    ("BLEU", re.compile(r"\bBLEU\b")),
-    ("ROUGE", re.compile(r"\bROUGE(?:-[12L])?\b")),
-    ("V-Measure", re.compile(r"\bV-Measure\b", re.I)),
-    ("Many-to-One", re.compile(r"\bMany-to-One\b|\bM-1\b")),
-    ("Average Precision", re.compile(r"\bAverage Precision\b")),
-    ("Fleiss Kappa", re.compile(r"\bFleiss['’]?\s*Kappa\b", re.I)),
-    ("Accuracy", re.compile(r"\b(?:Simple|Directed Dependency|Classification)\s+Accuracy\b", re.I)),
-    ("Perplexity", re.compile(r"\bperplexity\b", re.I)),
-    ("Precision@Threshold", re.compile(r"\bprecision@[\d.a-z]+\b", re.I)),
-    ("Cross-Validation", re.compile(r"\b\d+-fold\s+cross[- ]validation\b", re.I)),
-    ("Marginal Likelihood", re.compile(r"\bmarginal\s+(?:data\s+)?likelihood\b", re.I)),
-]
-METHOD_PATTERNS = [
-    ("word2vec", re.compile(r"\bword2vec\b", re.I)),
-    ("fastText", re.compile(r"\bfastText\b", re.I)),
-    ("skip-gram", re.compile(r"\bskip-gram\b", re.I)),
-    ("CBOW", re.compile(r"\bCBOW\b")),
-    ("t-SNE", re.compile(r"\bt-SNE\b", re.I)),
-    ("PCA", re.compile(r"\bPCA\b")),
-    ("SVM", re.compile(r"\bSVMs?\b|support vector machine", re.I)),
-    ("CNN", re.compile(r"\bCNNs?\b|convolutional neural network", re.I)),
-    ("LSTM", re.compile(r"\bLSTMs?\b")),
-    ("GRU", re.compile(r"\b(?:C-)?GRUs?\b")),
-    ("MLP", re.compile(r"\bMLPs?\b|multi-layer perceptron", re.I)),
-    ("Random Forest", re.compile(r"\brandom forest", re.I)),
-    ("Naive Bayes", re.compile(r"\bnaive bayes\b", re.I)),
-    ("GAN", re.compile(r"\bGANs?\b|generative adversarial", re.I)),
-    ("VAE", re.compile(r"\bVAEs?\b|variational auto-?encoder", re.I)),
-    ("HMM", re.compile(r"\bHMMs?\b|hidden Markov model", re.I)),
-    ("DMV", re.compile(r"\b(?:E-)?DMV\b")),
-    ("Dual Decomposition", re.compile(r"\bdual decomposition\b", re.I)),
-    ("Gumbel-Softmax", re.compile(r"\bGumbel-Softmax\b", re.I)),
-    ("REINFORCE", re.compile(r"\bREINFORCE\b")),
-    ("Scikit-learn", re.compile(r"\bscikit-learn\b", re.I)),
-    ("PyTorch", re.compile(r"\bPyTorch\b", re.I)),
-    ("TensorFlow", re.compile(r"\bTensorFlow\b", re.I)),
-    ("Keras", re.compile(r"\bKeras\b")),
-    ("VGG", re.compile(r"\bVGG-?1[69]\b")),
-    ("ResNet", re.compile(r"\bResNet-?\d+\b")),
-    ("Adam", re.compile(r"\bAdam\b")),
-    ("BERT", re.compile(r"\bBERT\b")),
-    ("Transformer", re.compile(r"\bTransformers?\b")),
-    ("MSTParser", re.compile(r"\bMSTParser\b")),
-    ("GIZA++", re.compile(r"\bGIZA\+\+")),
-    ("AMT", re.compile(r"\bAmazon Mechanical Turk\b|\bMechanical Turk\b", re.I)),
-]
-
-ACRONYM_TOKEN_RE = re.compile(r"\b[A-Z][A-Z0-9\-]{2,10}\b")
-ACRONYM_BLACKLIST = {
-    "THE", "AND", "FOR", "WITH", "FROM", "THIS", "THAT", "TABLE", "FIGURE", "FIG",
-    "SECTION", "SEC", "APPENDIX", "PDF", "URL", "HTTP", "HTTPS", "YES", "ALL",
-    "OUR", "OURS", "BOTH", "EACH", "OTHER", "OTHERS", "NOTE", "DATA", "TEST",
-    "TRAIN", "DEV", "AVG", "ENS", "STD", "MAX", "MIN", "MAP", "HDI", "TOTAL",
-    "PROC", "CONF", "IEEE", "ACM", "ACL", "EMNLP", "CVPR", "ICCV", "ECCV",
-    "NIPS", "ICML", "ICLR", "NAACL", "AAAI", "COLING", "LREC", "JMLR", "TACL",
-    "USA", "NEW", "YORK", "PRESS", "VOL", "PAGES", "PREPRINT", "ARXIV",
-}
-
-DATASET_LEAD_STOP = {
-    "the", "this", "that", "these", "those", "our", "their", "its", "each", "both",
-    "entire", "full", "whole", "original", "existing", "previous", "new", "large",
-    "small", "synthetic", "public", "parallel", "training", "testing", "validation",
-    "benchmark", "evaluation", "labeled", "unlabeled", "following", "other", "same",
-    "different", "two", "three", "four", "first", "second", "third", "final", "best",
-}
-
-# Citation extraction patterns (inline + ACL/IEEE bibliography lines)
-INLINE_CITE_RE = re.compile(
-    r"\b([A-Z][A-Za-z\-]{2,22})(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][A-Za-z\-]{2,22})?,?\s*\(?((?:19|20)\d{2}[a-b]?)\)?"
-)
 ARXIV_ID_RE = re.compile(r"\b(\d{4}\.\d{4,5})(?:v\d+)?\b")
-BIB_YEAR_RE = re.compile(r"\b((?:19|20)\d{2})[a-b]?\b")
-SURNAME_BLACKLIST = {
-    "table", "figure", "section", "appendix", "equation", "theorem", "algorithm",
-    "proceedings", "conference", "workshop", "journal", "transactions", "university",
-    "press", "association", "computational", "linguistics", "international",
-    "semeval", "task", "dataset", "corpus", "model", "system", "april", "may",
-    "june", "july", "august", "september", "october", "november", "december",
-    "january", "february", "march", "winter", "summer", "spring", "fall", "since",
-    "between", "during", "after", "before", "from", "with", "about", "over",
-}
+DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>\]\)]+)", re.I)
+
+_ROMAN_RE = re.compile(r"^[IVXLCDM]+$")
+_ABBR_PAREN_RE = re.compile(r"\(([A-Za-z][A-Za-z0-9\-/]{1,11})\)")
+_AUTHOR_YEAR_RE = re.compile(
+    r"\b([A-Z][a-zA-Z\-']{2,24})(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][a-zA-Z\-']{2,24})?,?\s*\(?((?:19|20)\d{2}[a-z]?)\)?"
+)
+
+_STOPWORD_CACHE: set[str] | None = None
 
 
-def _clean_dataset_name(raw: str) -> str | None:
-    words = raw.strip().split()
-    while words and words[0].lower() in DATASET_LEAD_STOP:
-        words.pop(0)
+def _get_yake_stopwords() -> set[str]:
+    """Return YAKE's bundled English stopword set (zero hardcoded wordlists)."""
+    global _STOPWORD_CACHE
+    if _STOPWORD_CACHE is None:
+        ext = yake.KeywordExtractor(lan="en")
+        _STOPWORD_CACHE = {str(w).lower() for w in (getattr(ext, "stopword_set", None) or ())}
+    return _STOPWORD_CACHE
+
+
+def _norm_key(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    return re.sub(r"\s+", " ", s)
+
+
+def _is_valid_acronym(token: str) -> bool:
+    t = (token or "").strip()
+    if not (2 <= len(t) <= 10):
+        return False
+    if t.isdigit() or _ROMAN_RE.match(t):
+        return False
+    upper_cnt = sum(1 for c in t if c.isupper())
+    alpha_cnt = sum(1 for c in t if c.isalpha())
+    if alpha_cnt < 2 or upper_cnt < 2:
+        return False
+    if t.lower() in _get_yake_stopwords():
+        return False
+    return True
+
+
+def _schwartz_hearst_match(short_form: str, preceding_text: str) -> str | None:
+    """Find the shortest valid long-form phrase ending at `preceding_text` matching `short_form`."""
+    sf = re.sub(r"[^A-Za-z0-9]", "", short_form).lower()
+    if len(sf) < 2:
+        return None
+    stopwords = _get_yake_stopwords()
+    tail = re.split(r"[.;:!?,\(\)\[\]]", preceding_text)[-1].strip()
+    words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-']*", tail) if w]
     if not words:
         return None
-    name = " ".join(words).strip(" -,:;.")
-    if len(name) < 3 or len(name) > 48:
-        return None
-    if name.upper() in ACRONYM_BLACKLIST or name.lower() in STOPWORDS:
-        return None
-    return name
+
+    max_words = min(len(words), min(len(sf) + 4, 9))
+    cand_words = words[-max_words:]
+
+    best: str | None = None
+    for start in range(len(cand_words) - 1, -1, -1):
+        span = cand_words[start:]
+        if not span:
+            continue
+        first_word = span[0].lower()
+        if first_word in stopwords or first_word[0] != sf[0]:
+            continue
+        if len(span) == 1 and _norm_key(span[0]) == _norm_key(short_form):
+            continue
+        lf_str = " ".join(span).lower()
+        s_idx = len(sf) - 1
+        l_idx = len(lf_str) - 1
+        while s_idx >= 0 and l_idx >= 0:
+            ch = sf[s_idx]
+            if lf_str[l_idx] == ch:
+                if s_idx == 0:
+                    if l_idx == 0:
+                        s_idx -= 1
+                        break
+                else:
+                    s_idx -= 1
+            l_idx -= 1
+        if s_idx < 0:
+            subwords = re.findall(r"[A-Za-z0-9]+", " ".join(span))
+            content_words = [w for w in subwords if w.lower() not in stopwords]
+            if len(content_words) >= max(1, len(sf) // 2):
+                best = " ".join(span).strip(" -'")
+                break
+    return best
 
 
-def extract_concepts(data: dict) -> list[dict[str, Any]]:
-    """Extract normalized dataset, method, metric, and acronym concepts with mention counts."""
+def extract_abbreviations(texts: list[str]) -> dict[str, dict[str, Any]]:
+    """Extract canonical long-form <-> acronym pairs across any domain."""
+    found: dict[str, dict[str, Any]] = {}
+    full_blob = "\n".join(texts)
+
+    for txt in texts:
+        for m in _ABBR_PAREN_RE.finditer(txt):
+            abbr = m.group(1).strip()
+            if not _is_valid_acronym(abbr):
+                continue
+            prefix = txt[max(0, m.start() - 140) : m.start()]
+            long_form = _schwartz_hearst_match(abbr, prefix)
+            if not long_form:
+                continue
+            cnorm = _norm_key(long_form)
+            anorm = _norm_key(abbr)
+            if not cnorm or len(cnorm) < 4 or cnorm == anorm:
+                continue
+            entry = found.get(cnorm)
+            if entry is None:
+                found[cnorm] = {"name": long_form, "aliases": {abbr}, "count": 0}
+            else:
+                entry["aliases"].add(abbr)
+
+    low_blob = full_blob.lower()
+    for cnorm, entry in found.items():
+        cnt = len(re.findall(rf"(?<![a-z0-9]){re.escape(cnorm)}(?![a-z0-9])", low_blob))
+        for al in entry["aliases"]:
+            cnt += len(re.findall(rf"(?<![A-Za-z0-9]){re.escape(al)}(?![A-Za-z0-9])", full_blob))
+        entry["count"] = max(1, cnt)
+    return found
+
+
+def extract_concepts(data: dict, max_concepts: int = 24) -> list[dict[str, Any]]:
+    """Domain-agnostic Schwartz-Hearst alias + real YAKE keyphrase extractor."""
+    title = str(data.get("title") or "").strip()
     chunks = data.get("text_chunks") or []
-    card = data.get("summary_card") or {}
-    corpus_text = "\n".join(
-        [
-            data.get("title") or "",
-            card.get("findings") or "",
-            card.get("methodology") or "",
-            card.get("benchmarks") or "",
-            *(c.get("text") or "" for c in chunks),
-        ]
-    )
+    tables = data.get("tables") or []
 
-    counts: dict[tuple[str, str], tuple[str, int]] = {}  # (norm_name, kind) -> (display, count)
+    doc_segments: list[str] = []
+    if title:
+        doc_segments.append(title)
+    for c in chunks:
+        t = str(c.get("text") or "").strip()
+        if t:
+            doc_segments.append(t)
+    for tb in tables:
+        cap = str(tb.get("caption") or "").strip()
+        if cap:
+            doc_segments.append(cap)
 
-    def _add(display: str, kind: str, n: int = 1) -> None:
-        if n <= 0:
-            return
-        norm = re.sub(r"\s+", " ", display.strip()).lower()
-        key = (norm, kind)
-        prev = counts.get(key)
-        counts[key] = (prev[0] if prev else display.strip(), (prev[1] if prev else 0) + n)
+    if not doc_segments:
+        return []
 
-    # 1. Explicit dataset/corpus/benchmark/treebank noun phrases
-    ds_counter: Counter[str] = Counter()
-    ds_display: dict[str, str] = {}
-    for m in DATASET_PHRASE_RE.finditer(corpus_text):
-        cleaned = _clean_dataset_name(m.group(1))
-        if not cleaned:
-            continue
-        low = cleaned.lower()
-        ds_counter[low] += 1
-        ds_display.setdefault(low, cleaned)
-    for low, cnt in ds_counter.items():
-        if cnt >= 1:
-            _add(ds_display[low], "dataset", cnt)
+    abbrevs = extract_abbreviations(doc_segments)
 
-    # 2. Well-defined methods & toolkits
-    for label, pat in METHOD_PATTERNS:
-        hits = len(pat.findall(corpus_text))
-        if hits >= 1:
-            _add(label, "method", hits)
+    concepts: list[dict[str, Any]] = []
+    seen_norms: set[str] = set()
+    covered_aliases: set[str] = set()
 
-    # 3. Evaluation metrics
-    for label, pat in METRIC_PATTERNS:
-        hits = len(pat.findall(corpus_text))
-        if hits >= 1:
-            _add(label, "metric", hits)
-
-    # 4. Recurring paper-specific uppercase acronyms (e.g., TDIUC, VQA, LRP, POS, WSJ, NLP, LBIE)
-    already_named = {norm for (norm, _) in counts}
-    acro_counts = Counter(m.group(0) for m in ACRONYM_TOKEN_RE.finditer(corpus_text))
-    for acro, cnt in acro_counts.items():
-        if cnt < 2:
-            continue
-        if acro in ACRONYM_BLACKLIST or acro.lower() in already_named:
-            continue
-        if acro.isdigit():
-            continue
-        _add(acro, "acronym", cnt)
-
-    out = [
-        {"name": display, "norm": norm, "kind": kind, "count": cnt}
-        for (norm, kind), (display, cnt) in counts.items()
-    ]
-    out.sort(key=lambda x: (-x["count"], x["kind"], x["norm"]))
-    return out[:60]
-
-
-def _extract_surname_from_bib(line: str) -> tuple[str | None, str | None]:
-    """Parse (surname, year) from an ACL/APA or IEEE bibliography entry."""
-    clean = re.sub(r"^\s*\[\d+\]\s*", "", line).strip()
-    m_year = BIB_YEAR_RE.search(clean)
-    if not m_year:
-        return None, None
-    year = m_year.group(1)
-
-    # Pattern A: "[Bach et al.2015]" or "Author (2015)"
-    m_bracket = re.match(r"^\[([A-Z][A-Za-z\-]{2,22})\s+et\s+al", line.strip())
-    if m_bracket:
-        s = m_bracket.group(1)
-        return (s, year) if s.lower() not in SURNAME_BLACKLIST else (None, None)
-
-    # Pattern B: "Surname, F." at start of entry
-    m_comma = re.match(r"^([A-Z][A-Za-z\-]{2,22}),\s+[A-Z]", clean)
-    if m_comma:
-        s = m_comma.group(1)
-        return (s, year) if s.lower() not in SURNAME_BLACKLIST else (None, None)
-
-    # Pattern C: "First [M.] Surname," or "F. M. Surname," (IEEE / ACL)
-    first_author = re.split(r",|\band\b|&|\(", clean, maxsplit=1)[0].strip()
-    words = [w.strip(".") for w in first_author.split() if re.match(r"^[A-Za-z\-]+\.?$", w)]
-    if words:
-        cand = words[-1]
-        if len(cand) >= 3 and cand[0].isupper() and cand.lower() not in SURNAME_BLACKLIST:
-            return cand, year
-    return None, None
-
-
-def extract_citations(data: dict) -> list[dict[str, Any]]:
-    """Extract canonical citation references (surname_year + optional arXiv ID) from refs & text."""
-    refs_map: dict[str, dict[str, Any]] = {}
-    own_arxiv = ARXIV_ID_RE.search(data.get("file_name") or "")
-    own_arxiv_id = own_arxiv.group(1) if own_arxiv else None
-
-    def _register(surname: str, year: str, raw: str = "", arxiv_id: str | None = None) -> None:
-        if not surname or surname.lower() in SURNAME_BLACKLIST:
-            return
-        yr_num = int(year[:4])
-        if yr_num < 1950 or yr_num > 2030:
-            return
-        key = f"{surname.lower()}_{year[:4]}"
-        label = f"{surname} ({year[:4]})"
-        entry = refs_map.get(key)
-        if entry is None:
-            refs_map[key] = {
-                "key": key,
-                "label": label,
-                "surname": surname.lower(),
-                "year": year[:4],
-                "arxiv_id": arxiv_id if arxiv_id != own_arxiv_id else None,
-                "raw": raw[:220],
+    for cnorm, info in sorted(abbrevs.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
+        if len(concepts) >= max_concepts:
+            break
+        aliases = sorted(info["aliases"])
+        concepts.append(
+            {
+                "norm": cnorm,
+                "kind": "entity",
+                "name": info["name"],
+                "count": int(info["count"]),
+                "aliases": aliases,
             }
-        else:
-            if arxiv_id and arxiv_id != own_arxiv_id and not entry.get("arxiv_id"):
-                entry["arxiv_id"] = arxiv_id
-            if len(raw) > len(entry.get("raw") or ""):
-                entry["raw"] = raw[:220]
+        )
+        seen_norms.add(cnorm)
+        for al in aliases:
+            covered_aliases.add(_norm_key(al))
 
-    # 1. Explicit bibliography entries
-    for ref in data.get("references") or []:
-        txt = (ref.get("text") or "").strip()
-        if not txt:
+    full_text = "\n\n".join(doc_segments)
+    low_blob = full_text.lower()
+    extractor = yake.KeywordExtractor(
+        lan="en",
+        n=3,
+        dedupLim=0.7,
+        dedupFunc="seqm",
+        top=max(10, max_concepts * 2),
+    )
+    for phrase, _score in extractor.extract_keywords(full_text):
+        if len(concepts) >= max_concepts:
+            break
+        name = str(phrase or "").strip()
+        norm_p = _norm_key(name)
+        if not norm_p or len(norm_p) < 3 or norm_p in seen_norms or norm_p in covered_aliases:
             continue
-        m_arx = ARXIV_ID_RE.search(txt)
-        arx = m_arx.group(1) if m_arx else None
-        surname, year = _extract_surname_from_bib(txt)
-        if surname and year:
-            _register(surname, year, raw=txt, arxiv_id=arx)
+        cnt = len(re.findall(rf"(?<![a-z0-9]){re.escape(norm_p)}(?![a-z0-9])", low_blob))
+        concepts.append(
+            {
+                "norm": norm_p,
+                "kind": "concept",
+                "name": name,
+                "count": max(1, cnt),
+                "aliases": [],
+            }
+        )
+        seen_norms.add(norm_p)
 
-    # 2. Inline author-year citations across chunks (ensures coverage even if bibliography wasn't split)
-    for chunk in data.get("text_chunks") or []:
-        txt = chunk.get("text") or ""
-        for m in INLINE_CITE_RE.finditer(txt):
-            _register(m.group(1), m.group(2))
+    return concepts
 
-    return sorted(refs_map.values(), key=lambda r: r["key"])
+
+def extract_citations(data: dict, max_refs: int = 80) -> list[dict[str, Any]]:
+    """Extract normalized bibliographic citations (DOI, arXiv ID, author-year) from AST references or tail chunks."""
+    raw_refs: list[str] = []
+    for r in data.get("references") or []:
+        if isinstance(r, str) and r.strip():
+            raw_refs.append(r.strip())
+        elif isinstance(r, dict):
+            txt = str(r.get("raw") or r.get("text") or r.get("title") or "").strip()
+            if txt:
+                raw_refs.append(txt)
+
+    if not raw_refs:
+        for c in data.get("text_chunks") or []:
+            sec = str(c.get("section") or "").lower()
+            if "reference" in sec or "bibliograph" in sec:
+                for ln in str(c.get("text") or "").splitlines():
+                    ln = ln.strip()
+                    if len(ln) >= 20:
+                        raw_refs.append(ln)
+
+    citations: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for ref in raw_refs:
+        if len(citations) >= max_refs:
+            break
+        m_doi = DOI_RE.search(ref)
+        m_arx = ARXIV_ID_RE.search(ref)
+        m_ay = _AUTHOR_YEAR_RE.search(ref)
+
+        doi = m_doi.group(1).rstrip(".,;)") if m_doi else ""
+        arxiv_id = m_arx.group(1) if m_arx else ""
+        surname = m_ay.group(1) if m_ay else ""
+        year = m_ay.group(2)[:4] if m_ay else ""
+
+        if doi:
+            key = f"doi:{doi.lower()}"
+            label = f"{surname} ({year})" if (surname and year) else doi
+        elif arxiv_id:
+            key = f"arxiv:{arxiv_id}"
+            label = f"{surname} ({year}) arXiv:{arxiv_id}" if (surname and year) else f"arXiv:{arxiv_id}"
+        elif surname and year:
+            key = f"ay:{surname.lower()}:{year}"
+            label = f"{surname} ({year})"
+        else:
+            continue
+
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        citations.append(
+            {
+                "key": key,
+                "label": label[:120],
+                "surname": surname,
+                "year": year,
+                "doi": doi,
+                "arxiv_id": arxiv_id,
+                "raw": ref[:260],
+            }
+        )
+    return citations
 
 
 def detect_internal_paper_citations(
-    source_paper_id: str,
-    source_data: dict,
-    source_citations: list[dict[str, Any]],
+    source_id: str,
+    data: dict,
+    citations: list[dict[str, Any]],
     catalog: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
-    """Find verified (source_paper)-[:CITES_PAPER]->(target_paper) links per individual ref line."""
+    """Detect high-precision internal citation edges between papers inside the same workspace."""
+    if not catalog or len(catalog) < 2:
+        return []
+
+    stopwords = _get_yake_stopwords()
+    ref_dois = {str(c.get("doi") or "").lower() for c in citations if c.get("doi")}
+    ref_arxivs = {str(c.get("arxiv_id") or "") for c in citations if c.get("arxiv_id")}
+    ref_blob = "\n".join(str(c.get("raw") or c.get("label") or "") for c in citations).lower()
+    if not ref_blob:
+        ref_chunks = [
+            str(c.get("text") or "")
+            for c in (data.get("text_chunks") or [])
+            if "reference" in str(c.get("section") or "").lower()
+        ]
+        ref_blob = "\n".join(ref_chunks).lower()
+
     edges: list[dict[str, str]] = []
-    ref_lines = [
-        (r.get("text") or "").strip().lower()
-        for r in (source_data.get("references") or [])
-        if (r.get("text") or "").strip()
-    ]
-    cited_arxivs = {c["arxiv_id"] for c in source_citations if c.get("arxiv_id")}
-
+    seen_targets: set[str] = set()
     for target in catalog:
-        t_pid = target.get("paper_id") or ""
-        if not t_pid or t_pid == source_paper_id:
+        tid = str(target.get("paper_id") or "")
+        if not tid or tid == source_id or tid in seen_targets:
             continue
 
-        # 1. Exact arXiv ID match inside references
-        m_arx = ARXIV_ID_RE.search(t_pid)
-        if m_arx and m_arx.group(1) in cited_arxivs:
-            edges.append({"target_id": t_pid, "via": f"arxiv:{m_arx.group(1)}"})
-            continue
+        via = ""
+        t_doi = str(target.get("doi") or "").strip().lower()
+        m_arx = ARXIV_ID_RE.search(tid)
+        t_arx = m_arx.group(1) if m_arx else ""
 
-        # 2. High-precision title match against a SINGLE reference entry
-        t_title = (target.get("title") or "").strip().lower()
-        t_toks = {t for t in tokenize(t_title, drop_stopwords=True) if len(t) >= 4}
-        if len(t_toks) < 4 or not ref_lines:
-            continue
+        if t_doi and (t_doi in ref_dois or t_doi in ref_blob):
+            via = f"doi:{t_doi}"
+        elif t_arx and (t_arx in ref_arxivs or t_arx in ref_blob):
+            via = f"arxiv:{t_arx}"
+        else:
+            t_title = str(target.get("title") or "").strip()
+            t_tokens = [
+                w for w in re.findall(r"[a-z0-9]{4,}", t_title.lower())
+                if w not in stopwords
+            ]
+            uniq_t = list(dict.fromkeys(t_tokens))
+            if len(uniq_t) >= 5 and ref_blob:
+                hits = sum(1 for w in uniq_t if re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", ref_blob))
+                if hits / len(uniq_t) >= 0.80:
+                    via = "title_match"
 
-        matched_single = False
-        for line in ref_lines:
-            if len(t_title) >= 24 and t_title in line:
-                matched_single = True
-                break
-            line_toks = set(tokenize(line, drop_stopwords=True))
-            if len(t_toks.intersection(line_toks)) / len(t_toks) >= 0.85:
-                matched_single = True
-                break
-
-        if matched_single:
-            edges.append({"target_id": t_pid, "via": "title_match"})
+        if via:
+            seen_targets.add(tid)
+            edges.append({"source_id": source_id, "target_id": tid, "via": via})
 
     return edges

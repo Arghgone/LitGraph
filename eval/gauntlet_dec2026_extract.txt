@@ -1,0 +1,1744 @@
+# Unseen December 2026 Brutal Gauntlet — Verbatim Ground-Truth Extract Pack
+# Papers: 11
+
+============================================================================
+PAPER: 2612.09456.pdf (13 pages)
+============================================================================
+--- PAGE 1 ---
+HiSAR: Hierarchical Patient State-Action Representations for Efficient EHR
+World Modeling
+Guanglin Zhou1∗, Shaoan Xie2, Salman Khan3, 4, Sebastiano Barbieri1, 5∗
+1The University of Queensland, Australia
+2Carnegie Mellon University, USA
+3Mohamed bin Zayed University of Artificial Intelligence, UAE
+4Australian National University, Australia
+5The University of New South Wales, Australia
+{guanglin.zhou, s.barbieri}@uq.edu.au
+shaoan@cmu.edu
+salman.khan@mbzuai.ac.ae
+Abstract
+World models are emerging as a direction for electronic health
+record (EHR) modeling because they naturally align with the
+dynamic and interventional nature of clinical care, where clin-
+icians infer patient states and anticipate how treatments may
+shape future trajectories. Despite this promise, developing
+EHR world models faces a fundamental representation bot-
+tleneck. Unlike vision and language domains, which benefit
+from mature pretrained encoders, EHRs are highly heteroge-
+neous and inherently structured. Existing methods often seri-
+alize these records into text and rely on pretrained language
+models to derive state and action representations, which ob-
+scures native EHR structure and makes world-model training
+highly inefficient. In this paper, we introduce HiSAR, a Hi-
+erarchical patient State-Action Representation framework for
+efficient EHR world modeling. HiSAR is built around three es-
+sential inductive biases of EHR trajectories: clinical content,
+schema semantics, and observation context. It represents clini-
+cal observations and interventions at the atomic variable level,
+organizes them through a clinical hierarchy, and learns action-
+conditioned transitions between latent patient states. This de-
+sign shifts EHR world modeling from encoding textified pa-
+tient descriptions toward efficient learning of native structured
+state-action dynamics. Experiments on ICU EHR data show
+that HiSAR improves the efficiency of world-model training
+while learning stable, clinically meaningful latent trajectories
+that retain strong utility for downstream clinical tasks. These
+findings highlight HiSAR’s potential as a practical foundation
+for scalable EHR world modeling.
+Code — https://github.com/jameszhou-gl/HiSAR
+1
+Introduction
+Electronic health records (EHRs) provide longitudinal
+records of clinical care, capturing vital signs, laboratory mea-
+surements, medications, procedures, diagnoses, an
+
+--- PAGE 5 (Table region) ---
+different encoders learn latent spaces with different scales
+Table 1: Transition forecasting in observation space. Au-
+toregressively predicted latent states are decoded into the
+same 124 clinical variables and compared with the observed
+future values. R2 = 0 denotes a naive mean predictor; nega-
+tive values indicate worse performance. HiSAR consistently
+achieves the highest predictive accuracy across all horizons.
+Metric
+Clin-JEPA*
+Flat-struct
+STraTS
+HiSAR
+One-step prediction
+MSE ↓
+1.042
+0.982
+0.709
+0.631
+R2 ↑
+-0.043
+0.018
+
+--- PAGE 7 (Table region) ---
+Table 4: Efficiency analysis. Measurements use BF16 on
+one NVIDIA H200 GPU. Time-to-best denotes GPU-hours
+to the lowest-validation-loss checkpoint.
+Metric
+Clin-JEPA*
+HiSAR
+Model size
+Encoder params
+601.2M
+5.8M
+Total params
+619.1M
+30.0M
+Trainable params
+23.1M
+30.0M
+Encoder cost
+Throughput (enc/s) ↑
+561
+134,389
+
+--- PAGE 11 (Table region) ---
+Table S2: State observation feature set used by the HiSAR state encoder. Variables are reported using raw pipeline column
+names and are grouped by clinical concept and high-level category, which define the hierarchy used by the structured encoder.
+Source tables refer to processed MIMIC-Code-derived concept tables in the mimiciv_derived.* namespace.
+Concept
+Category
+Variables
+Source table
+bg
+lab_measurement
+so2, po2, pco2, fio2, fio2_chartevents, ph, baseexcess, bi-
+carbonate, totalco2, hematocrit, hemoglobin, chloride, cal-
+cium, potassium, sodium, lactate, glucose, aado2, aado2_calc,
+pao2fio2ratio
+mimiciv_derived.bg
+blood_differen-
+tial
+lab_measurement
+wbc,
+neutrophils_abs,
+lymphocytes_abs,
+
+--- PAGE 13 (Table region) ---
+Table S5: Architecture and parameter breakdown of HiSAR. The table reports the architecture settings and learnable
+parameter counts for the structured HiSAR model used in the main experiments. All 29.97M parameters are trained end-to-end.
+Component / Hyperparameter
+Value
+Params
+Structured variables
+178 total: 124 state, 54 action
+–
+Clinical hierarchy
+27 concepts, 6 categories
+–
+History length
+H = 12
+–
+Latent dimension
+D = 512
+–
+Variable-token dimension
+512
+–
+
+--- PAGE 10 (Deep body/appendix sample) ---
+A
+Dataset and structured feature set
+We use MIMIC-IV v2.2 ICU data to construct hourly structured patient trajectories (Johnson et al. 2023). We include adult ICU
+stays with admission age at least 18 years and ICU length of stay of at least 6 hours. Stays are represented at 1-hour resolution and
+are capped at a maximum trajectory length of 72 hours. ICU stays longer than 72 hours are divided into overlapping windows
+with a stride of 12 hours. The final processed cohort contains 72,208 ICU stays from 50,645 unique patients. The patient-level
+train/validation/test split contains 50,599/10,676/10,933 ICU stays, respectively. For HiSAR pretraining with history length
+H=12, windows must contain at least H+1=13 hours, resulting in 197,027 training windows. For downstream evaluation,
+we require an admission-anchored 12-hour context window and a 24-hour prediction horizon, retaining 31,138/6,531/6,779
+train/validation/test stays. Table S1 summarizes the cohort construction and split statistics. Tables S2 and S3 list the structured
+observation and action feature sets used by the HiSAR state and action encoders, respectively.
+Table S1: Cohort construction and split statistics. ICU stays are split at the patient level to prevent patient-level leakage.
+HiSAR pretraining uses hourly windows with history length H = 12, while downstream evaluation uses an admission-anchored
+12-hour context an
+
+============================================================================
+PAPER: 2612.09457.pdf (11 pages)
+============================================================================
+--- PAGE 1 ---
+Simulating the Patient, Not Just the Population: Aligning Autoregressive Patient
+Simulators for Clinical Faithfulness
+Guanglin Zhou1∗, Chaiquan Li2, Jinghui Liu3, Sebastiano Barbieri1,4∗
+1The University of Queensland, Australia
+2The University of Auckland, New Zealand
+3CSIRO, Australia
+4The University of New South Wales, Australia
+{guanglin.zhou, s.barbieri}@uq.edu.au
+chaiquan.li@auckland.ac.nz
+jinghui.liu@csiro.au
+Abstract
+Autoregressive patient simulators can match population-level
+electronic health record statistics while generating clinically
+inappropriate individual trajectories, e.g., giving a blood thin-
+ner to a patient with active bleeding or assigning a pregnancy-
+related diagnosis to a male patient. Post-hoc language-model
+auditing can identify and filter such outputs but leaves the un-
+derlying generator unchanged. Guided by clinical feedback,
+we focus on three complementary dimensions of patient-level
+clinical faithfulness: patient-context grounding, diagnosis–
+treatment coherence, and demographic validity. We intro-
+duce CLiPS, a generator-level framework that combines
+a continuous embedding prefix derived from early clinical
+text, knowledge-guided fine-tuning on clinically selected tra-
+jectories, and deterministic masking of predefined demo-
+graphic conflicts during decoding. We further introduce a
+scalable evaluation protocol combining quantitative measures
+with multi-LLM assessments, selected judgments from which
+are checked against blinded medical review. On MIMIC-IV,
+CLiPS exhibits patient-specific context grounding, improves
+diagnosis–treatment coherence, and reduces demographic
+conflicts while preserving distributional realism and measured
+privacy risk. Together, these results show that patient-level
+clinical faithfulness can be improved within the generator,
+beyond post-hoc trajectory selection.
+Code — https://github.com/jameszhou-gl/CLiPS
+Introduction
+Electronic health records (EHRs) represent longitudinal pa-
+tient care through heterogeneous observations, including de-
+mographics, diagnoses, laboratory measurements, medica-
+tions, procedures, and clinical text describing presenting
+complaints and medical history (Johnson et al. 2016, 2023).
+Autoregressive patient simulators (APS) serialize these ob-
+servations into event sequences and model their temporal
+dependencies with Transformer architectures (Vaswani et al.
+2017). Such models 
+
+--- PAGE 5 (Table region) ---
+(paired ∆= 0.192, 95% CI [0.180, 0.205]), with higher F1
+Table 1: Patient-context grounding. Admission-level F1
+between generated diagnosis categories and those recorded
+in the held-out structured diagnosis tables, which are neither
+supplied to the generator nor derived from context extraction.
+Excl. context-named removes categories mapped from the
+target context from both sets. The three text interventions use
+the same checkpoint and demographic prefix; other-patient
+contexts are matched on age, sex, and context length.
+Agreement with recorded diagnoses (F1)
+Text input / model
+All categories
+Excl. context-
+named
+Context-only mapping
+(no generation)
+0.333
+—
+Correct context
+0.284
+0.166
+
+--- PAGE 6 (Table region) ---
+Table 3: Diagnosis-to-medication coverage. Omission is the
+visit-level rate of treatment-warranting diagnoses without a
+plausible medication; zero coverage is the rate of eligible vis-
+its in which none receives a plausible medication. Both are
+assessed by DeepSeek. Warranted Dx describes the denom-
+inator. Brackets denote 95% visit-bootstrap CIs; bold marks
+the best synthetic result.
+Method
+Warranted
+Dx
+Omission ↓
+Zero-Coverage
+Visits ↓
+Real (Reference)
+59.3
+[57.3, 61.4]
+23.5
+[21.1, 26.1]
+2.3
+[0.7, 4.3]
+
+--- PAGE 10 (Table region) ---
+Table S1: Characteristics of the final MIMIC-IV cohort used in CLiPS. Patients were split at the patient level, while each
+eligible hospital admission was modeled as an independent visit-level sequence.
+Train
+Validation
+Test
+Total
+Sample size, n
+Patients
+116,219 (81.0%)
+12,913 (9.0%)
+14,348 (10.0%)
+143,480
+Eligible admissions
+260,705
+29,146
+32,252
+322,103
+Structured tokens
+89,214,522
+9,945,074
+
+--- PAGE 11 (Table region) ---
+Table S3: Architecture and parameter breakdown of CLiPS. The structured-event decoder uses a 30,025-token atomic
+vocabulary and frozen semantic embeddings, while clinical context is encoded by a frozen BioClinicalBERT encoder and
+mapped into the decoder space through a trainable text adapter and shared semantic/text projection. The model contains 155.0M
+unique parameters, of which 23.6M are trainable and 131.4M are frozen. The output layer is tied to the token embedding matrix
+and is not double-counted.
+Hyperparameter
+Value
+Params
+Trainable
+Frozen
+Vocab size
+30,025
+–
+–
+–
+Total context length
+2,048
+–
+–
+–
+
+--- PAGE 8 (Deep body/appendix sample) ---
+References
+Alsentzer, E.; Murphy, J. R.; Boag, W.; Weng, W.-H.;
+Jin, D.; Naumann, T.; and McDermott, M. 2019.
+Pub-
+licly available clinical BERT embeddings. arXiv preprint
+arXiv:1904.03323.
+Biswal, S.; Ghosh, S.; Duke, J.; Malin, B.; Stewart, W.; Xiao,
+C.; and Sun, J. 2021. EVA: Generating longitudinal elec-
+tronic health records using conditional variational autoen-
+coders. In Machine Learning for Healthcare Conference,
+260–282. PMLR.
+Chandak, P.; Huang, K.; and Zitnik, M. 2023. Building a
+knowledge graph to enable precision medicine. Scientific
+Data, 10(1): 67.
+Choi, E.; Biswal, S.; Malin, B.; Duke, J.; Stewart, W. F.; and
+Sun, J. 2017. Generating multi-label discrete patient records
+using generative adversarial networks. In Machine learning
+for healthcare conference, 286–305. PMLR.
+Han, Z.; Zhou, G.; He, R.; Wang, J.; Wu, T.; Yin, Y.; Khan,
+S.; Yao, L.; Liu, T.; and Zhang, K. 2024. How Well Does
+GPT-4V(ision) Adapt to Distribution Shifts? A Preliminary
+Investigation. In ICLR 2024 Workshop on Mathematical and
+Empirical Understanding of Foundation Models.
+Johnson, A. E.; Bulgarelli, L.; Shen, L.; Gayles, A.; Sham-
+mout, A.; Horng, S.; Pollard, T. J.; Hao, S.; Moody, B.; Gow,
+B.; et al. 2023. MIMIC-IV, a freely accessible electronic
+health record dataset. Scientific data, 10(1): 1.
+Johnson, A. E.; Pollard, T. J.; Shen, L.; Lehman, L.-w. H.;
+Feng, M.; Ghassemi, M.; Moody, B.; Sz
+
+============================================================================
+PAPER: 2612.32494.pdf (36 pages)
+============================================================================
+--- PAGE 1 ---
+Knowing the Patient Before Treating: ICU Foundation Models Built
+on Medical History
+Guangyi Zhang1, Jana Lipkova2,3, Theodore Pak4,5, Amir Rahmani1,6,*
+Abstract
+Clinical care begins with history taking, yet existing ICU foundation models treat bedside prediction as anonymous signal
+processing and show how unstable a patient is rather than who is in the bed. We introduce the UCI Health ICU Foundation
+Model (UCI ICU FM), a complete end-to-end ICU foundation model trained on unbroken emergency-to-ICU records from
+18,886 adults. Built on the UCI Health Critical Care dataset, UCI ICU FM structures pre-admission history from clinical text
+and coded data without treating missingness as negation and models continuous physiology and treatments to establish proactive
+prescribing, selective restraint, and early foresight. When bedside monitors stay silent, proactive prescribing catches needed
+treatments ahead of ordering even without the defining diagnosis, infers hospital care directly from chronic illness without home
+drug lists or priors, cuts ICU false alarms, and flags post-medication complications. Rather than imposing blanket bans, selective
+restraint suppresses high-risk contraindications, holds back hazardous first-line drugs during substitute therapy while preserving
+appropriate prescribing where clinicians routinely co-prescribe, and separates chronic baselines from acute crises at abnormal
+labs. Before vital signs fail, early foresight flags early vasopressor need, cardiac arrest, and death at arrival even from incomplete
+history or pre-arrival EHR records. Over the first 24 hours from arrival, patient history also prevents persistent drug misses and
+contraindicated prompts that neither continuous monitoring nor incomplete-history retraining can fix. Built on this single-center
+cohort, UCI ICU FM shows strong generalization and works well across 208 external hospitals even without fine-tuning. Without
+knowing who the patient is, no ICU foundation model can deliver safe critical care.
+Critical illness escalates from reversible instability to organ failure within hours1–3, driving modern intensive care unit
+(ICU) prediction and self-supervised foundation models built on continuous bedside monitors and laboratory streams4–9.
+Yet clinical medicine begins before anyone looks at a monitor, with taking the patient’s history10,11. Before ordering a
+single drug, cli
+
+--- PAGE 2 (Table region) ---
+where initial diagnoses, documented allergies, and first-line treatment responses are established. Second, as shown in
+Extended Data Table 1, prior bedside ICU models fail to structure who the patient was before admission. Across 19
+representative bedside ICU models, none report structured prior surgery, home medications, allergies, social history, or
+baseline function, and the few that read clinical notes compress whole notes as text or images without extracting clinical
+history or separating undocumented status from explicit negation. Multi-visit health-record foundation models19–25
+encode longitudinal visits for general encounter endpoints without modeling continuous bedside streams or real-time
+prescribing, while classic ICU severity scores26,27 summarize selected chronic conditions on a static ICU snapshot rather
+2
+
+--- PAGE 25 (Table region) ---
+Extended Data Table 2 | Cohort scale, hospital composition, and clinical stream harmonization across 209 US hospitals.
+Characteristic
+UCI Health Critical Care
+MIMIC-IV
+eICU-CRD
+Total (209 hospitals)
+Hospitals (teaching / community)
+1 (1 / 0)
+1 (1 / 0)
+207 (19 / 188)
+209 (21 / 188)
+Scored unique adult patients
+18,886
+25,263
+138,599
+182,748
+Scored hospital and ICU stays
+21,344
+31,824
+196,869
+
+--- PAGE 31 (Table region) ---
+Supplementary Table 2 | Missed-order ratios under strict electronic health record timestamp release in UCI Health Critical
+Care.
+Timestamp regime and reference comparison
+Missed-order ratio
+First-6-hour arrival windows once supporting records are filed
+Strict message-receipt timestamp release (versus no history)
+0.297 ± 0.045
+Complete pre-admission history, UCI ICU FM (versus no history)
+0.299 ± 0.029
+Strict chart-verified timestamp release (versus no history)
+0.300 ± 0.045
+Unconditional all-window evaluation across all 4,134 indicated units
+Chart-verified timestamp release, retrained end-to-end (versus no history)
+0.728 ± 0.030
+Time-gated own history (versus time-gated donor history)
+0.822 ± 0.045
+Chart-verified timestamp release at inference (versus no history)
+0.849 ± 0.043
+Message-receipt timestamp release at inference (versus no history)
+0.890 ± 0.045
+
+--- PAGE 36 (Table region) ---
+Supplementary Table 7 | Structured 38-item pre-admission history schema and documentation sources in UCI Health
+Critical Care.
+Documentation source among documented adults
+Pre-admission history item (38-item clinical schema)
+Documented
+adults (%)
+Coded
+only
+Both
+Free text
+only (%)
+Any documented history item (excluding allergy denial)
+11,990 (63.1)
+5,472
+4,274
+2,244 (18.7)
+Prior diagnoses (chronic conditions)
+9,997 (52.6)
+3,919
+3,250
+
+--- PAGE 26 (Deep body/appendix sample) ---
+Extended Data Table 4 | Initial-assessment ICU medication-alert precision and false alarms across recall targets.
+Recall
+target
+History input
+Precision
+Recall
+False positive
+rate
+False negative
+rate
+FP
+FN
+50%
+UCI ICU FM (own history)
+93.22% ± 0.85
+49.54% ± 1.04
+5.69% ± 0.67
+50.46% ± 1.04
+283
+3,963
+Donor history
+90.40% ± 1.00
+49.41% ± 0.96
+8.28% ± 0.87
+50.59% ± 0.96
+412
+3,973
+No history
+90.41% ± 0.97
+50.06% ± 1.03
+8.38% ± 0.81
+49.94% ± 1.03
+417
+3,922
+60%
+UCI ICU FM (own history)
+90.34% ± 0.94
+59.65% ± 1.11
+10.06% ± 0.97
+40.35% ± 1.11
+501
+3,169
+Donor history
+85.45% ± 1.03
+59.37% ± 1.05
+15.95% ± 1.10
+40.63% ± 1.05
+794
+3,191
+No history
+85.82% ± 1.00
+59.72% ± 1.08
+15.57% ± 1.01
+40.28% ± 1.08
+775
+3,163
+70%
+UCI ICU FM (own history)
+86.42% ± 1.00
+69.04% ± 1.13
+17.12% ± 1.25
+30.96% ± 1.13
+852
+2,431
+Donor history
+81.65% ± 1.03
+69.34% ± 0.92
+24.59% ± 1.16
+30.66% ± 0.92
+1,224
+2,408
+No history
+81.75% ± 1.00
+69.64% ± 0.90
+24.53% ± 1.07
+30.36% ± 0.90
+1,221
+2,384
+80%
+UCI ICU FM (own history)
+80.46% ± 1.05
+78.73% ± 0.99
+30.17% ± 1.50
+21.27% ± 0.99
+1,502
+1,670
+Donor history
+76.23% ± 1.09
+79.42% ± 0.93
+39.07% ± 1.46
+20.58% ± 0.93
+1,945
+1,616
+No history
+76.09% ± 1.07
+79.51% ± 0.91
+39.41% ± 1.40
+20.49% ± 0.91
+1,962
+1,609
+Evaluated forward from initial assessment across 1,089 ICU adults (1,100 ICU stays) and 13 bedside therapeutic families in UCI Health Critical Care. Values after ± denote
+two-sided
+
+============================================================================
+PAPER: 2612.00052.pdf (20 pages)
+============================================================================
+--- PAGE 1 ---
+Which Floods Should We Label? Environment-Aware
+Event Selection for Data-Efficient Flood Mapping
+Shammo Biswas
+Md. Fahmid-Ul-Alam Juboraj
+Md. Golam Rabiul Alam
+Md. Ashraful Alam
+BRAC University, Dhaka, Bangladesh
+{shammo.biswas, md.fahmid.ul.alam.juboraj}@g.bracu.ac.bd
+{rabiul.alam, ashraful.alam}@bracu.ac.bd
+Abstract
+Expert flood labels are commissioned one disaster at a time, so the choice of which
+events to annotate is an upstream data-curation decision. Using the 11 hand-labeled
+events of Sen1Floods11 with a fixed segmentation protocol and leave-one-event-
+out evaluation, we first measure a large cross-event transfer gap of 0.198 water
+IoU and show that most of the remaining variation is set by intrinsic target-event
+difficulty, which bounds what any selection rule can achieve. Within that bound,
+we represent each candidate event by environmental descriptors computable before
+annotation and select subsets by core-set coverage. At tight budgets this improves
+the cost–accuracy frontier: +0.047 water IoU over continental stratification, 10
+of 11 held-out events improved (permutation p = 0.032). Training every possible
+two-event subset shows that this baseline is weak: it falls at the 17th percentile
+of all pairs, while our selection rules fall between the 50th and 63rd. In this pool
+our selection also matches the strongest accuracy baseline with 45% fewer labeled
+chips; because the rule never sees chip counts, this saving is a property of the
+pool rather than a guarantee. Under matched chip budgets the advantage stays
+positive but is unresolved at eleven events. Image-only SAR representations behave
+similarly, suggesting a broader lesson: represent candidate events before annotation,
+because geographic spread is a poor proxy for useful diversity.
+1
+Introduction
+Flood exposure is rising [15], and flood mapping is an operational domain-generalization problem:
+during a new disaster, the event that matters is usually one the model has never seen. Sentinel-1
+C-band SAR is the operational backbone of flood response because it is largely insensitive to cloud
+and illumination, and services such as Copernicus EMS Global Flood Monitoring are built on it [16].
+Supervised mappers nonetheless depend on expert masks, which require interpreting ambiguous
+SAR signatures against ancillary context and are expensive to produce. Because those masks are
+commissioned disaster by
+
+--- PAGE 3 (Table region) ---
+and the four descriptor arms between the 50th and 63rd.
+Table 1 keeps accuracy, annotation cost and equal-budget performance apart. On accuracy, the
+largest-events rule is the strongest baseline and is effectively tied with ours (+0.002 IoU, p = 0.926).
+On cost, ours spends 73.3 labeled chips on average against 134.3 for largest-events, 45% fewer labels
+rather than higher accuracy; since chip count never enters the rule, this saving is a property of this
+pool, not a guarantee (Appendix B.5). Geographic k-center costs about the same (75.7 chips) while
+trailing by 0.037 IoU. On equal budgets (B = 50–200 chips), ours leads every baseline by +0.010 to
++0.029 IoU, winning 7–8 of 11 events with none resolved (Appendix B.6), so the cost result does not
+settle the equal-cost question. The continental gap closes by k = 5 (Appendix B.5).
+The representation, not the particular variables.
+Selecting on the unlabeled imagery alone works
+about as well: a pretrained encoder embedding reaches 0.527 and backscatter statistics 0.524 against
+3
+
+--- PAGE 9 (Table region) ---
+Table 3: Descriptor provenance. “Needs SAR” marks variables requiring the candidate event’s
+Sentinel-1 scene; the other 30 need only an area of interest and a date, which is what lets the
+framework screen a disaster before imagery is ordered. No variable needs expert labels.
+Family
+n Variables
+Source
+Reduction
+Needs SAR
+Terrain
+7 elevation mean and std,
+slope,
+ruggedness, two HAND variants,
+fraction below 5 m
+Copernicus DEM
+chip mean
+no
+Land cover
+7 class fractions
+WorldCover [18]
+chip mean
+
+--- PAGE 14 (Table region) ---
+training chips.
+Table 8: Mean held-out water IoU under an explicit maximum chip budget, 11 held-out events, one
+training seed, random over 5 draws. Below, the mean number of events each rule can afford. The
+drop from 1.09 events at B = 50 to 1.00 at B = 75 is a property of size-first greedy selection, not
+a counting error: at B = 75, largest first buys the biggest event that fits (USA, or India when
+USA is held out), after which no other event fits; continent and koppen, tie-broken by chip count,
+return the same single event, hence the identical 0.4261. At B = 50 all three buy Sri-Lanka (42
+chips) unless it is held out; in that fold continent and koppen buy Mekong + Nigeria and largest
+buys Nigeria + Spain, a 30-chip tie broken differently, which is the only reason largest differs at
+B = 50.
+Strategy
+B = 50
+B = 75
+B = 100
+B = 150
+B = 200
+continent
+0.5256
+0.4261
+0.5574
+0.5318
+
+--- PAGE 19 (Table region) ---
+that family:
+Table 11: Candidate-event extrapolation by descriptor family, as a multiple of the labeled pool’s own
+diameter in that family. These are coverage diagnostics, not predicted performance.
+Family
+Nepal (Bagmati)
+Bangladesh (Sylhet)
+Associated with transfer?
+Terrain
+2.90
+0.28
+no
+Land cover
+0.43
+1.55
+marginal
+Hydrology
+0.59
+0.37
+no
+Climate
+0.34
+
+--- PAGE 15 (Deep body/appendix sample) ---
+advantage. At equal budgets the advantage is positive in all five comparisons but not statistically
+resolved, and the efficiency result should not be quoted as though it settled the equal-cost question.
+B.7
+Image-only event representations
+Candidate events could instead be selected directly from the unlabeled Sentinel-1 imagery. Two
+image-only representations test this, both feeding the same greedy k-center and facility-location
+objectives so that only the representation differs: sarstat, 14 numbers describing the backscatter
+distribution (VV/VH moments plus the separability family: Otsu criterion, threshold, class-mean gap,
+water fraction, bimodality, histogram entropy, dark tail, speckle CV), and encoder, mean-pooled
+ImageNet ResNet-50 features of every chip averaged to the event at 2048 dimensions.
+Table 9: Image-only selection, mean held-out water IoU. Left: the budget sweep. Right: the
+head-to-head at k ∈{2, 3}, paired within held-out event, against the environmental descriptors.
+Strategy
+k = 2
+k = 3
+k = 5
+k = 7
+encoder_kcenter
+0.5277
+0.5362
+0.5461
+0.5634
+encoder_facility
+0.5055
+0.5380
+0.5502
+0.5603
+sarstat_kcenter
+0.5427
+0.5290
+0.5256
+0.5494
+sarstat_facility
+0.5043
+0.5191
+0.5430
+0.5445
+Representation
+IoU
+env −this
+p
+environmental (ours)
+0.5382
+—
+—
+image: encoder
+0.5269
++0.0114
+0.539
+image: SAR stats
+0.5238
++0.0145
+0.605
+random
+0.5260
++0.0123
+0.407
+Köppen class
+0.5022
++0.0
+
+============================================================================
+PAPER: 2612.36566.pdf (51 pages)
+============================================================================
+--- PAGE 1 ---
+Refining vulnerability assessment in flood catastrophe models with deep
+distributional regression
+Benjamin Avanzia, Zherui Lib,∗, Greg Taylorb, Bernard Wongb
+aCentre for Actuarial Studies, Department of Economics, University of Melbourne VIC 3010, Australia
+bSchool of Risk and Actuarial Studies, UNSW Business School, UNSW Sydney NSW 2052, Australia
+Abstract
+In flood catastrophe models, risk is typically analysed through hazard, exposure, vulnerability, and financial
+loss modules. While hazard and exposure components have become increasingly sophisticated, vulnerability
+is still commonly represented by simple monotone depth-damage or fragility curves. However, recent studies
+on large scale US NFIP claims have provided indications that insured flood damage can remain highly
+variable even at similar inundation depths, contravening the assumptions embedded in the aforementioned
+approaches.
+In this paper, we extend existing statistical and deep distributional regression approaches to property-
+level flood vulnerability to involve, not only reported inundation depth, but also other explanatory variables
+such as property, regulatory, and spatial covariates. Our modelling approach is more accurate, and it pro-
+duces richer outputs such as depth–damage densities, multivariate fragility surfaces, and quantile profiles, all
+within a flexible distributional framework. Familiar vulnerability summaries that are comparable to tradi-
+tional methods are easily recovered. Our results indicate that the proposed framework can better represent
+aleatoric uncertainty and underlying probabilistic properties of insured flood damage, while preserving the
+standard structure of CAT-model vulnerability analysis.
+Keywords:
+Catastrophe model, Climate change, Distributional regression, Flood risks, Neural network
+JEL Codes: Q54, C53, G22
+MSC classes: 91G70 91G60 62P05 91B30
+1. Introduction
+1.1. Background and motivation
+Natural disasters such as hurricanes, earthquakes, storms, and floods cause substantial and often unex-
+pected losses to physical capital. Recent reports (Swiss Re Institute, 2019, 2022, 2024) point to a shifting
+catastrophe risk landscape, with changing hazard patterns, growing exposure, and evolving vulnerability
+contributing to increasing losses. Climate change and socioeconomic trends such as urbanisation also in-
+fluence the frequency, severity, and financial consequen
+
+--- PAGE 10 (Table region) ---
+Very rare or legacy zones (little data)
+Table 3.1: NFIP rated flood zones
+The NFIP data have previously been used to evaluate the adequacy of depth–damage relationships. Wing
+et al. (2020) document substantial uncertainty and mismatches between standard federal curves and observed
+losses. NFIP portfolio information also underpins the Florida Public Hurricane Loss Model (FPHLM) and
+Florida Public Flood Loss Model (FPFLM) (Florida International University, 2024), where vulnerability
+modules produce fragility (exceedance) and vulnerability (mean loss) functions for regulatory and actuarial
+use. Our analysis is aligned with this practice: we use NFIP as a large-scale empirical basis for assess-
+ing and refining vulnerability functions, but we replace deterministic depth–damage relationships by fully
+distributional models.
+At the same time, NFIP has important limitations as a stand-alone source of hazard and exposure
+information. Firstly, building materials and detailed construction features are not systematically recorded,
+limiting the direct inclusion of engineering-level vulnerability 
+
+--- PAGE 24 (Table region) ---
+Table 3.5: Observation-level predictive comparison across mean damage and exceedance probability metrics.
+Split
+Model
+n
+MAE
+RMSE
+Mean Brier
+Mean Log-loss
+Train
+Traditional fragility-to-vulnerability
+84,231
+0.203
+0.245
+0.118
+0.368
+Train
+Non-spatial MDN
+84,231
+0.172
+0.220
+
+--- PAGE 43 (Table region) ---
+conditional mean of the fitted predictive mixture.
+Table F.1: Observation-level mean damage prediction accuracy.
+Split
+Model
+n
+MAE
+RMSE
+Train
+Traditional fragility-to-vulnerability
+84,231
+0.203
+0.245
+Train
+Non-spatial MDN
+84,231
+0.172
+0.220
+Train
+Spatial MDN
+84,231
+0.158
+
+--- PAGE 51 (Table region) ---
+0.0412
+Table G.1: 90th-quantile loss Lτ at τ = 0.9 for benchmark and spatial MDN variants.
+Model type
+# components
+Train
+Validation
+Test
+Spatial MDN (baseline)
+3
+0.1216
+0.1214
+0.1221
+Spatial MDN (baseline)
+2
+0.1221
+0.1218
+0.1227
+Spatial MDN (full spec.)
+3
+0.1091
+0.1091
+
+--- PAGE 37 (Deep body/appendix sample) ---
+C. GAMLSS specifications and estimates
+This appendix provides estimation details and illustrative coefficient estimates for the GAMLSS spec-
+ifications used in Section 3.3. These specifications examine how progressively more support-appropriate
+parametric families represent the empirical depth–damage distribution. For the reduced feature vector xG,
+the negative log-likelihood used for estimation is
+NLL(ω) = −
+n
+∑︂
+i=1
+log fY (yi | xG
+i ),
+(C.1)
+where ω denotes the parameters of the selected GAMLSS specification. The default GAMLSS estimation
+criterion is a penalised likelihood, which augments the log-likelihood with smoothness penalties when smooth
+terms are included (Rigby and Stasinopoulos, 2005; Stasinopoulos and Rigby, 2007).
+Tables below report illustrative estimated coefficients for the location parameter µ, the scale parame-
+ter s, and the logit for ξ1 = P(Y = 1) in the 1-inflated Beta model. Here “NO”, “NOtr”, and “BEinf”
+denote Gaussian, truncated-Gaussian, and 1-inflated Beta families, respectively. Link functions follow the
+usual GAMLSS conventions, such as identity for µ, log for the scale parameter, and logit for probabili-
+ties. Coefficient magnitudes should not be compared directly across the Gaussian, truncated-Gaussian, and
+inflated-Beta specifications.
+β for location µ
+Model
+Intercept
+Depth
+Floors
+Elevation
+Link g(·)
+GLM NO
+0.3243234
+0.0452379
+-0.0997230
+-0.01
+
+============================================================================
+PAPER: 2612.15168.pdf (9 pages)
+============================================================================
+--- PAGE 1 ---
+Draft version December 10, 2026
+Typeset using LATEX twocolumn style in AASTeX7.0.2
+Cosmological-Model-Independent H0 from GWTC-5.0 Standard Sirens, Unanchored Type Ia
+Supernovae, and TDCOSMO Time-Delay Lenses
+Jing-Zhao Qi
+1 and Xin Zhang
+1, 2, 3
+1Department of Physics & Liaoning Key Laboratory of Cosmology and Astrophysics, College of Sciences, Northeastern University,
+Shenyang 110819, China
+2MOE Key Laboratory of Data Analytics and Optimization for Smart Industry, Northeastern University, Shenyang 110819, China
+3National Frontiers Science Center for Industrial Intelligence and Systems Optimization, Northeastern University, Shenyang 110819,
+China
+ABSTRACT
+Time-delay strong lenses, gravitational-wave (GW) standard sirens, and Type Ia supernovae can
+be combined through the distance sum rule of the Friedmann–Lemaˆıtre–Robertson–Walker metric to
+measure the Hubble constant without assuming an expansion history. Previous applications calibrated
+the lenses with sirens alone and, limited by the siren redshifts, could use only two lens systems. Here
+unanchored Pantheon+ supernovae determine the shape of the distance–redshift relation up to z ≈2.3,
+while 231 binary black hole spectral sirens from GWTC-5.0 and the bright siren GW170817 fix its
+absolute scale. This allows us to use the TDCOSMO 2025 hierarchical likelihood for all seven time-delay
+lenses whose source redshifts lie within the supernova coverage. We find H0 = 74.0+4.1
+−3.7 km s−1 Mpc−1,
+nearly twice as precise as the previous siren-calibrated measurement, consistent with the distance
+ladder, and 1.8σ above the Planck value. The result is stable against the distance parameterization and
+the choice of supernova and lens samples, and the sirens and the lenses give consistent absolute distance
+scales. Without stellar kinematics, the sirens alone calibrate the internal mass-sheet transformation of
+the lenses, λint,0 = 1.05+0.18
+−0.13, in agreement with the kinematic value. This tests the leading systematic
+uncertainty of time-delay cosmography independently of stellar dynamics.
+Keywords: Hubble constant (758) — Strong gravitational lensing (1643) — Gravitational wave astron-
+omy (675) — Type Ia supernovae (1728) — Observational cosmology (1146)
+1. INTRODUCTION
+The value of the Hubble constant inferred from the
+cosmic microwave background within the flat ΛCDM
+model (N. Aghanim et al. 2020) differs by about 5σ
+f
+
+--- PAGE 6 (Table region) ---
+Qi & Zhang
+Table 1. Posterior medians and 68% credible intervals
+Data
+H0
+λint,0
+N/τ
+(km s−1 Mpc−1)
+SN + TD7 + GW (baseline)
+74.01+4.14
+−3.70
+1.00+0.07
+−0.07
+40
+SN + TD7
+74.69+4.48
+−4.02
+1.01+0.07
+−0.07
+103
+SN + GW
+74.12+12.85
+
+--- PAGE 7 (Deep body/appendix sample) ---
+H0 from Sirens, Supernovae, and Lenses
+7
+H0 decreases as the inverse square root of the number
+of events, about eight times the present sample would
+reduce the uncertainty of λint,0 to about 5%, below the
+7% of the kinematic constraint. This is a rough estimate
+that ignores changes in the detector sensitivity and pop-
+ulation.
+3.4. Robustness
+Figure 3 shows that the result is stable.
+Replac-
+ing equation (1) by a quartic in ln(1 + z) or a quin-
+tic in z/(1 + z) changes H0 by at most 0.1σ, and
+replacing Pantheon+ by Union3.1 (D. Rubin et al.
+2025) by 0.4σ.
+Repeating the analysis with a differ-
+ent seed for the Monte Carlo marginalization of hier-
+Arc shifts H0 by 0.2σ, which we take as the resid-
+ual numerical uncertainty.
+Adding DES J0408−5354,
+whose source at zs = 2.375 lies beyond the super-
+novae and relies on the linear continuation of d(z), low-
+ers H0 by 0.8σ and reproduces the flat-ΛCDM value
+of TDCOSMO 2025 (Section 3.1). Adding the SLACS
+lenses with resolved kinematics as external constraints
+on the MST raises H0 to 76.2+3.4
+−3.4 km s−1 Mpc−1 and
+λint,0 to 1.06±0.05, the same shift as in the TDCOSMO
+2025 analysis, where SLACS raises the flat-ΛCDM value
+from 71.6 to 74.1 km s−1 Mpc−1. Restricting the lenses
+to RXJ1131−1231 and WGD2038−4008, the sample of
+E.-Y. Xiong et al. (2026), gives 78.1+5.9
+−5.4 km s−1 Mpc−1
+with λint,0 = 0.90+0.16
+−0.14, so the two-lens subsample 
+
+============================================================================
+PAPER: 2612.25353.pdf (25 pages)
+============================================================================
+--- PAGE 1 ---
+Draft version December 17, 2026
+Typeset using LATEX twocolumn style in AASTeX631
+From Quenching to Fueling:
+How Supernova Feedback Shapes Black Hole Accretion in Galactic Nuclei
+Kejian Chen (陈可鉴)
+1, 2 and Kohei Inayoshi
+1
+1Kavli Institute for Astronomy and Astrophysics, Peking University, Beijing 100871, China
+2Department of Astronomy, School of Physics, Peking University, Beijing 100871, China
+ABSTRACT
+The presence of overmassive black holes (BHs) at high redshifts requires their rapid growth phases,
+particularly in the early seeding epochs. However, cosmological, galaxy-scale simulations find that
+mass supply to the nucleus and sustained BH growth are severely quenched by supernova (SN) feed-
+back, primarily because the dynamics of both accretion flows within the BH sphere of influence and
+individual SN remnants are not well resolved but are modeled with a sub-grid prescription.
+We
+perform three-dimensional, high-resolution hydrodynamical simulations of SN-driven, multi-phase ac-
+cretion, explicitly resolving both the BH Bondi radius (RBondi) and the SN cooling and fadeaway radii
+(RSN,cool, Rfade). We find that the impact of SN feedback is not universally suppressive but instead
+depends on the spatial scale contrast Rfade/RBondi and the SN overlap factor Q. In low-density envi-
+ronments, SN remnants expand beyond the Bondi radius (Rfade ≳3RBondi), producing highly variable
+inflow and, when overlapping, global outflows that suppress BH feeding. In dense environments, effi-
+cient cooling limits SN remnant expansion (Rfade ≲3RBondi), allowing accretion to persist. Strong SN
+feedback in this regime compresses the gas into dense cold structures that penetrate the hot medium,
+sustaining BH feeding and triggering compression-enhanced super-Eddington accretion. We further
+demonstrate that the accretion dynamics show approximate similarity for BH masses from 104 M⊙to
+106 M⊙when the dimensionless parameters are fixed, extending our results to the cosmological growth
+of supermassive BHs. These findings provide a pathway for rapid BH growth in dense protogalactic
+nuclei and may explain the extreme nuclear environments inferred for a newly discovered population
+of little red dots.
+Keywords: Black holes — Bondi accretion — High-redshift galaxies — Hydrodynamical simulations
+— Stellar feedback — Supernova remnants
+1. INTRODUCTION
+Coevolution of supermassive black holes (
+
+--- PAGE 5 (Table region) ---
+We perform four suites of simulations, summarized in
+Table 1. We control 3 individual parameters: the black
+hole mass MBH, the star formation efficiency per free-fall
+timescale ϵSF, and the initial gas density ninit.
+We
+primarily
+focus
+on
+the
+parameter
+plane
+of
+(ϵSF, ninit) at MBH
+=
+105 M⊙,
+where we explore
+a wide range of ϵSF ∈[10−2.0, 10−0.5] and ninit ∈
+[100, 103] cm−3.
+The “fiducial case” is the High-Res
+model HR n2 eps-1.0, with MBH = 105 M⊙, ninit =
+102 cm−3, and ϵSF = 10−1.0.
+
+--- PAGE 6 (Table region) ---
+Chen & Inayoshi
+Table 1. Summary of simulation cases and accretion results.
+Case
+MBH
+ninit
+ϵSF
+Res
+SMR level
+RSN/B
+Q
+⟨˙mBondi⟩
+[M⊙]
+[cm−3]
+–
+cells/axis
+–
+–
+–
+–
+High-Res
+HR n0 eps-1.5
+
+--- PAGE 19 (Deep body/appendix sample) ---
+How SN Feedback Shapes BH Accretion
+19
+0
+5
+10
+15
+20
+Redshift z
+101
+102
+103
+104
+105
+106
+107
+ncenter [cm−3]
+103
+103.5
+104
+104.5
+105
+MBH [M ⊙]
+Central Gas Density
+0
+5
+10
+15
+20
+Redshift z
+103
+104
+105
+MBH, safe [M ⊙]
+1013 M ⊙
+1012 M ⊙
+1011 M ⊙
+1010 M ⊙
+109 M ⊙
+Mh(z = 5)
+BH Mass Threshold against SN Feedback
+Figure 11.
+Cosmological evolution of the nuclear disk density and the “safe” BH mass against SN feedback along selected
+host-halo assembly histories. The curves are evaluated with fd,0.3 = ¯λ = T4 = E51 = 1. Left: The non-monotonic evolution
+of the central gas density ncenter in proto-galactic disks for halo assembly histories reaching Mh = 109−13 M⊙at z = 5. The
+horizontal dashed lines indicate the critical density thresholds required to prevent SN bubbles from disrupting the Bondi-scale
+accretion flow for specific initial BH masses (Equation 23). Right: The corresponding “safe” BH mass threshold MBH,safe as
+a function of redshift. Comparison with typical seed masses suggests that light seeds (MBH,seed ≃102−3 M⊙) generally begin
+below MBH,safe and remain regulated by SN feedback until their host halos develop sufficiently dense nuclei, whereas heavy seeds
+(MBH,seed ≃104−5 M⊙) may begin above the threshold, avoid strong SN suppression, and enter rapid growth at earlier times.
+˙Mh ≃9.4 × 103M⊙yr−1M β+1
+h,12
+(︃1 + z
+10
+)︃5/2
+,
+(28)
+with β ≃0.03 at z > 5 (Dekel et al. 2025). Integra
+
+============================================================================
+PAPER: 2612.36325.pdf (23 pages)
+============================================================================
+--- PAGE 1 ---
+A Physically Consistent Gradient-Boosted Surrogate for Adequacy Assessment in
+Wind-Integrated Power Systems with Battery Storage
+Samita Rani Pania, Pallav Kumar Berab,∗
+aSchool of Electrical Engineering, KIIT Deemed to be University, Bhubaneswar, Odisha–751024, India
+bSchool of Engineering and Applied Sciences, Western Kentucky University, Bowling Green, KY–42101, USA
+Abstract
+Large-scale probabilistic adequacy studies, particularly chronological simulations, are computationally costly, which
+motivates machine-learning surrogates that predict loss-of-load hours (LOLH), loss-of-load expectation (LOLE) and
+expected energy not supplied (EENS) rapidly. This paper trains gradient-boosted surrogates on 10000 stochastically
+generated scenarios sampled around the adequacy standard, each combining a 32-unit conventional fleet, a Weibull-
+distributed wind resource and a battery energy storage system (BESS). Every scenario is evaluated with the capacity
+outage probability table (COPT) without storage and under three load-based dispatch rules (greedy, risk-aware,
+daily foresight), and its wind features are kept parametrically consistent with the COPT; 4000 further scenarios are
+simulated chronologically under outage-aware dispatch, which discharges the battery only into realised shortfalls. On
+2000 independent test scenarios, XGBoost reaches a coefficient of determination of 0.990–0.995 and a median error
+of 5–8%, and classifies compliance with the 3 h/yr and 0.1 day/yr standards with a balanced accuracy of 97–99%; on
+1000 chronological test scenarios it reaches 0.977–0.982 and 15–17%. LightGBM performs equally well, and CatBoost
+reduces the error by a further 8–10%. Near the standard, the same 50–600 MW battery reduces LOLH by 4%, 21%,
+44% and 71% under the four rules, and its features carry 1–18% of the SHapley Additive exPlanations (SHAP)
+attribution, consistent with exact COPT sensitivities. The models also perform well under different wind conditions,
+but retraining is needed when the generator fleet or load pattern changes significantly. Overall, this study provides
+a fast and accurate method for assessing power system reliability and shows the importance of battery operating
+strategies in systems with high wind power.
+Keywords:
+Power system reliability, Loss of load expectation, Surrogate model, Resource adequacy, Expected energy
+not supplied, Gradient boosting, 
+
+--- PAGE 3 (Table region) ---
+are not yet sufficiently covered.
+Table 1 compares this work with the most closely related studies across method, task type, reliability target,
+dataset size, and four capability dimensions: physical consistency, BESS parameterisation, robust attribution, and
+out-of-distribution generalisation testing.
+Table 1: Comparison of selected power-system reliability studies and machine-learning approaches. ✓= addressed; ◦= partially; × = not
+addressed.
+Study
+Yr
+Method
+Task
+Target
+N
+Phys. BESS Attr.
+OOD
+Karki et al. [4]
+2006
+Analytical COPT
+Reliability eval.
+LOLE
+—
+n/a
+
+--- PAGE 12 (Table region) ---
+scenarios; load-based rules from the COPT, outage-aware rule from the simulation).
+Table 6: Median change of the indices caused by storage [%], by LOLH without storage. LOLH and EENS: 4000 chronological scenarios
+(n per band); daily-peak LOLE: 10000 training scenarios (374, 1886, 4044, 2913 and 783 per band).
+LOLH
+EENS
+Daily-peak LOLE
+LOLH band [h/yr]
+n
+Greedy
+Risk
+Foresight
+Outage-aware
+Foresight
+Outage-aware
+Greedy
+Risk
+Foresight
+<0.1
+109
+−5
+−5
+
+--- PAGE 16 (Table region) ---
+effect differently.
+Table 10: Pearson (r) and Spearman (ρ) correlations with the greedy-dispatch targets (N = 10000), and SHAP direction for LOLH
+(independent test set): full-sample model, and median with 95% interval over 200 retrained models.
+Feature
+Type
+LOLHlog
+EENSlog
+SHAP direction
+r
+ρ
+r
+ρ
+Full sample
+Bootstrap [95% interval]
+ConvLoadRatio
+Shared
+−0.959
+−0.949
+−0.963
+−0.954
+−1.00
+
+--- PAGE 19 (Table region) ---
+The method therefore transfers; a trained surrogate is specific to the fleet and load shape of its training data.
+Table 13: Model A on independent, shifted and external test sets (N = 2000 each). Out: share of scenarios outside the training range of
+at least one feature; RMSE in log units (R2); bias: mean of ˆy −y; Bal. acc.: balanced accuracy for LOLH ≤3 h/yr, greedy; retrained:
+5-fold CV within the set.
+Test set
+Out [%]
+LOLH, greedy
+Bias
+LOLH, foresight
+Bal. acc. [%]
+Retrained
+Independent
+0.3
+0.067 (0.994)
+−0.002
+0.083 (0.992)
+97.6
+—
+In-support wind shift
+0.3
+0.068 (0.993)
+
+--- PAGE 17 (Deep body/appendix sample) ---
+−0.011). Round-trip efficiency has practically no effect: a change of 0.01 changes log10LOLH by less than 0.002 in
+95% of scenarios, because the charging energy is rarely the binding constraint, and its effect is never positive. The
+surrogate reproduces the median sensitivity to load within 3%, to mean wind speed and turbine count within 8–17%
+and to the Weibull shape within about 25%, and under daily foresight the storage sensitivities within about 17%; it
+agrees in sign with the exact sensitivity in 81–100% of scenarios, except for the very small effect of storage power under
+greedy dispatch (66%). Scenario by scenario the agreement is weaker (rank correlations 0.2–0.6): a tree ensemble is
+piecewise constant, so its local finite differences are noisy even when its average response is right.
+Table 11: Exact (COPT, finite differences) and surrogate sensitivities of log10LOLH on 500 test scenarios: medians (elasticities; efficiency
+per 0.01) and sign agreement (scenarios with |exact| > 10−3).
+Greedy
+Daily foresight
+Input
+Exact
+Surrogate
+Sign [%]
+Exact
+Surrogate
+Sign [%]
+LoadScale
++17.3
++17.1
+100
++18.9
++18.3
+100
+Mean wind speed
+−1.62
+−1.49
+96
+−1.66
+−1.42
+90
+Weibull shape
+−0.67
+−0.49
+85
+−0.71
+−0.55
+81
+Number of turbines
+−0.43
+−0.36
+96
+−0.44
+−0.36
+88
+Storage power
+−0.011
+−0.011
+66
+−0.44
+−0.36
+87
+Storage duration
+−0.034
+−0.035
+82
+−0.43
+−0.36
+91
+Round-trip efficiency
+0.000
+0.000
+—
+0.
+
+============================================================================
+PAPER: 2612.39074.pdf (12 pages)
+============================================================================
+--- PAGE 1 ---
+When does the density functional matter for the microstructure?
+Si diffusion in Al from first principles, propagated through a phase-field model of Si
+precipitation
+Seifallah Elfetni
+Center for the Transformation of Chemistry (CTC), Puschstr. 6b, 04103 Leipzig, Germany
+seifallah.elfetni@ctc-germany.org
+Abstract
+Diffusion coefficients from density functional theory (DFT) depend exponentially on the exchange-
+correlation functional, yet this dependence is rarely followed into a predicted microstructure. We
+compute the Si impurity diffusivity in fcc Al with the five-frequency model and two functionals,
+PBE and PBEsol. Both data sets enter a published Kim–Kim–Suzuki phase-field model of
+Si precipitation in laser powder bed fused AlSi10Mg heated from 400 to 700 K. The two
+diffusivities differ by a factor of 27 at 500 K. Precipitation hardly notices: the functional moves
+the temperature at which the matrix has lost half of its excess Si by less than 5 K, whereas a
+threefold interface mobility or the absence of quenched-in vacancies moves it by about 20 K.
+Coarsening above 600 K reverses this order: with PBEsol, 45 % more interface remains at 700 K
+than with PBE, or 22 % when the thin-interface correction of the model is not enlarged by its
+calibration. One length explains both regimes: the thickness of matrix whose diffusion resistance
+equals that of the interface reaction. While it is much larger than the distances between the
+precipitates, the interface reaction screens the diffusivity. It follows from the model inputs
+before any simulation and shows where better diffusion data are worth their cost. The diffusion
+prefactors rest on an assumed attempt frequency, and the simulations are two-dimensional.
+1
+Introduction
+Phase-field models of precipitation need kinetic inputs that are seldom measured in the temperature
+range of a heat treatment: solute diffusivities, interface energies and interface mobilities. First-
+principles calculations are an established source for the first of these. Impurity diffusivities in Al
+follow from DFT vacancy formation energies, solute–vacancy binding and jump barriers combined
+in the five-frequency model [1–3], and multiscale studies have carried first-principles energies into
+phase-field simulations of Al alloys [4].
+The uncertainty of such atomistic inputs is rarely carried along [5]. Uncertain thermodynamic
+parameters have been p
+
+--- PAGE 5 (Table region) ---
+Table 1. Energies (eV) and Arrhenius parameters for Si in Al. Ei is the barrier of jump wi; for w3 and w4
+the three values refer to the 2nd, 3rd and 4th neighbour shell. Our D0 rests on assumed prefactors. The
+published values use other settings: LDA with calculated phonons [1], and PBE at a = 4.085 Å [2]. Their
+binding energies are given in our sign convention, and values printed in kJ/mol are converted.
+PBE
+PBEsol
+LDA [1]
+PBE [2]
+Ef (vacancy)
+0.651
+0.756
+0.71
+0.745
+Eb (Si-vacancy)
+−0.055
+−0.051
+−0.11
+−0.052
+E0
+0.600
+
+--- PAGE 9 (Deep body/appendix sample) ---
+101
+102
+103
+104
+105
+Kinetic length Λ (nm)
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Supersaturation at the precipitates,
+relative to the far matrix
+as calibrated
+corrected
+a   Test of the kinetic length
+Reference
+PBE
+PBEsol
+No excess vacancies
+Published prefactors
+Mobility ×3
+Corrected L
+500
+550
+600
+650
+700
+Temperature (K), heating at 20 K/min
+6
+8
+10
+12
+14
+16
+18
+20
+22
+24
+Interface length per area ℓ (µm⁻¹)
+PBEsol
+PBE
+Reference
+b   Share of the calibration
+as calibrated
+corrected L
+Figure 5.
+The kinetic length predicts how strongly the interface reaction screens diffusion, and the
+calibration enlarges the effect of the functional. (a) Si supersaturation within 5nm of the precipitates relative
+to that far away, against Λ. Each symbol is one map between 430 and 550 K with at least 20 % of the
+initial supersaturation left. Colours give the diffusion data, shapes the other changes. Open symbols: Si has
+diffused less than 37 nm, the mean matrix distance. Lines: Eq. (6) with d = 89 nm and δ = 36 nm (solid) or
+δ = 0 (dashed); only d is fitted, and only to the calibrated runs. (b) Interface length per area with L as
+calibrated, Eq. (4), and with the corrected L of Sec. 3.5, for the first arrangement. The grey band marks the
+coarsening range.
+and 35 % more than the reference instead of 75 %. Three precipitates now dissolve with PBEsol
+above 600 K, against 12 in the reference. Another run uses E
+
+============================================================================
+PAPER: 2612.32882.pdf (33 pages)
+============================================================================
+--- PAGE 1 ---
+Model Misspecification and the Annuity Puzzle: Why
+Demand for Level Annuities Vanishes
+YOSUKE HASHIDATEa,∗
+TAKUMI YAMAGUCHIb
+aFaculty of Economics, Sophia University, 7-1 Kioi-cho, Chiyoda-ku, Tokyo 102-8554, Japan
+bFaculty of Science and Technology, Sophia University, 7-1 Kioi-cho, Chiyoda-ku, Tokyo 102-8554, Japan
+∗Corresponding author.
+Email addresses: hashidate@sophia.ac.jp (Y. Hashidate),
+t-yamaguchi-6p2@eagle.sophia.ac.jp (T. Yamaguchi)
+Abstract
+Retirees rarely buy life annuities, even though their average survival expectations at re-
+tirement are close to those implied by life tables. We show that fear that the life table is
+misspecified, modeled by multiplier preferences, can explain low annuity demand without any
+bias in beliefs. Because being alive is valued above being dead, the worst case shifts probabil-
+ity toward early death. A household that fears misspecification therefore wants a consumption
+path that declines with age, which a level annuity bought at retirement cannot deliver. In a
+static comparison, the household prefers the fair lump sum to the annuity exactly when its fear
+exceeds a unique threshold. In a dynamic consumption–saving model, demand for the annuity
+converges to zero as the fear grows, even without a bequest motive; with fair prices and an
+interest rate that offsets impatience, demand is exactly zero only if wealth left at death has
+value. In a calibration with relative risk aversion near one, fear alone halves demand only if its
+worst case lies about ten years of life expectancy below the table, a larger shortfall than survey
+measures of pessimism. Alongside market loads, however, a moderate fear brings the money’s
+worth at which demand halves into the observed range.
+Keywords: Annuity puzzle; Life annuity; Multiplier preferences; Robust control; Model misspeci-
+fication; Life expectancy.
+JEL Classification Numbers: D81; G22; G51; J26.
+It is a well known fact that annuity contracts, other than in the form of group insurance through
+pension systems, are extremely rare. Why this should be so is a subject of considerable current
+interest. It is still ill-understood (Modigliani, 1986).
+1
+Introduction
+Under expected utility, a retiree who can buy a fairly priced life annuity should annuitize all of
+their wealth, because the annuity pays only while the retiree is alive and therefore earns a mortality
+1
+arXiv:2612.32882v1  [econ.G
+
+--- PAGE 5 (Table region) ---
+of misspecification, or simply the degree of fear: a larger 1/θ penalizes departures from the life
+table less and therefore admits more pessimistic worst cases. We treat θ as a preference parameter
+(Strzalecki, 2011); the household’s beliefs, represented by π, coincide with the life table.
+The value (3) has an equivalent second-order expected-utility representation. Let φθ(v) =
+−e−v/θ, which is strictly increasing and concave. Then
+Wθ(V) = φ−1
+θ
+(︁
+Eπ[φθ(V)]
+)︁
+:
+(4)
+the household first computes the discounted utility of a plan in each state and then aggregates
+these utilities across states with a concave second-order utility, whose curvature 1/θ, the degree
+of fear, measures how much the household dislikes not knowing which survival model is cor-
+rect (Strzalecki, 2011). The variational form (3) makes the worst-case survival model explicit,
+and the second-order form (4) makes the role of θ as a taste explicit. By Jensen’s inequality,
+Wθ(V) ≤Eπ[V], and the difference ηθ(V) = Eπ[V]−Wθ(V) ≥0, which we call the misspecifica-
+tion premium, is the utility the household gives up because it
+
+--- PAGE 14 (Table region) ---
+demand once fear is strong enough that the household no longer annuitizes fully (1/θ ≥0.18 in
+Table D.2). Exact non-participation, by contrast, depends on the single purchase at retirement:
+with ν = 0.5 and later purchases allowed, the household postpones a small purchase until its liquid
+wealth runs low, and demand is positive at every degree of fear that we compute. Milevsky and
+Young (2007) show that a retiree who can invest in a risky asset has an incentive to delay an
+irreversible all-or-nothing annuitization even without a bequest motive, whereas a retiree who can
+buy any amount at any time annuitizes a lump sum at once and buys more as wealth rises; our model
+has no risky asset, and in our computations, with ν = 0 the household buys only at retirement.
+In a life-cycle model with labor income risk, stocks, bonds and level life annuities that can be
+bought repeatedly, Horneff, Maurer and Stamos (2008) find that a considerable fraction of wealth
+is annuitized gradually, with every household starting to annuitize by age 70.
+In the fair benchmark, the value of wealth at death separ
+
+--- PAGE 29 (Table region) ---
+Table D.1: Robustness: the survival distortion and the price load that halve annuity demand
+Fear alone
+Beliefs
+Money’s worth
+Configuration
+∆e65
+Pr∗(alive
+at 75)
+λ ∗
+65/λ65
+DEP1
+DEP5
+∆e65
+no fear
+5-year fear
+Baseline: HARA, k = 2, k/A = 7.5
+10.4
+0.28
+7.9
+0.26
+
+--- PAGE 31 (Table region) ---
+Table D.2: Annuity demand under fear for alternative contracts
+ν = 0
+ν = 0.5
+1/θ
+level
+later
+d = 4%
+d = 10%
+level
+later
+G = 10
+0
+100.0
+100.0
+100.0
+100.0
+97.0
+97.0
+99.4
+0.063
+
+--- PAGE 24 (Deep body/appendix sample) ---
+units of the annuity and lower c0 by (q−1)ε; the stream adds ε to consumption at every later date
+while alive. The right derivative of the objective is at least
+D = −(q−1)u′(c0)+
+T−1
+∑
+t=1
+δtS∗
+t u′(ct),
+q−1 =
+T−1
+∑
+t=1
+δtSt.
+For 1 ≤t ≤L, Step 2 makes the t-th term equal to δtu′(c0)(1 −St) ≥0. For t > L, Steps 2 and
+3 give δtS∗
+t u′(0)−δtStu′(c0) = δtStu′(c0)
+[︁
+u′(0)/(SLu′(cL))−1
+]︁
+> 0, because u′(0) > u′(cL) and
+SL ≤1. Since 0 < S1 < 1, the term for t = 1 is strictly positive in either case, so D > 0, and
+concavity rules out b∗= 0. The argument holds for every θ ∈(0,∞].
+2
+The next lemma shows that the lower bound used in Step 4 is the right derivative itself when
+δR ≤1, which gives a test for exact non-participation that does not rely on a grid; Appendix D
+applies it with δR < 1.
+Lemma 3 (Right derivative at b = 0). Let ν = 0, δR ≤1, a > 0 and θ ∈(0,∞]. Let (ct) be the
+optimal consumption along the survival path at b = 0, S∗
+t the worst-case survival curve along it,
+and D = ∑T−1
+t=0 δtS∗
+t u′(ct) −qu′(c0). Then W0(a −qh|h) ≤W0(a|0) + hD for every h ∈[0,a/q],
+and D is the right derivative of b ↦→W0(a−qb|b) at b = 0. Hence b∗= 0 if D < 0, and b∗> 0 if
+D > 0.
+Proof. With ν = 0 the death branch is worth zero, so the plan matters only along the survival
+path.
+Because CEpt
+θ [·;0] is continuous and nondecreasing, the recursive maximization in (8)
+equals the sequence problem W0(a −
+
+============================================================================
+PAPER: 2612.26805.pdf (65 pages)
+============================================================================
+--- PAGE 1 ---
+1
+What the Collector Learns from Compressed
+Randomized Response
+Jiseok Bang and Seungkwang Lee
+Abstract
+A client can reproduce a randomized report by sending a row index into a shared random table. What does the transcript
+(public state and index) reveal beyond the report? The input marks a nonempty set of positions. Conditional on the input, report
+bits are independent, with a higher probability of a one at marked positions. Fix the two probabilities strictly between zero
+and one, and fix the maximum number of marks at two or more. With free shared randomness, exact simulation requires only
+a constant number of bits as the report length grows. Preserving the original local differential privacy bound requires doubly
+logarithmic communication. If the report alone must suffice to simulate the transcript, the cost grows logarithmically. We measure
+excess information by the conditional mutual information between input and transcript given the report. Among exact protocols
+preserving the privacy bound, the minimum excess under the worst prior scales inversely with table size, from a sufficiently large
+multiple of the logarithm of the report length to a fixed fraction of the binary Rao bound. For two marks and sublinear table
+sizes in this range, we obtain the leading constant. We also analyze growing numbers of marks at fixed bit probabilities or a
+fixed privacy budget. For a 128-bit telemetry channel with one or two marks, exact simulation under the original privacy bound
+requires three bits. With five bits the minimax excess lies between 7.99388 and 9.43075 millionths of a bit per report.
+Index Terms
+Channel simulation, communication complexity, local differential privacy, randomized response.
+I. INTRODUCTION
+A browser and a collector share a random table of binary reports. The browser chooses a row using its private input and
+sends the row index, or address. The collector sees the report and knows which other rows were available. Can this knowledge
+distinguish inputs that the report alone leaves equally likely?
+Chrome used RAPPOR (Randomized Aggregatable Privacy-Preserving Ordinal Response) to estimate the distribution of
+homepages. Two hashes of a domain mark one or two positions in a Bloom filter [1]–[3]. Randomization produces a 128-bit
+report with about 76 ones on average. For a new estimation task, the randomizer and estimator can be designed jointly [4]–
+
+--- PAGE 1 (Table region) ---
+ORCID: Jiseok Bang, 0009-0008-5285-9403, Seungkwang Lee, 0000-0001-9534-9624.
+TABLE I
+COMMUNICATION IN BITS FOR ONE REPORT. THE GROWTH RATES ARE FOR FIXED p, q, k, k ≥2. GROWTH AND SHARED COUNT ONLY THE UPLINK
+WHEN SHARED RANDOMNESS IS FREE. THE LAST COLUMN COUNTS SETUP AND REPLY TOGETHER (SECTION V-E). BOTH FINITE COLUMNS USE A
+128-BIT REPORT AND ALL SINGLETONS AND PAIRS.
+Guarantee
+Growth
+Shared
+Unshared
+Exact report distribution
+Θ(1)
+1
+14
+Exact report and LDP
+log2 log2 n + O(1)
+3
+[124, 128]
+Equivalence
+Θ(log n)
+[8, 12]
+128
+
+--- PAGE 21 (Table region) ---
+21
+TABLE V
+CONSTANTS IN THE PROOF FOR PAIRS
+Quantity
+Source
+σ2
+Variance of vi under Q
+B = 2q(1 −q)
+Probability of different marked bits
+H2/L2
+Privacy bound on likelihood ratios
+1/3
+Mean under density 2(1 −t) on [0, 1]
+λ = nσ2/M
+Target trace divided by rank bound
+2λ
+Eigenvalue cap in Lemma 3
+A∗= σ4/(2B ln 2)
+Pair count and conversion to bits
+Finally, replacing mSσ2tId by the closest scalar matrix to G can only decrease the squared distance. Apply Cauchy–Schwarz
+to at most M nonzero eigenvalues. Jensen’s inequality then gives, for M ≤N,
+
+--- PAGE 63 (Table region) ---
+search.
+TABLE 1
+PUBLIC RELABELING. SETUP EXCLUDES THE FIVE-BIT REPLY. EXCESS IS IN MICROBITS PER REPORT. THE WORST PRIOR RANGES OVER ALL 8,256
+INPUTS. THE LAST TWO COLUMNS USE THE SAME TEN-DOMAIN PRIOR AND AVERAGE OVER THE 32 PUBLIC COHORTS. GAIN IS THE INCREASE IN
+TOP-TWO SUCCESS PER MILLION REPORTS RELATIVE TO THE NATIVE REPORT ALONE, ROUNDED TO SIX DECIMALS.
+Table
+Rule
+Setup
+Worst excess
+Domain excess
+Gain
+Reference
+XOR 32
+640
+[17.538708, 17.689241]
+[11.209789, 11.210032]
+0.980591
+Cyclic 16
+639
+[16.278992, 16.312624]
+[11.275508, 11.275751]
+
+--- PAGE 65 (Table region) ---
+Encoding Z itself: For the uniform prior on 8,256 inputs, I(X; Z) is approximately 0.35971011 bits. Applying the fixed-
+table rule to the permanent channel with p = 3/8, q = 5/8 and 12 ones per column gives an additional [4.0554, 4.0565]×10−3
+bits, about 1.13% of I(X; Z). This calculation uses a separate table, data/permanent.bin, and the variance bounds in Part F. It
+measures the extra information in the encoding given Z, separately from the effect of disclosing Z early.
+One instantaneous report conditional on Z: Part L gives a 42-bit lower bound when the collector has no prior observation
+of Z and exact simulation is required for every Z. If we restrict the allowed weights of Z to a set A, the same argument gives
+M ≥2−128
+128
+∑︂
+t=0
+(︃128
+t
+)︃
+max
+w∈A 3min(t,w)2−w.
+Indeed, for an output of weight t the best choice of a vector of weight w puts as many ones as possible on the output’s ones.
+For weights fixed at 40, 48 or 56 the respective base-two logarithms of the sum are about 23.40, 28.08 and 32.67. Allowing
+all weights from 40 through 56 gives 32.70.
+M.5 Communicating the public 
+
+--- PAGE 47 (Deep body/appendix sample) ---
+SUPPLEMENTARY MATERIAL
+21
+To bound the fourth moment, reveal each column one half at a time. Reveal the counts and auxiliary masks together, then the
+uniform main mask one entry at a time. At coordinate t each of the O(m) successive conditional expectations of e0 changes
+by at most Clt/m, with lt = 1/k on x and 1/n elsewhere. Indeed, for two possible sets of counts and auxiliary masks, we can
+use the same permutation of the main rows. This changes at most one main bit and auxiliary bits of total weight O(1/m). Two
+possible next bits can be coupled by swapping at most two main entries. With other columns fixed, changing one bit changes
+its row likelihood by O(lt), including at inactive coordinates. We have ∑︁lt = O(1) and ∑︁l2
+t = O(1/k). The conditional
+exponential moment bound for bounded centered increments gives Pr(|e0| > t) ≤2 exp(−ckmt2), since Ee0 = 0. Integration
+proves the last estimate in (H.6).
+Rejecting exceptional tables: Choose a small constant a > 0 such that [1 −2a, 1 + 2a] ⊂(Lk, Hk) for all large k. This
+is possible since Lk →e−pε and Hk →e(1−p)ε. Let G be the event that the table satisfies
+∑︂
+i
+ωi
+(︁
+|Vi −1| + |vx(Ri) −1|
+)︁
+≤δ
+for every input of size at most k,
+where δ > 0 is a sufficiently small constant. Even conditional on any one specified row in each half,
+Pr(Gc | Ri = y, Rj = z) ≤τ := exp(−ckm).
+(H.7)
+Here and below c > 0 may decrease from line to line. 

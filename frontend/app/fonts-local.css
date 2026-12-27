@@ -1,0 +1,43 @@
+/* Gambarino */
+@font-face {
+  font-family: 'Gambarino';
+  src: url('/fonts/fs_1_6KBHT5NXCZVM6GHTPKGIR6DXZLQAYIFK.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  font-style: normal;
+}
+
+
+
+
+/* Switzer */
+@font-face {
+  font-family: 'Switzer';
+  src: url('/fonts/fs_2_H5EOHLIZH5K7IZK6SGYJI75L4KV6FUO7.woff2') format('woff2');
+  font-weight: 300;
+  font-display: swap;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Switzer';
+  src: url('/fonts/fs_3_6IN5WOLRCYP4G4MOCOHOMXNON6Q7MDAR.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Switzer';
+  src: url('/fonts/fs_4_6XPIMU23OJVRY676OG5YVJMWEHWICATX.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Switzer';
+  src: url('/fonts/fs_5_YS3VPNVO4B3TOJMEXDGFZQ4TLZGGSRZC.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+  font-style: normal;
+}
+
+

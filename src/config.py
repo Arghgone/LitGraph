@@ -16,6 +16,60 @@ from src.paths import ROOT
 load_dotenv(ROOT / ".env")
 
 MODELS_DIR = ROOT / "models"
+FASTEMBED_CACHE_DIR = MODELS_DIR / "fastembed_cache"
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+
+def get_active_workspace_paths() -> dict[str, Path]:
+    """Dynamic getter returning active workspace directories (never stale import-time constants)."""
+    from src.workspaces import get_workspace_paths
+
+    return get_workspace_paths()
+
+HARDWARE_PROFILES: dict[str, dict[str, object]] = {
+    "cpu_8gb": {
+        "ngl": 0,
+        "ctx_size": 4096,
+        "rerank_enabled": False,
+        "parser_mode": "local",
+        "embed_batch_size": 8,
+        "embed_model": "sentence-transformers/all-MiniLM-L6-v2",
+        "recommended_model_hint": "1.5B-3B Q4_K_M GGUF",
+        "table_budget_ratio": 0.30,
+    },
+    "gpu_6gb": {
+        "ngl": 99,
+        "ctx_size": 10240,
+        "rerank_enabled": True,
+        "parser_mode": "local",
+        "embed_batch_size": 16,
+        "embed_model": "BAAI/bge-small-en-v1.5",
+        "recommended_model_hint": "7B Q4_K_M GGUF",
+        "table_budget_ratio": 0.35,
+    },
+    "quality_hybrid": {
+        "ngl": 99,
+        "ctx_size": 10240,
+        "rerank_enabled": True,
+        "parser_mode": "hybrid",
+        "embed_batch_size": 16,
+        "embed_model": "BAAI/bge-small-en-v1.5",
+        "recommended_model_hint": "7B Q4_K_M GGUF",
+        "table_budget_ratio": 0.40,
+    },
+}
+
+
+def _hidden_win_kwargs() -> dict:
+    if os.name != "nt":
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    return {
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+        "startupinfo": si,
+    }
 
 
 def detect_nvidia_gpu() -> tuple[bool, int]:
@@ -28,6 +82,7 @@ def detect_nvidia_gpu() -> tuple[bool, int]:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=3,
+                **_hidden_win_kwargs(),
             ).strip()
             if out:
                 vram_mb = max(int(line.strip()) for line in out.splitlines() if line.strip().isdigit())
@@ -35,6 +90,30 @@ def detect_nvidia_gpu() -> tuple[bool, int]:
         except Exception:
             pass
     return False, 0
+
+
+def detect_hardware_profile() -> tuple[str, bool, int, float]:
+    """Return (profile_name, has_gpu, vram_mb, total_ram_gb) respecting LITGRAPH_PROFILE."""
+    has_gpu, vram_mb = detect_nvidia_gpu()
+    total_ram_gb = 0.0
+    try:
+        import psutil
+
+        total_ram_gb = round(psutil.virtual_memory().total / (1024 ** 3), 2)
+    except Exception:
+        total_ram_gb = 0.0
+
+    requested = os.getenv("LITGRAPH_PROFILE", "auto").strip().lower()
+    if requested in HARDWARE_PROFILES:
+        return requested, has_gpu, vram_mb, total_ram_gb
+    if requested == "cpu":
+        return "cpu_8gb", has_gpu, vram_mb, total_ram_gb
+    if requested == "gpu":
+        return "gpu_6gb", has_gpu, vram_mb, total_ram_gb
+
+    if not has_gpu or vram_mb < 4000 or (0.0 < total_ram_gb <= 10.0):
+        return "cpu_8gb", has_gpu, vram_mb, total_ram_gb
+    return "gpu_6gb", has_gpu, vram_mb, total_ram_gb
 
 
 def _parse_bool(val: str | None, default: bool) -> bool:
@@ -53,7 +132,7 @@ def _parse_int(val: str | None, default: int) -> int:
 
 
 def _discover_gguf(profile: str) -> Path | None:
-    """Pick an explicit GGUF from .env, or auto-select from models/."""
+    """Pick an explicit GGUF from .env, pinned filename, or VRAM-safe auto-selection from models/."""
     explicit = os.getenv("LLM_MODEL_PATH", "").strip()
     if explicit:
         p = Path(explicit)
@@ -64,12 +143,23 @@ def _discover_gguf(profile: str) -> Path | None:
     if not MODELS_DIR.exists():
         return None
 
+    pinned_name = os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip()
+    if pinned_name:
+        pinned_path = MODELS_DIR / pinned_name
+        if pinned_path.exists():
+            return pinned_path
+
     ggufs = sorted(MODELS_DIR.glob("*.gguf"), key=lambda p: p.stat().st_size)
     if not ggufs:
         return None
-    # GPU profile prefers the largest local model (e.g. Qwen 2.5-7B);
-    # CPU profile prefers the smallest local model (e.g. Qwen3.5-0.8B / Qwen3-1.7B).
-    return ggufs[-1] if profile == "gpu" else ggufs[0]
+    if profile == "gpu":
+        qwen_matches = [p for p in ggufs if "qwen2.5-7b" in p.name.lower()]
+        if qwen_matches:
+            return qwen_matches[0]
+        vram_safe = [p for p in ggufs if p.stat().st_size <= int(5.5 * (1024 ** 3))]
+        return vram_safe[-1] if vram_safe else ggufs[0]
+    ram_safe = [p for p in ggufs if p.stat().st_size <= int(4.8 * (1024 ** 3))]
+    return ram_safe[0] if ram_safe else ggufs[0]
 
 
 def _discover_llama_server() -> Path | None:
@@ -104,6 +194,7 @@ class Settings:
     # Local LLM (llama-server)
     llama_server_bin: Path | None
     llm_model_path: Path | None
+    llm_model_filename: str
     llm_host: str
     llm_port: int
     llm_base_url: str
@@ -113,6 +204,7 @@ class Settings:
     llm_threads: int
     llm_flash_attn: bool
     disable_thinking: bool
+    llm_idle_timeout_s: int
 
     # Embeddings & Retrieval
     embedding_model: str
@@ -129,25 +221,27 @@ class Settings:
     decompose_use_llm: bool
     reranker_max_per_page: int
 
-    # Neo4j (optional; LocalBackend used if unreachable/unset)
-    neo4j_uri: str
-    neo4j_user: str
-    neo4j_password: str
-    neo4j_bin: Path | None
+    # Hardware profile metadata
+    hardware_profile: str = "gpu_6gb"
+    total_ram_gb: float = 0.0
+    embed_batch_size: int = 16
+    recommended_model_hint: str = "7B Q4_K_M GGUF"
+    table_budget_ratio: float = 0.35
+    embed_model: str = "BAAI/bge-small-en-v1.5"
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    has_gpu, vram_mb = detect_nvidia_gpu()
-    requested = os.getenv("LITGRAPH_PROFILE", "auto").strip().lower()
-    if requested in {"gpu", "cpu"}:
-        profile = requested
-    else:
-        # Require >= 4 GB VRAM to auto-select GPU profile
-        profile = "gpu" if (has_gpu and vram_mb >= 4096) else "cpu"
+    hw_profile, has_gpu, vram_mb, total_ram_gb = detect_hardware_profile()
+    preset = HARDWARE_PROFILES[hw_profile]
+    is_gpu = int(preset["ngl"]) > 0
+    profile = "gpu" if is_gpu else "cpu"
 
-    is_gpu = profile == "gpu"
-    default_threads = max(2, (os.cpu_count() or 4) - 2)
+    cpu_count = os.cpu_count() or 4
+    if hw_profile == "cpu_8gb":
+        default_threads = min(6, max(2, cpu_count // 2))
+    else:
+        default_threads = max(2, cpu_count - 2)
 
     host = os.getenv("LLM_HOST", "127.0.0.1").strip()
     port = _parse_int(os.getenv("LLM_PORT"), 1234)
@@ -156,20 +250,17 @@ def get_settings() -> Settings:
     model_path = _discover_gguf(profile)
     default_model_name = model_path.stem if model_path else "local-model"
 
-    neo4j_bin_env = os.getenv("NEO4J_BAT", "").strip()
-    neo4j_bin: Path | None = None
-    if neo4j_bin_env:
-        p = Path(neo4j_bin_env)
-        if p.exists():
-            neo4j_bin = p
-    else:
-        found_neo4j = shutil.which("neo4j.bat") or shutil.which("neo4j")
-        if found_neo4j:
-            neo4j_bin = Path(found_neo4j)
-
-    parser_mode = os.getenv("PARSER_MODE", "hybrid" if is_gpu else "local").strip().lower()
+    default_parser_mode = str(preset["parser_mode"])
+    parser_mode = os.getenv("PARSER_MODE", default_parser_mode).strip().lower()
     if parser_mode not in {"hybrid", "local"}:
-        parser_mode = "hybrid" if is_gpu else "local"
+        parser_mode = default_parser_mode
+
+    FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    embed_model = (
+        os.getenv("EMBED_MODEL", "").strip()
+        or os.getenv("EMBEDDING_MODEL", "").strip()
+        or str(preset["embed_model"])
+    )
 
     return Settings(
         profile=profile,
@@ -180,38 +271,42 @@ def get_settings() -> Settings:
         hybrid_warm_idle_s=max(30, _parse_int(os.getenv("HYBRID_WARM_IDLE_S"), 180)),
         llama_server_bin=_discover_llama_server(),
         llm_model_path=model_path,
+        llm_model_filename=os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip(),
         llm_host=host,
         llm_port=port,
         llm_base_url=base_url,
         llm_model_name=os.getenv("PRIMARY_MODEL", default_model_name).strip(),
-        llm_n_gpu_layers=_parse_int(os.getenv("LLM_GPU_LAYERS"), 99 if is_gpu else 0),
-        llm_ctx_size=_parse_int(os.getenv("LLM_CTX_SIZE"), 8192 if is_gpu else 4096),
+        llm_n_gpu_layers=_parse_int(os.getenv("LLM_GPU_LAYERS"), int(preset["ngl"])),
+        llm_ctx_size=_parse_int(os.getenv("LLM_CTX_SIZE"), int(preset["ctx_size"])),
         llm_threads=_parse_int(os.getenv("LLM_THREADS"), default_threads),
         llm_flash_attn=_parse_bool(os.getenv("LLM_FLASH_ATTN"), default=is_gpu),
         disable_thinking=_parse_bool(os.getenv("LLM_DISABLE_THINKING"), default=True),
-        embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip(),
+        llm_idle_timeout_s=max(0, _parse_int(os.getenv("LLM_IDLE_TIMEOUT_S"), 300)),
+        embedding_model=embed_model,
         top_k=_parse_int(os.getenv("RETRIEVAL_TOP_K"), 6 if is_gpu else 3),
         max_context_chars=_parse_int(os.getenv("MAX_CONTEXT_CHARS"), 14000 if is_gpu else 5500),
-        reranker_enabled=_parse_bool(os.getenv("RERANKER_ENABLED"), default=True),
+        reranker_enabled=_parse_bool(os.getenv("RERANKER_ENABLED"), default=bool(preset["rerank_enabled"])),
         reranker_model=os.getenv("RERANKER_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2").strip() or "Xenova/ms-marco-MiniLM-L-6-v2",
-        reranker_candidate_pool=_parse_int(os.getenv("RERANKER_CANDIDATE_POOL"), 18 if is_gpu else 10),
+        reranker_candidate_pool=_parse_int(os.getenv("RERANKER_CANDIDATE_POOL"), 10),
         decompose_enabled=_parse_bool(os.getenv("DECOMPOSE_ENABLED"), default=True),
         decompose_use_llm=_parse_bool(os.getenv("DECOMPOSE_USE_LLM"), default=False),
         reranker_max_per_page=max(1, _parse_int(os.getenv("RERANKER_MAX_PER_PAGE"), 2)),
-        neo4j_uri=os.getenv("NEO4J_URI", "").strip(),
-        neo4j_user=os.getenv("NEO4J_USER", "").strip(),
-        neo4j_password=os.getenv("NEO4J_PASSWORD", "").strip(),
-        neo4j_bin=neo4j_bin,
+        hardware_profile=hw_profile,
+        total_ram_gb=total_ram_gb,
+        embed_batch_size=_parse_int(os.getenv("EMBED_BATCH_SIZE"), int(preset["embed_batch_size"])),
+        recommended_model_hint=str(preset["recommended_model_hint"]),
+        table_budget_ratio=float(preset["table_budget_ratio"]),
+        embed_model=embed_model,
     )
 
 
 if __name__ == "__main__":
     s = get_settings()
     print("=== LitGraph Resolved Configuration ===")
-    print(f"Profile         : {s.profile.upper()} (GPU={s.has_gpu}, VRAM={s.vram_mb} MB)")
+    print(f"Profile         : {s.hardware_profile} ({s.profile.upper()}, GPU={s.has_gpu}, VRAM={s.vram_mb} MB, RAM={s.total_ram_gb} GB)")
+    print(f"Model Hint      : {s.recommended_model_hint}")
     print(f"Parser Mode     : {s.parser_mode} | VRAM Swap: {s.vram_swap}")
     print(f"llama-server    : {s.llama_server_bin}")
     print(f"GGUF Model      : {s.llm_model_path}")
     print(f"LLM Flags       : ngl={s.llm_n_gpu_layers}, ctx={s.llm_ctx_size}, threads={s.llm_threads}, fa={s.llm_flash_attn}")
-    print(f"Retrieval Budget: top_k={s.top_k}, max_context_chars={s.max_context_chars}")
-    print(f"Neo4j URI       : {s.neo4j_uri or '(local offline graph store)'}")
+    print(f"Retrieval Budget: top_k={s.top_k}, max_context_chars={s.max_context_chars}, embed_bs={s.embed_batch_size}, tbl_ratio={s.table_budget_ratio}")
