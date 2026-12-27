@@ -21,7 +21,7 @@ from src.workspaces import get_workspace_paths
 
 EMBED_DIM = 384
 SCHEMA_VERSION = "1"
-CHUNKER_VERSION = "pc-2"  # Heading-orphan merge + embedded row_groups + Child->Parent
+CHUNKER_VERSION = "pc-3"  # Word-coordinate booktabs table reconstruction + Child->Parent
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "did", "do",
@@ -35,7 +35,7 @@ UNICODE_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
 _CORPUS_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta VALUES ('schema_version', '1');
-INSERT OR IGNORE INTO meta VALUES ('chunker_version', 'pc-2');
+INSERT OR IGNORE INTO meta VALUES ('chunker_version', 'pc-3');
 INSERT OR IGNORE INTO meta VALUES ('embed_model', '');
 INSERT OR IGNORE INTO meta VALUES ('corpus_revision', '0');
 

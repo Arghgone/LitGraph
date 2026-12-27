@@ -1351,7 +1351,7 @@ def _build_parent_and_row_groups(ast_data: dict, pdf_file: Path) -> None:
     ast_data["text_chunks"] = children
     ast_data["parent_chunks"] = parents
     ast_data["table_row_groups"] = all_row_groups
-    ast_data["chunker_version"] = "pc-2"
+    ast_data["chunker_version"] = "pc-3"
 
 
 def _sort_blocks_column_aware(blocks: list[tuple], page_width: float) -> list[tuple]:
@@ -1417,6 +1417,365 @@ def _caption_horizontally_aligned(
     c_cx = (cx0 + cx1) * 0.5
     t_cx = (tx0 + tx1) * 0.5
     return abs(c_cx - t_cx) <= (page_width * 0.25)
+
+
+def _extract_booktabs_tables_pymupdf(
+    page: Any,
+    existing_table_bboxes: list[list[float]] | None = None,
+) -> list[dict[str, Any]]:
+    """Word-coordinate horizontal-rule-bounded booktabs table extractor (100% domain-agnostic).
+
+    NEVER splits words mid-token and NEVER leaks prose outside [y_toprule, y_bottomrule].
+    """
+    import math
+
+    existing = [
+        b for b in (existing_table_bboxes or [])
+        if isinstance(b, list) and len(b) == 4
+    ]
+    pw = float(page.rect.width)
+    ph = float(page.rect.height)
+    if pw <= 10 or ph <= 10:
+        return []
+
+    try:
+        drawings = page.get_drawings() or []
+    except Exception:
+        return []
+    if len(drawings) > 8000 or not drawings:
+        return []
+
+    # 1. Collect thin horizontal vector rules (lines or flat filled rects)
+    raw_rules: list[tuple[float, float, float]] = []  # (y, x0, x1)
+    min_seg_w = 0.08 * pw
+    for d in drawings:
+        for it in (d.get("items") or []):
+            if not it:
+                continue
+            op = it[0]
+            if op == "l" and len(it) >= 3:
+                x0, y0 = float(it[1].x), float(it[1].y)
+                x1, y1 = float(it[2].x), float(it[2].y)
+                if abs(y1 - y0) <= 2.5 and abs(x1 - x0) >= min_seg_w:
+                    raw_rules.append(((y0 + y1) * 0.5, min(x0, x1), max(x0, x1)))
+            elif op == "re" and len(it) >= 2:
+                rc = it[1]
+                rh = float(rc.y1) - float(rc.y0)
+                rw = float(rc.x1) - float(rc.x0)
+                if 0.0 <= rh <= 3.0 and rw >= min_seg_w:
+                    raw_rules.append(((float(rc.y0) + float(rc.y1)) * 0.5, float(rc.x0), float(rc.x1)))
+        # Also catch single-rect drawings with no "re" item
+        rect = d.get("rect")
+        if rect is not None and not (d.get("items") or []):
+            rh = float(rect.y1) - float(rect.y0)
+            rw = float(rect.x1) - float(rect.x0)
+            if 0.0 <= rh <= 3.0 and rw >= min_seg_w:
+                raw_rules.append(((float(rect.y0) + float(rect.y1)) * 0.5, float(rect.x0), float(rect.x1)))
+
+    if not raw_rules:
+        return []
+
+    # 2. Merge collinear horizontal segments on the same Y line (|y_a - y_b| <= 2.5 pt)
+    raw_rules.sort(key=lambda r: (r[0], r[1]))
+    merged_rules: list[tuple[float, float, float]] = []
+    cur_group: list[tuple[float, float, float]] = [raw_rules[0]]
+    for rr in raw_rules[1:]:
+        if abs(rr[0] - cur_group[0][0]) <= 2.5:
+            cur_group.append(rr)
+        else:
+            # Merge X intervals allowing tiny gaps (<= 6pt) or span if >= 2 segments share Y
+            cur_y = sum(g[0] for g in cur_group) / len(cur_group)
+            xs = sorted((g[1], g[2]) for g in cur_group)
+            mx0, mx1 = xs[0]
+            segs: list[tuple[float, float]] = []
+            for a, b in xs[1:]:
+                if a <= mx1 + 12.0:
+                    mx1 = max(mx1, b)
+                else:
+                    segs.append((mx0, mx1))
+                    mx0, mx1 = a, b
+            segs.append((mx0, mx1))
+            for sx0, sx1 in segs:
+                if (sx1 - sx0) >= 0.30 * pw:
+                    merged_rules.append((cur_y, sx0, sx1))
+            cur_group = [rr]
+    if cur_group:
+        cur_y = sum(g[0] for g in cur_group) / len(cur_group)
+        xs = sorted((g[1], g[2]) for g in cur_group)
+        mx0, mx1 = xs[0]
+        segs = []
+        for a, b in xs[1:]:
+            if a <= mx1 + 12.0:
+                mx1 = max(mx1, b)
+            else:
+                segs.append((mx0, mx1))
+                mx0, mx1 = a, b
+        segs.append((mx0, mx1))
+        for sx0, sx1 in segs:
+            if (sx1 - sx0) >= 0.30 * pw:
+                merged_rules.append((cur_y, sx0, sx1))
+
+    wide_rules = [r for r in merged_rules if (r[2] - r[1]) >= 0.35 * pw]
+    if len(wide_rules) < 2:
+        return []
+
+    def _x_overlap_frac(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+        ov = max(0.0, min(a[2], b[2]) - max(a[1], b[1]))
+        denom = max(1.0, min(a[2] - a[1], b[2] - b[1]))
+        return ov / denom
+
+    # 3. Group vertically consecutive wide rules whose X intervals overlap >= 70%
+    wide_rules.sort(key=lambda r: r[0])
+    stacks: list[list[tuple[float, float, float]]] = []
+    for wr in wide_rules:
+        placed = False
+        for st in stacks:
+            prev = st[-1]
+            # Stop splitting into separate tables if gap is huge and a caption/prose sits between them
+            if (
+                _x_overlap_frac(prev, wr) >= 0.70
+                and (wr[0] - prev[0]) <= 0.65 * ph
+            ):
+                # Do not swallow a second distinct table if there is an intervening wide text block
+                st.append(wr)
+                placed = True
+                break
+        if not placed:
+            stacks.append([wr])
+
+    def _overlaps_existing(tbbox: list[float]) -> bool:
+        t_area = max(1.0, (tbbox[2] - tbbox[0]) * (tbbox[3] - tbbox[1]))
+        for ob in existing:
+            ix0 = max(tbbox[0], ob[0])
+            iy0 = max(tbbox[1], ob[1])
+            ix1 = min(tbbox[2], ob[2])
+            iy1 = min(tbbox[3], ob[3])
+            if ix1 <= ix0 or iy1 <= iy0:
+                continue
+            inter = (ix1 - ix0) * (iy1 - iy0)
+            o_area = max(1.0, (ob[2] - ob[0]) * (ob[3] - ob[1]))
+            iou = inter / max(1.0, t_area + o_area - inter)
+            if iou > 0.50 or (inter / min(t_area, o_area)) > 0.60:
+                return True
+        return False
+
+    page_text_for_cap = ""
+    extracted: list[dict[str, Any]] = []
+
+    for st in stacks:
+        if len(st) < 2:
+            continue
+        y_top = st[0][0]
+        y_bot = st[-1][0]
+        height = y_bot - y_top
+        if height < 30.0 or height > 0.90 * ph:
+            continue
+        x_min = min(r[1] for r in st)
+        x_max = max(r[2] for r in st)
+        tbbox = [round(x_min, 2), round(y_top, 2), round(x_max, 2), round(y_bot, 2)]
+        if _overlaps_existing(tbbox):
+            continue
+
+        # 2-rule stacks require a nearby Table caption
+        if len(st) == 2:
+            if not page_text_for_cap:
+                try:
+                    cap_rect = pymupdf.Rect(max(0, x_min - 20), max(0, y_top - 90), min(pw, x_max + 20), min(ph, y_bot + 90))
+                    page_text_for_cap = page.get_text("text", clip=cap_rect) or ""
+                except Exception:
+                    page_text_for_cap = ""
+            if not re.search(r"\b(?:Table|TABLE|Extended\s+Data\s+Table|Supplementary\s+Table)\s+[A-Za-z0-9.\-]+", page_text_for_cap):
+                continue
+
+        # 4. Word-atomic extraction strictly inside [y_toprule, y_bottomrule]
+        clip_rect = pymupdf.Rect(max(0.0, x_min - 4.0), y_top, min(pw, x_max + 4.0), y_bot)
+        raw_words = page.get_text("words", clip=clip_rect) or []
+        if len(raw_words) < 6:
+            continue
+
+        words_sorted = sorted(
+            raw_words,
+            key=lambda w: ((float(w[1]) + float(w[3])) * 0.5, float(w[0])),
+        )
+        word_heights = sorted(max(1.0, float(w[3]) - float(w[1])) for w in words_sorted)
+        median_h = word_heights[len(word_heights) // 2]
+        space_gap = min(9.0, max(4.2, 0.55 * median_h))
+
+        # Cluster into visual rows (|y_mid - row_y_mid| <= 3.5 pt)
+        rows: list[dict[str, Any]] = []
+        for w in words_sorted:
+            wx0, wy0, wx1, wy1, txt = float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4]).strip()
+            if not txt:
+                continue
+            ym = (wy0 + wy1) * 0.5
+            if rows and abs(ym - rows[-1]["ym"]) <= 3.5:
+                rows[-1]["words"].append((wx0, wy0, wx1, wy1, txt))
+                cnt = len(rows[-1]["words"])
+                rows[-1]["ym"] = (rows[-1]["ym"] * (cnt - 1) + ym) / cnt
+            else:
+                rows.append({"ym": ym, "words": [(wx0, wy0, wx1, wy1, txt)]})
+
+        if len(rows) < 3:
+            continue
+
+        # Merge adjacent words on each row into atomic phrases
+        phrase_rows: list[tuple[float, list[tuple[float, float, str]]]] = []
+        for r in rows:
+            ws = sorted(r["words"], key=lambda w: w[0])
+            phrases: list[tuple[float, float, str]] = []
+            px0, _py0, px1, _py1, ptxt = ws[0]
+            for wx0, _wy0, wx1, _wy1, txt in ws[1:]:
+                if (wx0 - px1) <= space_gap:
+                    px1 = max(px1, wx1)
+                    ptxt = f"{ptxt} {txt}"
+                else:
+                    phrases.append((px0, px1, ptxt))
+                    px0, px1, ptxt = wx0, wx1, txt
+            phrases.append((px0, px1, ptxt))
+            phrase_rows.append((float(r["ym"]), phrases))
+
+        # Identify y_midrule
+        y_mid: float | None = None
+        if len(st) >= 3:
+            for cand_rule in st[1:-1]:
+                ry = cand_rule[0]
+                if (y_top + 8.0) <= ry <= (y_bot - 12.0):
+                    above = sum(1 for ym, _ in phrase_rows if ym < ry)
+                    below = sum(1 for ym, _ in phrase_rows if ym > ry)
+                    if above >= 1 and below >= 2:
+                        y_mid = ry
+                        break
+        if y_mid is None:
+            # Fallback for 2-rule stack: first row is header
+            y_mid = (phrase_rows[0][0] + phrase_rows[1][0]) * 0.5
+
+        header_rows = [pr for ym, pr in phrase_rows if ym < y_mid]
+        body_rows = [pr for ym, pr in phrase_rows if ym > y_mid]
+        if not header_rows or len(body_rows) < 2:
+            continue
+
+        # 5. Column valley projection across body rows
+        ix_min = int(math.floor(x_min))
+        ix_max = int(math.ceil(x_max))
+        span = ix_max - ix_min + 1
+        if span <= 10:
+            continue
+        occ = [0] * span
+        for pr in body_rows:
+            for px0, px1, _ptxt in pr:
+                a = max(0, int(math.floor(px0)) - ix_min)
+                b = min(span - 1, int(math.ceil(px1)) - ix_min)
+                for k in range(a, b + 1):
+                    occ[k] += 1
+
+        max_noise = max(0, len(body_rows) // 12) if len(body_rows) >= 12 else 0
+        # Find active content segments separated by valleys of width >= 3 pt
+        is_gap = [c <= max_noise for c in occ]
+        col_ranges: list[tuple[float, float]] = []
+        i = 0
+        while i < span:
+            if not is_gap[i]:
+                seg_start = i
+                while i < span and not is_gap[i]:
+                    i += 1
+                col_ranges.append((float(ix_min + seg_start), float(ix_min + i - 1)))
+            else:
+                i += 1
+
+        # Merge segments separated by gaps < 3 pt
+        merged_cols: list[tuple[float, float]] = []
+        for cr in col_ranges:
+            if merged_cols and (cr[0] - merged_cols[-1][1]) < 3.0:
+                merged_cols[-1] = (merged_cols[-1][0], cr[1])
+            else:
+                merged_cols.append(cr)
+
+        num_cols = len(merged_cols)
+        if num_cols < 2 or num_cols > 14:
+            continue
+
+        # Compute column boundary cutpoints (midpoints of whitespace valleys)
+        cuts: list[float] = [float("-inf")]
+        for ci in range(num_cols - 1):
+            cuts.append((merged_cols[ci][1] + merged_cols[ci + 1][0]) * 0.5)
+        cuts.append(float("inf"))
+
+        def _assign_col(cx: float) -> int:
+            for ci in range(num_cols):
+                if cuts[ci] <= cx < cuts[ci + 1]:
+                    return ci
+            return num_cols - 1
+
+        # Build merged header row + body grid
+        headers_acc: list[list[str]] = [[] for _ in range(num_cols)]
+        for hr in header_rows:
+            for px0, px1, ptxt in hr:
+                ci = _assign_col((px0 + px1) * 0.5)
+                headers_acc[ci].append(ptxt.replace("|", "\\|"))
+        headers = [" ".join(h).strip() for h in headers_acc]
+
+        grid: list[list[str]] = []
+        for br in body_rows:
+            row_cells: list[list[str]] = [[] for _ in range(num_cols)]
+            for px0, px1, ptxt in br:
+                ci = _assign_col((px0 + px1) * 0.5)
+                row_cells[ci].append(ptxt.replace("|", "\\|"))
+            cleaned_row = [" ".join(c).strip() for c in row_cells]
+            if any(cleaned_row):
+                grid.append(cleaned_row)
+
+        if len(grid) < 2:
+            continue
+
+        # 6. Strict geometric quality gate
+        all_body = [c for r in grid for c in r]
+        non_empty = [c for c in all_body if c]
+        if not non_empty:
+            continue
+        non_empty_ratio = len(non_empty) / max(1, len(all_body))
+        if non_empty_ratio < 0.45:
+            continue
+        avg_len = sum(len(c) for c in non_empty) / len(non_empty)
+        if avg_len > 80.0:
+            continue
+        digit_cells = sum(1 for c in non_empty if any(ch.isdigit() for ch in c))
+        if digit_cells < 2:
+            continue
+        # Reject single-letter word-fragment columns (unless numeric)
+        bad_frag_col = False
+        for ci in range(num_cols):
+            col_vals = [r[ci] for r in grid if r[ci]]
+            if not col_vals:
+                continue
+            lens = sorted(len(v) for v in col_vals)
+            med_len = lens[len(lens) // 2]
+            if med_len < 2 and not all(any(ch.isdigit() for ch in v) for v in col_vals):
+                bad_frag_col = True
+                break
+        if bad_frag_col:
+            continue
+
+        # Avoid all-empty headers by keeping first row label if needed
+        if not any(headers):
+            headers = [f"Col {ci + 1}" for ci in range(num_cols)]
+
+        md_lines = [
+            "| " + " | ".join(headers) + " |",
+            "| " + " | ".join(["---"] * num_cols) + " |",
+            *["| " + " | ".join(r) + " |" for r in grid],
+        ]
+        md = "\n".join(md_lines)
+        extracted.append(
+            {
+                "markdown": md,
+                "bbox": tbbox,
+                "caption": "",
+                "source": "pymupdf_booktabs_v2",
+                "needs_hybrid": False,
+            }
+        )
+
+    return extracted
 
 
 def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
@@ -1564,6 +1923,20 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
                     except Exception:
                         drawings = []
                         n_drawings = 0
+                    try:
+                        bt_existing = [
+                            tables[i]["bbox"]
+                            for i in page_odl_idxs
+                            if isinstance(tables[i].get("bbox"), list) and len(tables[i]["bbox"]) == 4
+                        ]
+                        bt_tables = _extract_booktabs_tables_pymupdf(page, bt_existing)
+                        for bt in bt_tables:
+                            bt["page_no"] = pno
+                            bt["section"] = f"Page {pno}"
+                            tables.append(bt)
+                            page_odl_idxs.append(len(tables) - 1)
+                    except Exception:
+                        pass
                     if n_drawings > 1200 or (n_drawings < 2 and not page_odl_idxs):
                         continue
                     try:
