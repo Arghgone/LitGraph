@@ -658,11 +658,13 @@ export interface VoiceSubsystemStatus {
   tier?: string;
   model_path?: string | null;
   voices_path?: string | null;
+  cached_tiers?: string[];
   reason?: string;
 }
 
 export interface VoiceStatus {
   offline_only?: boolean;
+  cached_stt_tiers?: string[];
   stt?: VoiceSubsystemStatus;
   tts?: VoiceSubsystemStatus;
   available_ram_gb: number;

@@ -178,6 +178,11 @@ function useLiveVoiceDictation(
         const stopped = await rec.stop();
         durationSec = stopped.durationSec;
         peak = stopped.peak;
+        const prefix = (stopped.committedPrefix || "").trim();
+        let tailText = latestPartialRef.current.trim();
+        if (prefix && tailText.toLowerCase().startsWith(prefix.toLowerCase())) {
+          tailText = tailText.slice(prefix.length).trim();
+        }
         if (stopped.wav.size > 44 && durationSec >= 0.15) {
           try {
             const res = await transcribeAudioOffline(stopped.wav, {
@@ -186,14 +191,14 @@ function useLiveVoiceDictation(
               signal: abortCtrl.signal,
             });
             if (!abortCtrl.signal.aborted && !res?.skipped && res?.text?.trim()) {
-              finalText = res.text.trim();
+              tailText = res.text.trim();
             }
           } catch (err) {
             if (!abortCtrl.signal.aborted) {
               const status = (err as Error & { status?: number })?.status;
               const msg = err instanceof Error ? err.message : String(err);
               console.error("[LitGraph STT final]", msg);
-              if (!finalText) {
+              if (!prefix && !tailText) {
                 if (status === 413) showTransientError("Audio exceeds 25 MB limit — please record a shorter clip.");
                 else if (status === 400) showTransientError("Empty or invalid audio clip — please try again.");
                 else showTransientError(`Offline STT failed: ${msg}`);
@@ -201,6 +206,7 @@ function useLiveVoiceDictation(
             }
           }
         }
+        finalText = prefix ? (tailText ? `${prefix} ${tailText}` : prefix) : tailText;
       }
 
       if (finalText) {
@@ -244,19 +250,27 @@ function useLiveVoiceDictation(
         },
         onError: (msg) => showTransientError(msg),
         partialIntervalMs: 650,
-        onPartialAudio: async (wav, signal) => {
+        maxDurationSec: 60,
+        onMaxDuration: () => {
+          void stop(false);
+        },
+        onPartialAudio: async (wav, signal, meta) => {
           const res = await transcribeAudioOffline(wav, {
             model: sttModelRef.current,
             partial: true,
             signal,
           });
           if (res?.skipped) return;
-          const txt = (res?.text ?? "").trim();
-          if (!signal.aborted && txt) {
+          const tail = (res?.text ?? "").trim();
+          const combined = meta.committedPrefix
+            ? (tail ? `${meta.committedPrefix} ${tail}` : meta.committedPrefix)
+            : tail;
+          if (!signal.aborted && combined) {
             setErrorMsg(null);
-            latestPartialRef.current = txt;
-            setTranscript(txt);
+            latestPartialRef.current = combined;
+            setTranscript(combined);
           }
+          return tail;
         },
       });
       recorderRef.current = handle;
@@ -763,6 +777,18 @@ export function ChatPanel({
     setTtsLoadingId(null);
   }, []);
 
+  // Stop active TTS cleanly whenever the workspace or active thread changes
+  const prevTtsWsRef = useRef(activeWorkspace);
+  const prevTtsThreadRef = useRef(messages[0]?.id ?? "");
+  useEffect(() => {
+    const curThread = messages[0]?.id ?? "";
+    if (prevTtsWsRef.current !== activeWorkspace || (prevTtsThreadRef.current && curThread !== prevTtsThreadRef.current)) {
+      stopSpeaking();
+    }
+    prevTtsWsRef.current = activeWorkspace;
+    prevTtsThreadRef.current = curThread;
+  }, [activeWorkspace, messages, stopSpeaking]);
+
   useEffect(() => () => stopSpeaking(), [stopSpeaking]);
 
   const speakMessage = useCallback(
@@ -1075,7 +1101,8 @@ export function ChatPanel({
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         e.preventDefault();
         e.stopPropagation();
-        if (!voice.listening) {
+        if (!voice.listening && !voice.thinking) {
+          textareaRef.current?.blur();
           voiceBaseRef.current = inputRef.current.trim();
         }
         voice.toggle();

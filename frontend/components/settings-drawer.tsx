@@ -272,21 +272,34 @@ export function SettingsDrawer({
                   </label>
                 )}
 
-                {onChangeSttModel && (
-                  <label className="flex items-center justify-between gap-3 text-xs">
-                    <span className="text-[var(--text-secondary)]">STT Tier</span>
-                    <select
-                      value={sttModel}
-                      onChange={(e) => onChangeSttModel(e.target.value)}
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
-                    >
-                      <option value="auto">Auto (Memory-Aware)</option>
-                      <option value="tiny.en">tiny.en (Fastest)</option>
-                      <option value="base.en">base.en (Balanced)</option>
-                      <option value="small.en">small.en (Best)</option>
-                    </select>
-                  </label>
-                )}
+                {onChangeSttModel && (() => {
+                  const cachedList = voiceStatus?.cached_stt_tiers ?? voiceStatus?.stt?.cached_tiers;
+                  const tierOpts: Array<{ id: string; label: string }> = [
+                    { id: "tiny.en", label: "tiny.en (Fastest)" },
+                    { id: "base.en", label: "base.en (Balanced)" },
+                    { id: "small.en", label: "small.en (Best)" },
+                  ];
+                  return (
+                    <label className="flex items-center justify-between gap-3 text-xs">
+                      <span className="text-[var(--text-secondary)]">STT Tier</span>
+                      <select
+                        value={sttModel}
+                        onChange={(e) => onChangeSttModel(e.target.value)}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+                      >
+                        <option value="auto">Auto (Memory-Aware)</option>
+                        {tierOpts.map((opt) => {
+                          const isCached = !cachedList || cachedList.includes(opt.id);
+                          return (
+                            <option key={opt.id} value={opt.id} disabled={!isCached}>
+                              {opt.label}{isCached ? "" : " (not downloaded)"}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
+                  );
+                })()}
 
                 <label className="flex items-center justify-between gap-3 text-xs">
                   <span className="text-[var(--text-secondary)]">Microphone</span>

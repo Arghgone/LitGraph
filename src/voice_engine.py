@@ -252,6 +252,7 @@ def transcribe_wav_bytes(
     wav_bytes: bytes,
     model_override: str | None = None,
     partial: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Run 100% offline faster-whisper CPU int8 transcription on 16kHz PCM WAV."""
     global _stt_last_used
@@ -324,7 +325,12 @@ def transcribe_wav_bytes(
             no_speech_threshold=0.72,
             temperature=0.0,
         )
-        parts = [seg.text.strip() for seg in segments if keep_segment(seg)]
+        parts: list[str] = []
+        for seg in segments:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            if keep_segment(seg):
+                parts.append(seg.text.strip())
         text = re.sub(r"\s+", " ", " ".join(parts)).strip()
         if len(audio) < 16000 * 1.4 and _HALLUCINATION_RE.match(text):
             text = ""

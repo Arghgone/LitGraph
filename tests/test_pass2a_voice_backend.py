@@ -135,6 +135,41 @@ class TestPass2AVoiceBackend(unittest.TestCase):
                 txt = fp.read_text(encoding="utf-8", errors="ignore")
                 self.assertNotIn("sullAvailExtendedVirtual", txt, f"Typo found in {fp}")
 
+    def test_transcribe_cancel_event_stops_between_segments(self):
+        import io
+        import threading
+        import wave
+        from src import voice_engine
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            t = np.linspace(0.0, 1.0, 16000, endpoint=False)
+            pcm = (np.sin(2 * np.pi * 220 * t) * 12000).astype(np.int16)
+            wf.writeframes(pcm.tobytes())
+        wav_bytes = buf.getvalue()
+
+        cancel_ev = threading.Event()
+        seen: list[str] = []
+
+        def _fake_segments():
+            for idx in range(3):
+                if idx == 1:
+                    cancel_ev.set()
+                seen.append(f"seg{idx}")
+                yield SimpleNamespace(text=f"word{idx}", no_speech_prob=0.01, avg_logprob=-0.1, compression_ratio=1.0)
+
+        fake_model = SimpleNamespace(transcribe=lambda *a, **kw: (_fake_segments(), None))
+        with (
+            mock.patch.object(voice_engine, "trim_speech_edges_silero", return_value=(True, np.ones(16000, dtype=np.float32) * 0.2)),
+            mock.patch.object(voice_engine, "_ensure_stt_loaded", return_value=(fake_model, "base.en")),
+        ):
+            res = voice_engine.transcribe_wav_bytes(wav_bytes, partial=True, cancel_event=cancel_ev)
+        self.assertEqual(res["text"], "word0")
+        self.assertEqual(len(seen), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

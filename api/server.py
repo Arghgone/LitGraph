@@ -2158,6 +2158,7 @@ async def api_voice_warmup(req: VoiceWarmupRequest | None = None) -> dict[str, A
 
 @app.post("/api/voice/transcribe")
 async def api_voice_transcribe(
+    request: Request,
     audio: UploadFile = File(...),
     model: str | None = Form(None),
     partial: bool = Form(False),
@@ -2168,9 +2169,24 @@ async def api_voice_transcribe(
     except ValueError as exc:
         code = 413 if len(data) > MAX_AUDIO_BYTES else 400
         raise HTTPException(status_code=code, detail=str(exc)) from exc
+    cancel_event = threading.Event()
+    watcher_task: asyncio.Task[None] | None = None
     try:
+        if partial:
+            async def _watch_disconnect() -> None:
+                try:
+                    while not cancel_event.is_set():
+                        if await request.is_disconnected():
+                            cancel_event.set()
+                            return
+                        await asyncio.sleep(0.15)
+                except asyncio.CancelledError:
+                    cancel_event.set()
+                    return
+
+            watcher_task = asyncio.create_task(_watch_disconnect())
         async with state.stt_lock:
-            result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
+            result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial, cancel_event)
         return {
             "text": result.get("text", ""),
             "model": result.get("model", ""),
@@ -2179,10 +2195,17 @@ async def api_voice_transcribe(
             "peak": result.get("peak", 0.0),
             "duration_s": result.get("duration_s", 0.0),
         }
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        cancel_event.set()
+        if watcher_task is not None:
+            watcher_task.cancel()
 
 
 @app.post("/api/voice/speak")
