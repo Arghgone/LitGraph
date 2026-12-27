@@ -142,7 +142,7 @@ def _select_score_driven(
     if not pool_sorted:
         return []
     top1 = float(pool_sorted[0].get("rerank_score", 0.0))
-    floor = max(-1.5, top1 - doc_margin)
+    floor = max(-2.0, top1 - doc_margin)
 
     best_per_doc: dict[str, float] = {}
     for r in pool_sorted:
@@ -327,7 +327,8 @@ class LitGraphReranker:
             if self._encoder is not None:
                 return self._encoder
 
-            threads = min(8, max(2, os.cpu_count() or 4))
+            # Physical-core count avoids hyperthread oversubscription on CPU ONNX
+            threads = min(8, max(2, (os.cpu_count() or 4) // 2))
             FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
             try:
                 from fastembed.rerank.cross_encoder import TextCrossEncoder
@@ -346,6 +347,22 @@ class LitGraphReranker:
                             cache_dir=str(FASTEMBED_CACHE_DIR),
                             threads=threads,
                         )
+                # Tune ONNX SessionOptions directly when fastembed exposes an underlying session
+                try:
+                    import onnxruntime as ort
+
+                    sess = getattr(getattr(self._encoder, "model", None), "model", None)
+                    tok = getattr(getattr(self._encoder, "model", None), "tokenizer", None)
+                    if tok is not None and hasattr(tok, "enable_truncation"):
+                        tok.enable_truncation(max_length=320)
+                    if sess is not None and hasattr(sess, "get_session_options"):
+                        opts = sess.get_session_options()
+                        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+                        opts.inter_op_num_threads = 1
+                        opts.intra_op_num_threads = threads
+                except Exception:
+                    pass
                 return self._encoder
             except Exception as exc:
                 self._load_failed = True
@@ -362,11 +379,28 @@ class LitGraphReranker:
         """Eagerly load the cross-encoder model into memory."""
         return self._ensure_loaded() is not None
 
-    def _score_one(self, encoder: Any, query: str, docs: list[str]) -> list[float]:
-        try:
-            return [float(sc) for sc in encoder.rerank(query, docs, batch_size=16)]
-        except TypeError:
-            return [float(sc) for sc in encoder.rerank(query, docs)]
+    def _score_one(self, encoder: Any, query: str, docs: list[str], *, batch_size: int = 8) -> list[float]:
+        """Score docs using length-sorted micro-batches so padding stays minimal, preserving original order."""
+        if not docs:
+            return []
+        if len(docs) <= batch_size:
+            try:
+                return [float(sc) for sc in encoder.rerank(query, docs, batch_size=len(docs))]
+            except TypeError:
+                return [float(sc) for sc in encoder.rerank(query, docs)]
+
+        order = sorted(range(len(docs)), key=lambda i: len(docs[i]))
+        out = [0.0] * len(docs)
+        for start in range(0, len(order), batch_size):
+            idxs = order[start : start + batch_size]
+            sub_docs = [docs[i] for i in idxs]
+            try:
+                sub_scores = [float(sc) for sc in encoder.rerank(query, sub_docs, batch_size=len(sub_docs))]
+            except TypeError:
+                sub_scores = [float(sc) for sc in encoder.rerank(query, sub_docs)]
+            for idx, sc in zip(idxs, sub_scores):
+                out[idx] = sc
+        return out
 
     def rerank(
         self,
@@ -415,7 +449,7 @@ class LitGraphReranker:
             deduped_records.append(r)
 
         scored_queries = valid_queries[:3]
-        scored_records = _cap_per_doc_pool(deduped_records, max_cands=18)
+        scored_records = _cap_per_doc_pool(deduped_records, max_cands=22)
 
         t0 = time.perf_counter()
         joined_q = " ".join(scored_queries)
@@ -432,10 +466,10 @@ class LitGraphReranker:
                 cidxs = rec.get("_clause_idxs") or rec.get("_matched_clauses") or set()
                 if ci in cidxs:
                     picked_for_ci.append(idx)
-                    if len(picked_for_ci) >= 6:
+                    if len(picked_for_ci) >= 4:
                         break
             if not picked_for_ci:
-                picked_for_ci = list(range(min(4, len(scored_records))))
+                picked_for_ci = list(range(min(3, len(scored_records))))
             for idx in picked_for_ci:
                 sparse_pairs.append((ci, idx))
 

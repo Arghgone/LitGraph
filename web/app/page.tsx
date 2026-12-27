@@ -136,7 +136,7 @@ export default function HomePage() {
                 </div>
                 <div className="rounded-lg border border-white/[0.06] bg-black/40 p-3">
                   <div className="text-zinc-500">Storage</div>
-                  <div className="mt-1 text-zinc-100">Neo4j / Local</div>
+                  <div className="mt-1 text-zinc-100">SQLite (Embedded)</div>
                 </div>
               </div>
             </BentoCard>
@@ -200,7 +200,7 @@ export default function HomePage() {
         {/* Footer */}
         <footer className="mt-20 flex flex-col items-center justify-between gap-3 border-t border-white/[0.06] pt-8 text-xs text-zinc-500 sm:flex-row">
           <span>LitGraph · Graph-Based Multi-Hop Research Assistant</span>
-          <span className="font-mono">Offline · OpenDataLoader · Neo4j · llama.cpp</span>
+          <span className="font-mono">Offline · OpenDataLoader · SQLite · llama.cpp</span>
         </footer>
       </div>
     </main>

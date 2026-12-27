@@ -478,23 +478,49 @@ class LitGraphRetriever:
                 _merge(c_hits, ci)
                 clause_pools.append(c_hits[:4])
 
-        # 3. Interleave top 10 from full query + top 4 from each sub-clause (up to 18 unique)
+        # 3. Preserve full top-16 from q0 + reserve >=3 per matched paper when >=2 mentioned + up to 4 new per sub-clause (cap 22)
         ordered: list[dict] = []
         seen_cids: set[str] = set()
-        for src_list in [full_unscoped[:10], *clause_pools]:
-            for rec in src_list:
-                cid = str(rec.get("cid") or "")
-                if cid and cid in merged and cid not in seen_cids:
-                    ordered.append(merged[cid])
-                    seen_cids.add(cid)
-                    if len(ordered) >= 18:
-                        return ordered
+        pool_cap = 22
+
+        def _push(rec: dict) -> bool:
+            cid = str(rec.get("cid") or "")
+            if not cid or cid not in merged or cid in seen_cids or len(ordered) >= pool_cap:
+                return False
+            ordered.append(merged[cid])
+            seen_cids.add(cid)
+            return True
+
+        # Multi-paper reservation when >=2 papers explicitly mentioned
+        if len(mentioned) >= 2:
+            per_paper_reserved: dict[str, int] = {}
+            by_score = sorted(merged.values(), key=lambda r: float(r.get("score") or 0.0), reverse=True)
+            for pid in mentioned:
+                for rec in by_score:
+                    if str(rec.get("paper_id") or "") != pid:
+                        continue
+                    if per_paper_reserved.get(pid, 0) >= 3:
+                        break
+                    if _push(rec):
+                        per_paper_reserved[pid] = per_paper_reserved.get(pid, 0) + 1
+
+        # Always retain full top-16 from unscoped full query (q0)
+        for rec in full_unscoped[:16]:
+            _push(rec)
+
+        # Append up to 4 new candidates per sub-clause
+        for cp in clause_pools:
+            added_ci = 0
+            for rec in cp:
+                if _push(rec):
+                    added_ci += 1
+                    if added_ci >= 4:
+                        break
+
         for cid, rec in sorted(merged.items(), key=lambda kv: float(kv[1].get("score") or 0.0), reverse=True):
-            if cid not in seen_cids:
-                ordered.append(rec)
-                seen_cids.add(cid)
-                if len(ordered) >= 18:
-                    break
+            if len(ordered) >= pool_cap:
+                break
+            _push(rec)
         return ordered
 
     def _retrieve_pool_for_subqueries(
@@ -563,7 +589,9 @@ class LitGraphRetriever:
 
         # Check explicit paper mentions on the RAW user query FIRST so history can never hijack them
         raw_mentioned = extract_mentioned_papers(query, all_papers)
+        t_rw0 = time.perf_counter()
         rewrite_meta = _rewrite_query_with_history(query, history, raw_mentioned=raw_mentioned)
+        rewrite_ms = round((time.perf_counter() - t_rw0) * 1000, 1)
         effective_query = rewrite_meta["standalone_query"]
 
         if raw_mentioned:
@@ -612,7 +640,9 @@ class LitGraphRetriever:
 
         clean_subs = [_strip_paper_names(sq, mentioned) if mentioned else sq for sq in sub_queries_raw]
         t_recall_start = time.perf_counter()
+        t_emb0 = time.perf_counter()
         sub_embs = embed_texts(self.embedder, clean_subs)
+        embed_ms = round((time.perf_counter() - t_emb0) * 1000, 1)
         q_emb = sub_embs[0]
         raw_candidates: list[dict] = []
         recall_ms = 0.0
@@ -911,6 +941,7 @@ class LitGraphRetriever:
                 else None
             ),
         }
+        sqlite_ms = round(max(0.0, recall_ms - embed_ms), 1)
         return {
             "query": query,
             "standalone_query": effective_query,
@@ -920,6 +951,12 @@ class LitGraphRetriever:
             "sub_queries": clean_subs,
             "low_confidence": low_confidence,
             "records": records,
+            "stage_ms": {
+                "rewrite_ms": rewrite_ms,
+                "embed_ms": embed_ms,
+                "sqlite_ms": sqlite_ms,
+                "rerank_ms": round(rerank_ms, 1),
+            },
             "telemetry": telemetry_events,
         }
 

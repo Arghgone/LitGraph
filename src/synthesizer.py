@@ -270,6 +270,80 @@ def format_tables_for_llm(raw_table_md: str, *, table_cap: int, query: str = "")
     return _truncate_rows(raw_table_md.strip(), table_cap, query=query)
 
 
+_PREMISE_QUERY_RE = re.compile(
+    r"\b(?:why\s+(?:did|does|was|were|has|have)|explain\s+why|how\s+did\b.{0,80}\bconclude|didn't|did\s+not\b.{0,60}\bconclude)\b",
+    re.I,
+)
+_PREMISE_INSTRUCTION = (
+    "\n\n[BEFORE ANSWERING] Output a single line `<premise_check>VERIFIED</premise_check>` or "
+    "`<premise_check>FALSE PREMISE: ...</premise_check>` comparing the question's claimed paper/entity/numbers "
+    "against [E#]. Then write your answer; if FALSE PREMISE, refute it in sentence 1 without repeating the false claim as fact."
+)
+
+
+def _has_embedded_premise(query: str) -> bool:
+    """Pure syntactic detector for questions carrying an embedded causal/factual premise."""
+    return bool(_PREMISE_QUERY_RE.search(query or ""))
+
+
+class _PremiseCheckStripper:
+    """Streaming stripper removing `<premise_check>...</premise_check>` with a 400-char safety cap."""
+
+    def __init__(self, max_buf: int = 400) -> None:
+        self._buf = ""
+        self._decided = False
+        self._in_tag = False
+        self._max_buf = max_buf
+        self._open = "<premise_check>"
+        self._close = "</premise_check>"
+
+    def feed(self, piece: str) -> str:
+        if not piece:
+            return ""
+        if self._decided and not self._in_tag:
+            return piece
+        self._buf += piece
+        if not self._in_tag:
+            stripped = self._buf.lstrip()
+            if not stripped:
+                return ""
+            if stripped.startswith(self._open):
+                self._in_tag = True
+                self._buf = stripped[len(self._open):]
+            elif self._open.startswith(stripped) and len(stripped) < len(self._open):
+                return ""
+            else:
+                self._decided = True
+                out = self._buf
+                self._buf = ""
+                return out
+        if self._in_tag:
+            end_idx = self._buf.find(self._close)
+            if end_idx != -1:
+                remainder = self._buf[end_idx + len(self._close):].lstrip("\r\n ")
+                self._buf = ""
+                self._in_tag = False
+                self._decided = True
+                return remainder
+            if len(self._buf) > self._max_buf:
+                out = self._buf
+                self._buf = ""
+                self._in_tag = False
+                self._decided = True
+                return out
+            return ""
+        return ""
+
+    def flush(self) -> str:
+        if not self._buf:
+            return ""
+        out = "" if self._in_tag else self._buf
+        self._buf = ""
+        self._decided = True
+        self._in_tag = False
+        return out
+
+
 def _strip_think_stream(chunks, stats: dict | None = None):
     buf = ""
     in_think = False
@@ -480,7 +554,18 @@ class LitGraphSynthesizer:
                     tbl = format_tables_for_llm(raw_tbl, table_cap=max(800, local_tbl_cap), query=query)
                     parts.append(f"[Table | Source: {pid}, Page {pno}]:\n{tbl}")
             else:
-                chunk_body = _build_chunk_body(r, pad_chars=140)
+                parent_id = r.get("parent_id")
+                parent_key = (
+                    f"{pid}:p:{parent_id}"
+                    if parent_id is not None and parent_id != ""
+                    else f"{pid}:{pno}:{str(r.get('section') or '')}"
+                )
+                if parent_key in seen_parents:
+                    # Emit exact child text verbatim without repeating sibling parent padding
+                    chunk_body = (r.get("text") or "").strip()
+                else:
+                    seen_parents.add(parent_key)
+                    chunk_body = _build_chunk_body(r, pad_chars=140)
                 parts.append(chunk_body)
             if r.get("figure_captions"):
                 caps = "; ".join(r["figure_captions"][:2])
@@ -673,7 +758,8 @@ class LitGraphSynthesizer:
                     elif role == "assistant" and ev_map:
                         content, _ = rewrite_evidence_ids(content, ev_map)
                     messages.append({"role": role, "content": content[:2200]})
-            messages.append({"role": "user", "content": f"CONTEXT:\n{ctx_text}\n\nQUESTION:\n{query}"})
+            premise_suffix = _PREMISE_INSTRUCTION if _has_embedded_premise(query) else ""
+            messages.append({"role": "user", "content": f"CONTEXT:\n{ctx_text}\n\nQUESTION:\n{query}{premise_suffix}"})
         self.last_prompt_meta = fit_meta
         payload = {
             "model": get_active_model_id(),
@@ -682,8 +768,11 @@ class LitGraphSynthesizer:
             "top_p": 0.9,
             "max_tokens": 1400,
             "repeat_penalty": 1.0,
+            "cache_prompt": True,
             "stream": True,
         }
+
+        stripper = _PremiseCheckStripper()
 
         async def _iter_with(ac: httpx.AsyncClient):
             async with ac.stream(
@@ -714,7 +803,12 @@ class LitGraphSynthesizer:
                     delta = choices[0].get("delta") or {}
                     piece = delta.get("content")
                     if piece:
-                        yield piece
+                        clean_piece = stripper.feed(piece)
+                        if clean_piece:
+                            yield clean_piece
+                tail = stripper.flush()
+                if tail:
+                    yield tail
 
         if client is not None:
             async for piece in _iter_with(client):
@@ -827,7 +921,7 @@ class LitGraphSynthesizer:
                     temperature=temperature,
                     top_p=0.9,
                     max_tokens=1400,
-                    extra_body={"repeat_penalty": 1.0},
+                    extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
                     stream=True,
                 )
             except Exception as first_exc:
@@ -848,7 +942,7 @@ class LitGraphSynthesizer:
                         temperature=temperature,
                         top_p=0.9,
                         max_tokens=1400,
-                        extra_body={"repeat_penalty": 1.0},
+                        extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
                         stream=True,
                     )
                 else:

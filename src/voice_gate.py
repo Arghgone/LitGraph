@@ -191,7 +191,13 @@ def trim_speech_edges_silero(
     if probs is None:
         probs = _energy_speech_probs(arr, window=window)
 
-    hits = np.where(probs >= float(threshold))[0]
+    # Require >= 2 consecutive 32ms windows (>= 64ms) to reject isolated transient key-click impulses
+    above = probs >= float(threshold)
+    if len(above) >= 2:
+        consec = np.where(above[:-1] & above[1:])[0]
+        hits = np.array([int(consec[0]), int(consec[-1]) + 1], dtype=np.int64) if consec.size > 0 else np.array([], dtype=np.int64)
+    else:
+        hits = np.where(above)[0]
     if hits.size == 0:
         return False, np.array([], dtype=np.float32)
 
