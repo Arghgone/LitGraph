@@ -132,7 +132,7 @@ def _parse_int(val: str | None, default: int) -> int:
 
 
 def _discover_gguf(profile: str) -> Path | None:
-    """Pick an explicit GGUF from .env, or auto-select from models/."""
+    """Pick an explicit GGUF from .env, pinned filename, or VRAM-safe auto-selection from models/."""
     explicit = os.getenv("LLM_MODEL_PATH", "").strip()
     if explicit:
         p = Path(explicit)
@@ -143,12 +143,23 @@ def _discover_gguf(profile: str) -> Path | None:
     if not MODELS_DIR.exists():
         return None
 
+    pinned_name = os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip()
+    if pinned_name:
+        pinned_path = MODELS_DIR / pinned_name
+        if pinned_path.exists():
+            return pinned_path
+
     ggufs = sorted(MODELS_DIR.glob("*.gguf"), key=lambda p: p.stat().st_size)
     if not ggufs:
         return None
-    # GPU profile prefers the largest local model (e.g. Qwen 2.5-7B);
-    # CPU profile prefers the smallest local model (e.g. Qwen3.5-0.8B / Qwen3-1.7B).
-    return ggufs[-1] if profile == "gpu" else ggufs[0]
+    if profile == "gpu":
+        qwen_matches = [p for p in ggufs if "qwen2.5-7b" in p.name.lower()]
+        if qwen_matches:
+            return qwen_matches[0]
+        vram_safe = [p for p in ggufs if p.stat().st_size <= int(5.5 * (1024 ** 3))]
+        return vram_safe[-1] if vram_safe else ggufs[0]
+    ram_safe = [p for p in ggufs if p.stat().st_size <= int(4.8 * (1024 ** 3))]
+    return ram_safe[0] if ram_safe else ggufs[0]
 
 
 def _discover_llama_server() -> Path | None:
@@ -183,6 +194,7 @@ class Settings:
     # Local LLM (llama-server)
     llama_server_bin: Path | None
     llm_model_path: Path | None
+    llm_model_filename: str
     llm_host: str
     llm_port: int
     llm_base_url: str
@@ -259,6 +271,7 @@ def get_settings() -> Settings:
         hybrid_warm_idle_s=max(30, _parse_int(os.getenv("HYBRID_WARM_IDLE_S"), 180)),
         llama_server_bin=_discover_llama_server(),
         llm_model_path=model_path,
+        llm_model_filename=os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip(),
         llm_host=host,
         llm_port=port,
         llm_base_url=base_url,

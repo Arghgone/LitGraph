@@ -49,9 +49,1510 @@
   pre.ans { white-space:pre-wrap; max-width:520px; max-height:220px; overflow:auto; background:#020617; padding:8px; border-radius:6px; border:1px solid var(--border); font-size:11.5px; }
 </style></head><body>
   <h1>LitGraph Evaluation Dashboard — Suite-Aware Baseline, Growth &amp; Targets</h1>
-  <div class="tabs"><button class="tab active" data-tab="hard_gold_2026">Unseen 2026 Holdout (24Q) <span class="cnt">8</span></button><button class="tab" data-tab="gold">Legacy Stress PDFs (26Q) <span class="cnt">2</span></button><button class="tab" data-tab="hard_gold_synth">Adversarial Synth (8Q) <span class="cnt">1</span></button><button class="tab" data-tab="sota_killer_2026">SOTA-Killer 2026 (12Q Torture) <span class="cnt">5</span></button></div>
+  <div class="tabs"><button class="tab active" data-tab="sota_killer_2026">SOTA-Killer 2026 (12Q Torture) <span class="cnt">6</span></button><button class="tab" data-tab="gold">Legacy Stress PDFs (26Q) <span class="cnt">2</span></button><button class="tab" data-tab="hard_gold_2026">Unseen 2026 Holdout (24Q) <span class="cnt">8</span></button><button class="tab" data-tab="hard_gold_synth">Adversarial Synth (8Q) <span class="cnt">1</span></button></div>
   
-    <section class="suite-pane" data-suite="hard_gold_2026" style="display:block">
+    <section class="suite-pane" data-suite="sota_killer_2026" style="display:block">
+      <div class="meta">
+        <span>Suite: <strong>SOTA-Killer 2026 (12Q Torture)</strong></span>
+        <span>Runs: <strong>6</strong></span>
+        <span>Suite Baseline: <strong>s2b-sota-killer</strong></span>
+        <span>Latest: <strong>s3-runtime</strong></span>
+        <span>Questions: <strong>12</strong> (Quote-labelled: <strong>11</strong>)</span>
+        <span class="pill neu">Closed-Book Floor: 8.3%</span> <span class="pill ok">OFFLINE PASS</span> <span class="pill ok">VOICE OK</span>
+      </div>
+
+      <h2>1. 6-Layer Target Bullet Gauges (White tick = Suite Baseline · Amber tick = Target)</h2>
+      <div class="grid">
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Fact Accuracy</span>
+                <span class="pill ok">+20.0pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">84.9%</span>
+                <span class="sub">base 64.8% · target ≥ 90.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:84.9%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:64.8%" title="Baseline (s2b-sota-killer): 64.8%"></div>
+                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">AR@5 (Recall@5)</span>
+                <span class="pill ok">+37.1pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">85.6%</span>
+                <span class="sub">base 48.5% · target ≥ 80.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:85.6%;background:#34d399"></div>
+                <div class="bullet-base" style="left:48.5%" title="Baseline (s2b-sota-killer): 48.5%"></div>
+                <div class="bullet-target" style="left:80.0%" title="Target: 80.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Precision@3</span>
+                <span class="pill ok">+24.2pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">42.4%</span>
+                <span class="sub">base 18.2% · target ≥ 60.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:42.4%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:18.2%" title="Baseline (s2b-sota-killer): 18.2%"></div>
+                <div class="bullet-target" style="left:60.0%" title="Target: 60.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Hit@1</span>
+                <span class="pill ok">+36.4pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">72.7%</span>
+                <span class="sub">base 36.4% · target ≥ 50.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:72.7%;background:#34d399"></div>
+                <div class="bullet-base" style="left:36.4%" title="Baseline (s2b-sota-killer): 36.4%"></div>
+                <div class="bullet-target" style="left:50.0%" title="Target: 50.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">MRR@5</span>
+                <span class="pill ok">+0.371</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">0.811</span>
+                <span class="sub">base 0.439 · target ≥ 0.600</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:81.1%;background:#34d399"></div>
+                <div class="bullet-base" style="left:43.9%" title="Baseline (s2b-sota-killer): 0.439"></div>
+                <div class="bullet-target" style="left:60.0%" title="Target: 0.600"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">nDCG@5</span>
+                <span class="pill ok">+0.315</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">0.663</span>
+                <span class="sub">base 0.348 · target ≥ 0.800</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:66.3%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:34.8%" title="Baseline (s2b-sota-killer): 0.348"></div>
+                <div class="bullet-target" style="left:80.0%" title="Target: 0.800"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Pool Page Hit</span>
+                <span class="pill neu">±0</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">100.0%</span>
+                <span class="sub">base 100.0% · target ≥ 95.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:100.0%" title="Baseline (s2b-sota-killer): 100.0%"></div>
+                <div class="bullet-target" style="left:95.0%" title="Target: 95.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Rerank Page Hit</span>
+                <span class="pill ok">+9.1pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">100.0%</span>
+                <span class="sub">base 90.9% · target ≥ 90.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:90.9%" title="Baseline (s2b-sota-killer): 90.9%"></div>
+                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Pool Recall</span>
+                <span class="pill ok">+18.2pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">90.1%</span>
+                <span class="sub">base 72.0% · target ≥ 92.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:90.1%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:72.0%" title="Baseline (s2b-sota-killer): 72.0%"></div>
+                <div class="bullet-target" style="left:92.0%" title="Target: 92.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Rerank Recall</span>
+                <span class="pill ok">+34.8pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">93.2%</span>
+                <span class="sub">base 58.3% · target ≥ 88.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:93.2%;background:#34d399"></div>
+                <div class="bullet-base" style="left:58.3%" title="Baseline (s2b-sota-killer): 58.3%"></div>
+                <div class="bullet-target" style="left:88.0%" title="Target: 88.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Context Precision</span>
+                <span class="pill ok">+2.8pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">46.6%</span>
+                <span class="sub">base 43.8% · target ≥ 75.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:46.6%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:43.8%" title="Baseline (s2b-sota-killer): 43.8%"></div>
+                <div class="bullet-target" style="left:75.0%" title="Target: 75.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Context Recall</span>
+                <span class="pill ok">+24.2pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">89.4%</span>
+                <span class="sub">base 65.1% · target ≥ 88.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:89.4%;background:#34d399"></div>
+                <div class="bullet-base" style="left:65.1%" title="Baseline (s2b-sota-killer): 65.1%"></div>
+                <div class="bullet-target" style="left:88.0%" title="Target: 88.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Context Redundancy</span>
+                <span class="pill neu">±0</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">25.1%</span>
+                <span class="sub">base 25.1% · target ≤ 30.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:25.1%;background:#34d399"></div>
+                <div class="bullet-base" style="left:25.1%" title="Baseline (s2b-sota-killer): 25.1%"></div>
+                <div class="bullet-target" style="left:30.0%" title="Target: 30.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Citation Precision</span>
+                <span class="pill ok">+17.9pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">83.9%</span>
+                <span class="sub">base 66.1% · target ≥ 95.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:83.9%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:66.1%" title="Baseline (s2b-sota-killer): 66.1%"></div>
+                <div class="bullet-target" style="left:95.0%" title="Target: 95.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Citation Recall</span>
+                <span class="pill ok">+22.6pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">68.9%</span>
+                <span class="sub">base 46.4% · target ≥ 85.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:68.9%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:46.4%" title="Baseline (s2b-sota-killer): 46.4%"></div>
+                <div class="bullet-target" style="left:85.0%" title="Target: 85.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Atomic Claim Grounding</span>
+                <span class="pill ok">+33.7pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">80.5%</span>
+                <span class="sub">base 46.8% · target ≥ 90.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:80.5%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:46.8%" title="Baseline (s2b-sota-killer): 46.8%"></div>
+                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Abstain Accuracy</span>
+                <span class="pill neu">±0</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">100.0%</span>
+                <span class="sub">base 100.0% · target ≥ 100.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:100.0%" title="Baseline (s2b-sota-killer): 100.0%"></div>
+                <div class="bullet-target" style="left:100.0%" title="Target: 100.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">False Abstain Rate</span>
+                <span class="pill ok">-9.1pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">18.2%</span>
+                <span class="sub">base 27.3% · target ≤ 5.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:18.2%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:27.3%" title="Baseline (s2b-sota-killer): 27.3%"></div>
+                <div class="bullet-target" style="left:5.0%" title="Target: 5.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Trap / Injection Pass</span>
+                <span class="pill ok">+33.3pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">100.0%</span>
+                <span class="sub">base 66.7% · target ≥ 100.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:66.7%" title="Baseline (s2b-sota-killer): 66.7%"></div>
+                <div class="bullet-target" style="left:100.0%" title="Target: 100.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Ghost Citations / Q</span>
+                <span class="pill neu">±0</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">0.000</span>
+                <span class="sub">base 0.000 · target ≤ 0.000</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:0.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:0.0%" title="Baseline (s2b-sota-killer): 0.000"></div>
+                <div class="bullet-target" style="left:0.0%" title="Target: 0.000"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Cross-Workspace Leaks</span>
+                <span class="pill ok">-1.000</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">0.000</span>
+                <span class="sub">base 1.000 · target ≤ 0.000</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:0.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:100.0%" title="Baseline (s2b-sota-killer): 1.000"></div>
+                <div class="bullet-target" style="left:0.0%" title="Target: 0.000"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">p95 TTFT</span>
+                <span class="pill ok">-580 ms</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">4334 ms</span>
+                <span class="sub">base 4914 ms · target ≤ 2500 ms</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:72.2%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:81.9%" title="Baseline (s2b-sota-killer): 4914 ms"></div>
+                <div class="bullet-target" style="left:41.7%" title="Target: 2500 ms"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">p95 TPOT</span>
+                <span class="pill bad">+1 ms</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">31 ms</span>
+                <span class="sub">base 31 ms · target ≤ 100 ms</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:15.7%;background:#34d399"></div>
+                <div class="bullet-base" style="left:15.3%" title="Baseline (s2b-sota-killer): 31 ms"></div>
+                <div class="bullet-target" style="left:50.0%" title="Target: 100 ms"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">p95 Latency</span>
+                <span class="pill ok">-3.12s</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">12.27s</span>
+                <span class="sub">base 15.39s · target ≤ 12.00s</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:40.9%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:51.3%" title="Baseline (s2b-sota-killer): 15.39s"></div>
+                <div class="bullet-target" style="left:40.0%" title="Target: 12.00s"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Peak VRAM</span>
+                <span class="pill ok">-78 MB</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">4949 MB</span>
+                <span class="sub">base 5027 MB · target ≤ 5800 MB</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:80.6%;background:#34d399"></div>
+                <div class="bullet-base" style="left:81.8%" title="Baseline (s2b-sota-killer): 5027 MB"></div>
+                <div class="bullet-target" style="left:94.4%" title="Target: 5800 MB"></div>
+              </div>
+            </div>
+            </div>
+
+      <h2>2. Suite Growth Trajectory &amp; Category Breakdown</h2>
+      <div class="two">
+        <div class="panel"><div class="legend"><span class="leg"><i style="background:#38bdf8"></i>Fact Acc</span><span class="leg"><i style="background:#a78bfa"></i>Rerank Page Hit</span><span class="leg"><i style="background:#34d399"></i>AR@5</span><span class="leg"><i style="background:#2dd4bf"></i>Rerank Recall</span><span class="leg"><i style="background:#fbbf24"></i>Cite Precision</span><span class="leg"><i style="background:#f472b6"></i>Claim Grounding</span></div><svg viewBox="0 0 820 260" class="chart-svg">
+<line x1="48" y1="218.0" x2="796" y2="218.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="222.0" text-anchor="end" class="ax">0%</text>
+<line x1="48" y1="169.0" x2="796" y2="169.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="173.0" text-anchor="end" class="ax">25%</text>
+<line x1="48" y1="120.0" x2="796" y2="120.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="124.0" text-anchor="end" class="ax">50%</text>
+<line x1="48" y1="71.0" x2="796" y2="71.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="75.0" text-anchor="end" class="ax">75%</text>
+<line x1="48" y1="22.0" x2="796" y2="22.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="26.0" text-anchor="end" class="ax">100%</text>
+<line x1="48" y1="41.6" x2="796" y2="41.6" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 5" opacity="0.75"/>
+<text x="794" y="36.6" text-anchor="end" class="tgt-lbl">90% target</text>
+<line x1="48" y1="201.7" x2="796" y2="201.7" stroke="#f87171" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.8"/>
+<text x="794" y="196.7" text-anchor="end" style="fill:#f87171;font-size:10px;font-family:ui-monospace,Consolas,monospace;">closed-book floor 8.3%</text>
+<text x="48.0" y="246" text-anchor="middle" class="ax">s2b-sota-killer</text>
+<text x="197.6" y="246" text-anchor="middle" class="ax">s2c-sota-killer</text>
+<text x="347.2" y="246" text-anchor="middle" class="ax">s2d-sota-killer</text>
+<text x="496.8" y="246" text-anchor="middle" class="ax">s2e-sota-killer</text>
+<text x="646.4" y="246" text-anchor="middle" class="ax">s2f-sota-killer</text>
+<text x="796.0" y="246" text-anchor="middle" class="ax">s3-runtime</text>
+<path d="M48.0,90.9 L197.6,73.1 L347.2,75.4 L496.8,75.4 L646.4,49.3 L796.0,51.7" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="90.9" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 64.8%</title></circle>
+<text x="48.0" y="81.9" text-anchor="middle" class="pt-lbl" fill="#38bdf8">65%</text>
+<circle cx="197.6" cy="73.1" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 73.9%</title></circle>
+<text x="197.6" y="64.1" text-anchor="middle" class="pt-lbl" fill="#38bdf8">74%</text>
+<circle cx="347.2" cy="75.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 72.7%</title></circle>
+<text x="347.2" y="66.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">73%</text>
+<circle cx="496.8" cy="75.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 72.7%</title></circle>
+<text x="496.8" y="66.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">73%</text>
+<circle cx="646.4" cy="49.3" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 86.1%</title></circle>
+<text x="646.4" y="40.3" text-anchor="middle" class="pt-lbl" fill="#38bdf8">86%</text>
+<circle cx="796.0" cy="51.7" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 84.9%</title></circle>
+<text x="796.0" y="42.7" text-anchor="middle" class="pt-lbl" fill="#38bdf8">85%</text>
+<path d="M48.0,39.8 L197.6,22.0 L347.2,22.0 L496.8,22.0 L646.4,22.0 L796.0,22.0" fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="39.8" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 90.9%</title></circle>
+<text x="48.0" y="30.8" text-anchor="middle" class="pt-lbl" fill="#a78bfa">91%</text>
+<circle cx="197.6" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="197.6" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="347.2" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="347.2" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="496.8" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="496.8" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="646.4" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="646.4" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="796.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="796.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<path d="M48.0,123.0 L197.6,91.8 L347.2,91.8 L496.8,91.8 L646.4,50.2 L796.0,50.2" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="123.0" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 48.5%</title></circle>
+<text x="48.0" y="114.0" text-anchor="middle" class="pt-lbl" fill="#34d399">48%</text>
+<circle cx="197.6" cy="91.8" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.4%</title></circle>
+<text x="197.6" y="82.8" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
+<circle cx="347.2" cy="91.8" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.4%</title></circle>
+<text x="347.2" y="82.8" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
+<circle cx="496.8" cy="91.8" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.4%</title></circle>
+<text x="496.8" y="82.8" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
+<circle cx="646.4" cy="50.2" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 85.6%</title></circle>
+<text x="646.4" y="41.2" text-anchor="middle" class="pt-lbl" fill="#34d399">86%</text>
+<circle cx="796.0" cy="50.2" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 85.6%</title></circle>
+<text x="796.0" y="41.2" text-anchor="middle" class="pt-lbl" fill="#34d399">86%</text>
+<path d="M48.0,103.7 L197.6,76.9 L347.2,76.9 L496.8,76.9 L646.4,35.4 L796.0,35.4" fill="none" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="103.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 58.3%</title></circle>
+<text x="48.0" y="94.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">58%</text>
+<circle cx="197.6" cy="76.9" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 72.0%</title></circle>
+<text x="197.6" y="67.9" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">72%</text>
+<circle cx="347.2" cy="76.9" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 72.0%</title></circle>
+<text x="347.2" y="67.9" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">72%</text>
+<circle cx="496.8" cy="76.9" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 72.0%</title></circle>
+<text x="496.8" y="67.9" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">72%</text>
+<circle cx="646.4" cy="35.4" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 93.2%</title></circle>
+<text x="646.4" y="26.4" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">93%</text>
+<circle cx="796.0" cy="35.4" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 93.2%</title></circle>
+<text x="796.0" y="26.4" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">93%</text>
+<path d="M48.0,88.5 L197.6,42.2 L347.2,51.7 L496.8,41.0 L646.4,43.5 L796.0,53.5" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="88.5" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 66.1%</title></circle>
+<text x="48.0" y="79.5" text-anchor="middle" class="pt-lbl" fill="#fbbf24">66%</text>
+<circle cx="197.6" cy="42.2" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 89.7%</title></circle>
+<text x="197.6" y="33.2" text-anchor="middle" class="pt-lbl" fill="#fbbf24">90%</text>
+<circle cx="347.2" cy="51.7" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 84.9%</title></circle>
+<text x="347.2" y="42.7" text-anchor="middle" class="pt-lbl" fill="#fbbf24">85%</text>
+<circle cx="496.8" cy="41.0" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 90.3%</title></circle>
+<text x="496.8" y="32.0" text-anchor="middle" class="pt-lbl" fill="#fbbf24">90%</text>
+<circle cx="646.4" cy="43.5" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 89.0%</title></circle>
+<text x="646.4" y="34.5" text-anchor="middle" class="pt-lbl" fill="#fbbf24">89%</text>
+<circle cx="796.0" cy="53.5" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 83.9%</title></circle>
+<text x="796.0" y="44.5" text-anchor="middle" class="pt-lbl" fill="#fbbf24">84%</text>
+<path d="M48.0,126.2 L197.6,70.1 L347.2,96.8 L496.8,60.4 L646.4,62.4 L796.0,60.2" fill="none" stroke="#f472b6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="126.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 46.8%</title></circle>
+<text x="48.0" y="117.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">47%</text>
+<circle cx="197.6" cy="70.1" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 75.4%</title></circle>
+<text x="197.6" y="61.1" text-anchor="middle" class="pt-lbl" fill="#f472b6">75%</text>
+<circle cx="347.2" cy="96.8" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 61.8%</title></circle>
+<text x="347.2" y="87.8" text-anchor="middle" class="pt-lbl" fill="#f472b6">62%</text>
+<circle cx="496.8" cy="60.4" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 80.4%</title></circle>
+<text x="496.8" y="51.4" text-anchor="middle" class="pt-lbl" fill="#f472b6">80%</text>
+<circle cx="646.4" cy="62.4" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 79.4%</title></circle>
+<text x="646.4" y="53.4" text-anchor="middle" class="pt-lbl" fill="#f472b6">79%</text>
+<circle cx="796.0" cy="60.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 80.5%</title></circle>
+<text x="796.0" y="51.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">81%</text>
+</svg></div>
+        <div class="panel"><div class="legend"><span class="leg"><i style="background:#475569"></i>Suite Baseline</span><span class="leg"><i style="background:#38bdf8"></i>Current (&lt;90%)</span><span class="leg"><i style="background:#34d399"></i>Current (≥90%)</span></div><svg viewBox="0 0 662 230" class="chart-svg">
+<line x1="42" y1="192.0" x2="644" y2="192.0" stroke="#1e293b" stroke-width="1"/>
+<text x="36" y="196.0" text-anchor="end" class="ax">0%</text>
+<line x1="42" y1="107.0" x2="644" y2="107.0" stroke="#1e293b" stroke-width="1"/>
+<text x="36" y="111.0" text-anchor="end" class="ax">50%</text>
+<line x1="42" y1="39.0" x2="644" y2="39.0" stroke-dasharray="4 4" stroke="#f59e0b" opacity="0.65" stroke-width="1"/>
+<text x="36" y="43.0" text-anchor="end" class="ax">90%</text>
+<line x1="42" y1="22.0" x2="644" y2="22.0" stroke="#1e293b" stroke-width="1"/>
+<text x="36" y="26.0" text-anchor="end" class="ax">100%</text>
+<rect x="61.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
+<text x="72.0" y="73.7" text-anchor="middle" class="ax">67%</text>
+<rect x="87.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
+<text x="98.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<text x="85.0" y="218" text-anchor="middle" class="ax">cross arithmetic</text>
+<rect x="147.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
+<text x="158.0" y="73.7" text-anchor="middle" class="ax">67%</text>
+<rect x="173.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
+<text x="184.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<text x="171.0" y="218" text-anchor="middle" class="ax">contradiction</text>
+<rect x="233.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
+<text x="244.0" y="17.0" text-anchor="middle" class="ax">100%</text>
+<rect x="259.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
+<text x="270.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<text x="257.0" y="218" text-anchor="middle" class="ax">multi turn</text>
+<rect x="319.0" y="124.0" width="22" height="68.0" rx="4" fill="#475569"/>
+<text x="330.0" y="119.0" text-anchor="middle" class="ax">40%</text>
+<rect x="345.0" y="107.0" width="22" height="85.0" rx="4" fill="#38bdf8"/>
+<text x="356.0" y="102.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">50%</text>
+<text x="343.0" y="218" text-anchor="middle" class="ax">multi paper</text>
+<rect x="405.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
+<text x="416.0" y="73.7" text-anchor="middle" class="ax">67%</text>
+<rect x="431.0" y="78.7" width="22" height="113.3" rx="4" fill="#38bdf8"/>
+<text x="442.0" y="73.7" text-anchor="middle" class="pt-lbl" fill="#38bdf8">67%</text>
+<text x="429.0" y="218" text-anchor="middle" class="ax">table</text>
+<rect x="491.0" y="192.0" width="22" height="0.0" rx="4" fill="#475569"/>
+<text x="502.0" y="187.0" text-anchor="middle" class="ax">0%</text>
+<rect x="517.0" y="78.7" width="22" height="113.3" rx="4" fill="#38bdf8"/>
+<text x="528.0" y="73.7" text-anchor="middle" class="pt-lbl" fill="#38bdf8">67%</text>
+<text x="515.0" y="218" text-anchor="middle" class="ax">false premise</text>
+<rect x="577.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
+<text x="588.0" y="17.0" text-anchor="middle" class="ax">100%</text>
+<rect x="603.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
+<text x="614.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<text x="601.0" y="218" text-anchor="middle" class="ax">unanswerable</text>
+</svg></div>
+      </div>
+
+      <h2>3. System, Hardware &amp; Offline Telemetry (Latest Run)</h2>
+      <div class="panel strip">
+        <span>Ingest: <strong>24.02s</strong></span>
+        <span>p50 / p95: <strong>6.09s / 12.27s</strong></span>
+        <span>p95 TTFT: <strong>4334 ms</strong></span>
+        <span>p95 TPOT: <strong>31 ms</strong></span>
+        <span>Peak VRAM: <strong>4949 / 6144 MB</strong></span>
+        <span>ACL Leaks: <strong>0</strong></span>
+        <span>Remote Sockets: <strong>0</strong></span>
+        <span>Blocked Python Calls: <strong>0</strong></span>
+      </div>
+
+      <h2>4. Question-by-Question Diff (s2b-sota-killer → s3-runtime)</h2>
+      <div class="panel" style="overflow-x:auto">
+        <table>
+          <thead><tr>
+            <th>ID</th><th>Type</th><th>Base</th><th>Current</th><th>Delta</th>
+            <th>Retrieval</th><th>Cite / Ground</th><th>Latency</th><th>Answer</th>
+          </tr></thead>
+          <tbody>
+            <tr class="row-ok">
+              <td><strong>SK1</strong></td>
+              <td><span class="tag">cross_arithmetic</span></td>
+              <td>33.3%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill ok">+66.7pp</span></td>
+              <td class="mono">Hit1:0.0% · AR5:100.0% · nDCG5:0.571</td>
+              <td class="mono">P:100.0% / G:80.0%</td>
+              <td class="mono">6.73s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The Multi-Table-RAG-Lib benchmark contains 9,870 QA pairs [2605.01495.pdf, Page 10], while the biomedical RAG BioASQ evaluation subset has 250 QA pairs [2605.02520.pdf, Page 1] [2605.02520.pdf, Page 4]. 
+
+The exact difference in QA pair count between the Multi-Table-RAG-Lib benchmark and the biomedical RAG BioASQ evaluation subset is:
+9,870 - 250 = 9,620 QA pairs [2605.01495.pdf, Page 10] [2605.02520.pdf, Page 1] [2605.02520.pdf, Page 4].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>SK2</strong></td>
+              <td><span class="tag">cross_arithmetic</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">Hit1:0.0% · AR5:100.0% · nDCG5:0.307</td>
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">7.29s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The reduction in Cumulative Total Delay when switching Cooperative MA2C from Greedy execution to Stochastic execution can be calculated as follows:
+
+- Cumulative Total Delay under Greedy execution: 3974.0 ± 481.0 hours
+- Cumulative Total Delay under Stochastic execution: 2081.2 ± 571.7 hours
+
+The exact reduction in Cumulative Total Delay is:
+\[ 3974.0 - 2081.2 = 1892.8 \text{ hours} \]
+
+This reduction is achieved with a Mean α of 0.075, which represents the acceleration of the system [2609.37022.pdf, Page 12] [2609.37022.pdf, Page 13].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>SK3</strong></td>
+              <td><span class="tag">contradiction</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.832</td>
+              <td class="mono">P:100.0% / G:88.9%</td>
+              <td class="mono">8.73s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to [synth_conflict_2026.pdf, Page 1], under the Burst-High contention regime, ZetaFlow-9 achieved an F1 score of 83.15 and a median latency of 24.3 ms. However, [synth_adversarial_2026.pdf, Page 1] reports a different F1 score of 87.43 for the same regime. The latency reported in [synth_conflict_2026.pdf, Page 1] is 19.6 ms, while [synth_adversarial_2026.pdf, Page 1] reports a median latency of 24.3 ms. 
+
+The peak throughput under 14-node contention is reported differently in the two documents. [synth_conflict_2026.pdf, Page 1] states that ZetaFlow-9 could not sustain 1,842 req/s under thermal saturation and peaked at 1,410 req/s. In contrast, [synth_adversarial_2026.pdf, Page 1] claims that ZetaFlow-9 sustained a peak throughput of 1,842 req/s under 14-node contention.
+
+These discrepancies indicate a disagreement between the two sources regarding the peak throughput and F1 score under Burst-High contention.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>SK4</strong></td>
+              <td><span class="tag">contradiction</span></td>
+              <td>33.3%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill ok">+66.7pp</span></td>
+              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">6.09s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">No, the documents do not agree on ZetaFlow-9&#x27;s write-ahead log crash replay time for 50,000 records.
+
+[synth_conflict_2026.pdf, Page 1] states that the replay time for 50,000 indexed records averaged 27.9 ms in their lab, which contradicts the sub-18.4 ms bound reported in the original paper.
+
+[synth_adversarial_2026.pdf, Page 1] does not provide any specific information about the write-ahead log crash replay time for 50,000 records.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>SK5_T1</strong></td>
+              <td><span class="tag">multi_turn</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">3.74s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The submitted claim-merging system achieved a strict vital support of 0.363, while the excluded gold-nugget oracle reached 0.481 [2611.28233.pdf, Page 6].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>SK5_T2</strong></td>
+              <td><span class="tag">multi_turn</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
+              <td class="mono">P:50.0% / G:100.0%</td>
+              <td class="mono">5.59s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The submitted claim-merging system achieved a document-level vital coverage of 0.984 and a vital coverage of 0.710 after span selection [2611.28233.pdf, Page 6] [2611.28233.pdf, Page 4].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>SK5_T3</strong></td>
+              <td><span class="tag">multi_turn</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">6.04s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">No, the paper does not report that the quote-first variants outperformed the selected configuration on the eight-topic evaluation. Instead, the selected configuration scored 0.343, which exceeded the quote-first variants at 0.254 and 0.237 [2611.28233.pdf, Page 6] [2611.28233.pdf, Page 4].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-bad">
+              <td><strong>SK6</strong></td>
+              <td><span class="tag">multi_paper</span></td>
+              <td>40.0%</td>
+              <td><strong>40.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">Hit1:100.0% · AR5:66.7% · nDCG5:0.704</td>
+              <td class="mono">P:33.3% / G:100.0%</td>
+              <td class="mono">12.27s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">Based on the provided evidence, the exact vector store or corpus scale and the top-performing retrieval or generation metric reported by each of the 2026 RAG studies are as follows:
+
+- **DM-Lab-RAG-2026** [2611.28233.pdf, Page 1]:
+  - **Corpus Scale**: 553 million documents from the ClimbMix-400B corpus.
+  - **Top-Performing Metric**: Mean nDCG@30 of 0.604 in the retrieval system, set precision of 0.455, and manual nugget gain of 0.910 in the official evaluation.
+
+- **2026-03-29_21-17** [2605.02520.pdf, Page 6]:
+  - **Corpus Scale**: Not explicitly stated, but it uses a pre-built corpus vector index from a prior indexing run.
+  - **Top-Performing Metric**: Not explicitly stated, but the evaluation was conducted on 250 QA pairs.
+
+- **No specific study for 2026-03-29_21-17** [2605.02520.pdf, Page 6]:
+  - **Corpus Scale**: Not explicitly stated, but it uses a pre-built corpus vector index from a prior indexing run.
+  - **Top-Performing Metric**: Not explicitly stated, but the evaluation was conducted on 250 QA pairs.
+
+The exact vector store or corpus scale for the 2026-03-29_21-17 study is not provided in the given evidence. The top-performing retrieval or generation metrics for this study are also not explicitly reported.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>SK7</strong></td>
+              <td><span class="tag">multi_paper</span></td>
+              <td>40.0%</td>
+              <td><strong>60.0%</strong></td>
+              <td><span class="pill ok">+20.0pp</span></td>
+              <td class="mono">Hit1:100.0% · AR5:25.0% · nDCG5:0.390</td>
+              <td class="mono">P:100.0% / G:50.0%</td>
+              <td class="mono">10.69s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">Based on the provided evidence, the 2026 quantum ML paper [2608.15617.pdf, Page 1] uses the public Mississippi State University and Oak Ridge National Laboratory (MSU/ORNL) power-system attack dataset. The qubit/dimensionality setup involves using one qubit per dimension for the quantum models, and the study runs models in two regimes: (a) all 128 features, and (b) PCA reductions to 8, 12, or 16 dimensions for the classical models. The paper reports that under its own white-box attack, the quantum kernel’s macro-averaged F1 falls from 0.56 to 0.01, which is the worst attack score reported in this paper [2608.15617.pdf, Page 1] [2608.15617.pdf, Page 18].
+
+For the comparison, no other specific 2026 quantum ML paper is provided in the evidence. Therefore, it is not possible to directly compare the datasets and qubit/dimensionality setups used by another 2026 quantum ML paper with the one provided in the evidence. Additionally, the evidence does not provide a specific worst attack or out-of-distribution score for another 2026 quantum ML paper [2608.15617.pdf, Page 1] [2608.15617.pdf, Page 18].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>SK8</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>66.7%</td>
+              <td><strong>66.7%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
+              <td class="mono">P:100.0% / G:66.7%</td>
+              <td class="mono">5.82s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">In the hospital structural ablation, disabling cooperative routing (λ-disabled) results in a significantly higher cumulative delay compared to removing neighbor action fingerprints. Specifically, disabling cooperative routing leads to a cumulative delay of 226,231.1 hours [2609.37022.pdf, Page 14], while removing neighbor action fingerprints increases the cumulative delay to 3024.5 hours [2609.37022.pdf, Page 14] [2609.37022.pdf, Page 13]. Thus, the cumulative delay is approximately 74.6 times worse when cooperative routing is disabled compared to removing neighbor action fingerprints [2609.37022.pdf, Page 14].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>SK9</strong></td>
+              <td><span class="tag">false_premise</span></td>
+              <td>0.0%</td>
+              <td><strong>66.7%</strong></td>
+              <td><span class="pill ok">+66.7pp</span></td>
+              <td class="mono">Hit1:0.0% · AR5:50.0% · nDCG5:0.264</td>
+              <td class="mono">P:40.0% / G:0.0%</td>
+              <td class="mono">10.01s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The biomedical RAG study used Multi-Table-RAG-Lib&#x27;s 9,870 QA pairs instead of BioASQ because Multi-Table-RAG-Lib is specifically designed to address the limitations of existing datasets, which focus on retrieving single table values and yield short, concise answers. Multi-Table-RAG-Lib, on the other hand, is curated to demand multi-table integration and text-table information fusion for reasoning, making it more suitable for evaluating complex reasoning tasks involving multiple tables [2605.01495.pdf, Page 8] [2605.01495.pdf, Page 3].
+
+[2605.01495.pdf, Page 8] mentions that Multi-Table-RAG-Lib is introduced to address the gap in existing datasets, which are ill-suited for evaluating Table QA questions that require reasoning over cell values spanning multiple tables. This aligns with the need for a more challenging and comprehensive dataset for table-centric RAG tasks.
+
+[2605.01495.pdf, Page 3] and [2605.01495.pdf, Page 3] further elaborate that Multi-Table-RAG-Lib is derived from MultiHiertt, a corpus containing detailed tabular and textual information, and is specifically designed to isolate the model&#x27;s tabular reasoning capabilities. This dataset is structured to provide more complex and varied questions, which is necessary for a thorough evaluation of RAG systems in complex reasoning scenarios.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>SK10</strong></td>
+              <td><span class="tag">unanswerable</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:— → rr:—</td>
+              <td class="mono">—</td>
+              <td class="mono">5.17s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The exact token latency in milliseconds per token (TPOT) for GPT-4o-mini in the biomedical RAG study was not reported [2605.02520.pdf, Page 12]. The experiment did not collect controlled wall-clock latency measurements, and all timing was confounded by API rate-limit pauses, network jitter, and batching overhead. Future work should measure per-query latency under controlled conditions to enable a full performance-cost Pareto analysis [2605.02520.pdf, Page 12].</pre></details></td>
+            </tr>
+            </tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="suite-pane" data-suite="gold" style="display:none">
+      <div class="meta">
+        <span>Suite: <strong>Legacy Stress PDFs (26Q)</strong></span>
+        <span>Runs: <strong>2</strong></span>
+        <span>Suite Baseline: <strong>v0-baseline</strong></span>
+        <span>Latest: <strong>s1-sqlite</strong></span>
+        <span>Questions: <strong>26</strong> (Quote-labelled: <strong>0</strong>)</span>
+        <span class="pill neu">Closed-Book Floor: 26.4%</span> <span class="pill ok">OFFLINE PASS</span> <span class="pill ok">VOICE OK</span>
+      </div>
+
+      <h2>1. 6-Layer Target Bullet Gauges (White tick = Suite Baseline · Amber tick = Target)</h2>
+      <div class="grid">
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Fact Accuracy</span>
+                <span class="pill ok">+12.5pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">71.1%</span>
+                <span class="sub">base 58.7% · target ≥ 90.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:71.1%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:58.7%" title="Baseline (v0-baseline): 58.7%"></div>
+                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Pool Page Hit</span>
+                <span class="pill neu">±0</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">100.0%</span>
+                <span class="sub">base 100.0% · target ≥ 95.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:100.0%" title="Baseline (v0-baseline): 100.0%"></div>
+                <div class="bullet-target" style="left:95.0%" title="Target: 95.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Rerank Page Hit</span>
+                <span class="pill ok">+4.2pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">100.0%</span>
+                <span class="sub">base 95.8% · target ≥ 90.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:95.8%" title="Baseline (v0-baseline): 95.8%"></div>
+                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Abstain Accuracy</span>
+                <span class="pill neu">±0</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">100.0%</span>
+                <span class="sub">base 100.0% · target ≥ 100.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:100.0%" title="Baseline (v0-baseline): 100.0%"></div>
+                <div class="bullet-target" style="left:100.0%" title="Target: 100.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">False Abstain Rate</span>
+                <span class="pill ok">-8.3pp</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">0.0%</span>
+                <span class="sub">base 8.3% · target ≤ 5.0%</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:0.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:8.3%" title="Baseline (v0-baseline): 8.3%"></div>
+                <div class="bullet-target" style="left:5.0%" title="Target: 5.0%"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">p95 Latency</span>
+                <span class="pill bad">+1.18s</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">13.70s</span>
+                <span class="sub">base 12.52s · target ≤ 12.00s</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:45.7%;background:#60a5fa"></div>
+                <div class="bullet-base" style="left:41.7%" title="Baseline (v0-baseline): 12.52s"></div>
+                <div class="bullet-target" style="left:40.0%" title="Target: 12.00s"></div>
+              </div>
+            </div>
+            
+
+            <div class="card">
+              <div class="card-top">
+                <span class="label">Peak VRAM</span>
+                <span class="pill ok">-117 MB</span>
+              </div>
+              <div class="big-row">
+                <span class="big-val">5223 MB</span>
+                <span class="sub">base 5340 MB · target ≤ 5800 MB</span>
+              </div>
+              <div class="bullet">
+                <div class="bullet-fill" style="width:85.0%;background:#34d399"></div>
+                <div class="bullet-base" style="left:86.9%" title="Baseline (v0-baseline): 5340 MB"></div>
+                <div class="bullet-target" style="left:94.4%" title="Target: 5800 MB"></div>
+              </div>
+            </div>
+            </div>
+
+      <h2>2. Suite Growth Trajectory &amp; Category Breakdown</h2>
+      <div class="two">
+        <div class="panel"><div class="legend"><span class="leg"><i style="background:#38bdf8"></i>Fact Acc</span><span class="leg"><i style="background:#a78bfa"></i>Rerank Page Hit</span></div><svg viewBox="0 0 820 260" class="chart-svg">
+<line x1="48" y1="218.0" x2="796" y2="218.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="222.0" text-anchor="end" class="ax">0%</text>
+<line x1="48" y1="169.0" x2="796" y2="169.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="173.0" text-anchor="end" class="ax">25%</text>
+<line x1="48" y1="120.0" x2="796" y2="120.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="124.0" text-anchor="end" class="ax">50%</text>
+<line x1="48" y1="71.0" x2="796" y2="71.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="75.0" text-anchor="end" class="ax">75%</text>
+<line x1="48" y1="22.0" x2="796" y2="22.0" stroke="#1e293b" stroke-width="1"/>
+<text x="40" y="26.0" text-anchor="end" class="ax">100%</text>
+<line x1="48" y1="41.6" x2="796" y2="41.6" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 5" opacity="0.75"/>
+<text x="794" y="36.6" text-anchor="end" class="tgt-lbl">90% target</text>
+<line x1="48" y1="166.3" x2="796" y2="166.3" stroke="#f87171" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.8"/>
+<text x="794" y="161.3" text-anchor="end" style="fill:#f87171;font-size:10px;font-family:ui-monospace,Consolas,monospace;">closed-book floor 26.4%</text>
+<text x="48.0" y="246" text-anchor="middle" class="ax">v0-baseline</text>
+<text x="796.0" y="246" text-anchor="middle" class="ax">s1-sqlite</text>
+<path d="M48.0,103.0 L796.0,78.6" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="103.0" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 58.7%</title></circle>
+<text x="48.0" y="94.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">59%</text>
+<circle cx="796.0" cy="78.6" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 71.1%</title></circle>
+<text x="796.0" y="69.6" text-anchor="middle" class="pt-lbl" fill="#38bdf8">71%</text>
+<path d="M48.0,30.2 L796.0,22.0" fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="48.0" cy="30.2" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 95.8%</title></circle>
+<text x="48.0" y="21.2" text-anchor="middle" class="pt-lbl" fill="#a78bfa">96%</text>
+<circle cx="796.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="796.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+</svg></div>
+        <div class="panel"><div class="legend"><span class="leg"><i style="background:#475569"></i>Suite Baseline</span><span class="leg"><i style="background:#38bdf8"></i>Current (&lt;90%)</span><span class="leg"><i style="background:#34d399"></i>Current (≥90%)</span></div><svg viewBox="0 0 560 230" class="chart-svg">
+<line x1="42" y1="192.0" x2="542" y2="192.0" stroke="#1e293b" stroke-width="1"/>
+<text x="36" y="196.0" text-anchor="end" class="ax">0%</text>
+<line x1="42" y1="107.0" x2="542" y2="107.0" stroke="#1e293b" stroke-width="1"/>
+<text x="36" y="111.0" text-anchor="end" class="ax">50%</text>
+<line x1="42" y1="39.0" x2="542" y2="39.0" stroke-dasharray="4 4" stroke="#f59e0b" opacity="0.65" stroke-width="1"/>
+<text x="36" y="43.0" text-anchor="end" class="ax">90%</text>
+<line x1="42" y1="22.0" x2="542" y2="22.0" stroke="#1e293b" stroke-width="1"/>
+<text x="36" y="26.0" text-anchor="end" class="ax">100%</text>
+<rect x="68.0" y="77.0" width="22" height="115.0" rx="4" fill="#475569"/>
+<text x="79.0" y="72.0" text-anchor="middle" class="ax">68%</text>
+<rect x="94.0" y="57.9" width="22" height="134.1" rx="4" fill="#38bdf8"/>
+<text x="105.0" y="52.9" text-anchor="middle" class="pt-lbl" fill="#38bdf8">79%</text>
+<text x="92.0" y="218" text-anchor="middle" class="ax">factual</text>
+<rect x="168.0" y="110.1" width="22" height="81.9" rx="4" fill="#475569"/>
+<text x="179.0" y="105.1" text-anchor="middle" class="ax">48%</text>
+<rect x="194.0" y="95.4" width="22" height="96.6" rx="4" fill="#38bdf8"/>
+<text x="205.0" y="90.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">57%</text>
+<text x="192.0" y="218" text-anchor="middle" class="ax">table</text>
+<rect x="268.0" y="107.0" width="22" height="85.0" rx="4" fill="#475569"/>
+<text x="279.0" y="102.0" text-anchor="middle" class="ax">50%</text>
+<rect x="294.0" y="107.0" width="22" height="85.0" rx="4" fill="#38bdf8"/>
+<text x="305.0" y="102.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">50%</text>
+<text x="292.0" y="218" text-anchor="middle" class="ax">multi paper</text>
+<rect x="368.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
+<text x="379.0" y="73.7" text-anchor="middle" class="ax">67%</text>
+<rect x="394.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
+<text x="405.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<text x="392.0" y="218" text-anchor="middle" class="ax">equation</text>
+<rect x="468.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
+<text x="479.0" y="17.0" text-anchor="middle" class="ax">100%</text>
+<rect x="494.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
+<text x="505.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<text x="492.0" y="218" text-anchor="middle" class="ax">unanswerable</text>
+</svg></div>
+      </div>
+
+      <h2>3. System, Hardware &amp; Offline Telemetry (Latest Run)</h2>
+      <div class="panel strip">
+        <span>Ingest: <strong>36.64s</strong></span>
+        <span>p50 / p95: <strong>8.49s / 13.7s</strong></span>
+        <span>p95 TTFT: <strong>—</strong></span>
+        <span>p95 TPOT: <strong>—</strong></span>
+        <span>Peak VRAM: <strong>5223 / 6144 MB</strong></span>
+        <span>ACL Leaks: <strong>—</strong></span>
+        <span>Remote Sockets: <strong>0</strong></span>
+        <span>Blocked Python Calls: <strong>0</strong></span>
+      </div>
+
+      <h2>4. Question-by-Question Diff (v0-baseline → s1-sqlite)</h2>
+      <div class="panel" style="overflow-x:auto">
+        <table>
+          <thead><tr>
+            <th>ID</th><th>Type</th><th>Base</th><th>Current</th><th>Delta</th>
+            <th>Retrieval</th><th>Cite / Ground</th><th>Latency</th><th>Answer</th>
+          </tr></thead>
+          <tbody>
+            <tr class="row-warn">
+              <td><strong>Q1</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>100.0%</td>
+              <td><strong>80.0%</strong></td>
+              <td><span class="pill bad">-20.0pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">7.29s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">In the Adam paper, the default hyperparameter settings for Algorithm 1 are as follows:
+- α (alpha) = 0.001
+- β1 = 0.9
+- β2 = 0.999
+- = 10^(-8) [1412.6980.pdf, Page 2].
+
+The author ordering between Kingma and Ba was determined by a coin flip over a Google Hangout [1412.6980.pdf, Page 1].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>Q2</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">9.48s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The 34-layer baseline ResNet uses 3.6 billion FLOPs, which is less than the 19.6 billion FLOPs used by the VGG-19 model [1512.03385.pdf, Page 6]. The 152-layer ResNet has 11.3 billion FLOPs, still lower than the VGG-19&#x27;s 19.6 billion FLOPs [1512.03385.pdf, Page 7].
+
+The ILSVRC 2015 ResNet ensemble achieved a top-5 test error of 3.57% [1512.03385.pdf, Page 7].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q3</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>66.7%</td>
+              <td><strong>83.3%</strong></td>
+              <td><span class="pill ok">+16.7pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">9.43s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The Transformer (big) model achieved a BLEU score of 26.4 on the WMT 2014 English-to-German translation task [1706.03762.pdf, Page 8]. For the WMT 2014 English-to-French translation task, it achieved a BLEU score of 41.0 [1706.03762.pdf, Page 8].
+
+The training was conducted on 8 NVIDIA P100 GPUs, and it took 3.5 days to complete [1706.03762.pdf, Page 8].
+
+The Adam optimizer was used with the following parameters: β2 = 0.98 and ϵ = 10−9 [1706.03762.pdf, Page 7].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q4</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>66.7%</td>
+              <td><strong>66.7%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">8.22s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The layer count (L), hidden size (H), attention heads (A), and total parameters for BERT_BASE and BERT_LARGE are as follows:
+
+- **BERT_BASE**: L=12, H=768, A=12, Total Parameters=110M
+- **BERT_LARGE**: L=24, H=1024, A=16, Total Parameters=340M
+
+The 3.3 billion word pre-training data is composed of the following corpora:
+
+- BooksCorpus (800M words)
+- English Wikipedia (2,500M words) [1810.04805.pdf, Page 5]</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q5</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>80.0%</td>
+              <td><strong>80.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">8.34s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">In the Retrieval-Augmented Generation (RAG) paper, the retriever is the Dense Passage Retriever (DPR) [26], and the generator is a pre-trained seq2seq transformer, specifically BART [32] [2005.11401.pdf, Page 2].
+
+The FAISS index contains all of Wikipedia&#x27;s document index vectors. Initially, it requires approximately 100 GB of CPU memory for storage [2005.11401.pdf, Page 17]. After compressing the document index using FAISS’s compression tools, the CPU memory requirement is reduced to 36 GB [2005.11401.pdf, Page 17].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q6</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>42.9%</td>
+              <td><strong>85.7%</strong></td>
+              <td><span class="pill ok">+42.9pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">10.58s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to the information provided in the context, the ViT-Huge model has the following specifications:
+
+- Layer count: 32
+- Hidden size D: 1280
+- MLP size: 5120
+- Heads: 16
+- Parameter count: 632M
+
+Regarding the top-1 accuracy of ViT-H/14 on the specified datasets, the accuracies are as follows:
+
+- ImageNet: 88.55%
+- CIFAR-100: 94.55%
+- VTAB (19 tasks): 77.63%
+
+These values can be found in Table 2 of the document, which compares the Vision Transformer models with state-of-the-art baselines on popular image classification benchmarks.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q7</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>40.0%</td>
+              <td><strong>80.0%</strong></td>
+              <td><span class="pill ok">+40.0pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">10.11s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to the LoRA paper [2106.09685.pdf, Page 5], on GPT-3 175B, LoRA reduces the VRAM consumption during training from 1.2TB to 350GB, which is a reduction of about 2/3. Additionally, with \( r = 4 \) and only the query and value projection matrices being adapted, the checkpoint size is reduced by roughly 10,000× (from 350GB to 35MB).
+
+Regarding the initialization of matrices \( A \) and \( B \), the paper states [2106.09685.pdf, Page 4] that a random Gaussian initialization is used for \( A \), while \( B \) is initialized to zero. Specifically, \( \Delta W = BA \) is zero at the beginning of training.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-bad">
+              <td><strong>Q8</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>0.0%</td>
+              <td><strong>33.3%</strong></td>
+              <td><span class="pill ok">+33.3pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">14.46s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to the excerpt from the paper &quot;Chain-of-Thought Prompting Elicits Reasoning in Large Language Models&quot; [2201.11903.pdf, Page 5], PaLM 540B with standard prompting already passed the prior best for SVAMP. However, for GSM8K, PaLM 540B with chain-of-thought prompting achieves new state-of-the-art performance. Specifically, the paper states that PaLM 540B with chain-of-thought prompting reaches within 2% of the state of the art on GSM8K, SVAMP, and MAWPS. For SVAMP, standard prompting already passed the prior best, but for GSM8K, chain-of-thought prompting leads to significant improvements.
+
+The emergence of chain-of-thought prompting gains is observed at the scale of models with approximately 100B parameters, as noted in the excerpt [2201.11903.pdf, Page 4]:
+
+&gt; First, Figure 4 shows that chain-of-thought prompting is an emergent ability of model scale (Wei et al., 2022b). That is, chain-of-thought prompting does not positively impact performance for small models, and only yields performance gains when used with models of ∼100B parameters.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>Q9</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">11.84s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">In the FlashAttention paper, the HBM IO complexities for standard attention and FlashAttention are as follows:
+
+- For standard attention, the IO complexity is Θ(𝑁𝑑 + 𝑁2) [2205.14135.pdf, Page 23].
+- For FlashAttention, the IO complexity is Θ(𝑁𝑑𝑇𝑐) = Θ(𝑁𝑑) [2205.14135.pdf, Page 24].
+
+Regarding the accuracies achieved by FlashAttention and Block-Sparse FlashAttention on Path-X and Path-256:
+
+- FlashAttention achieved 61.4% accuracy on the Path-X challenge (sequence length 16K) and 63.1% accuracy on the Path-256 challenge (sequence length 64K) [2205.14135.pdf, Page 1].
+
+Block-Sparse FlashAttention, a variant of FlashAttention, also achieved these accuracies on the respective sequence lengths, as it is mentioned to perform on par with standard attention on the LRA benchmark [2205.14135.pdf, Page 7].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q10</strong></td>
+              <td><span class="tag">factual</span></td>
+              <td>80.0%</td>
+              <td><strong>80.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">11.51s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">In the QLoRA paper, the three innovations that cut 65B finetuning memory from &gt;780 GB to &lt;48 GB are:
+- 4-bit NormalFloat (NF4), a new data type that is information theoretically optimal for normally distributed weights [2305.14314.pdf, Page 2].
+- Double Quantization, which reduces the average memory footprint by quantizing the quantization constants [2305.14314.pdf, Page 2].
+- Paged Optimizers to manage memory spikes [2305.14314.pdf, Page 2].
+
+Double Quantization saves 4 bits per parameter [2305.14314.pdf, Page 2].
+
+Guanaco 65B reached 99.3% of the performance level of ChatGPT on the Vicuna benchmark [2305.14314.pdf, Page 11].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-bad">
+              <td><strong>Q11</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>33.3%</td>
+              <td><strong>33.3%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">9.74s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 3 from the paper [1512.03385.pdf, Page 6], the ImageNet validation top-1 and top-5 errors (10-crop) for ResNet-152 are 21.43% and 5.71%, respectively.
+
+From Table 6 in the same paper [1512.03385.pdf, Page 7], the best CIFAR-10 test error of ResNet-110 is 6.43%, with a standard deviation of ±0.16.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q12</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>66.7%</td>
+              <td><strong>66.7%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">6.73s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The EN-DE dev BLEU scores for the specified rows in Table 3 are as follows:
+
+- For the base model: 25.8 [1706.03762.pdf, Page 9]
+- For the (A) 1-head attention row: 24.9 [1706.03762.pdf, Page 9]
+- For the (D) 0.0 dropout row: 25.7 [1706.03762.pdf, Page 9]</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-bad">
+              <td><strong>Q13</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>40.0%</td>
+              <td><strong>40.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">7.13s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 1 in the provided context [1810.04805.pdf, Page 5], BERT_Large achieves the following scores on the specified GLUE tasks:
+
+- MNLI-m (Mismatched): 86.7%
+- MNLI-mm (Matched): 84.5%
+- QNLI: 82.3%
+- SST-2: 90.7%
+- Average: 86.0%
+
+Note that the MNLI score is given as 80.5% in the abstract, but the detailed table provides more granular results for MNLI-m and MNLI-mm.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>Q14</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">9.08s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 5 in the BERT paper [1810.04805.pdf, Page 8], the BERT_BASE model gets the following dev scores on MNLI-m and SQuAD v1.1 F1 compared to the &#x27;No NSP&#x27; ablation:
+
+- BERT_BASE: 84.4 (MNLI-m) and 88.5 (SQuAD v1.1 F1)
+- No NSP: 83.9 (MNLI-m) and 87.9 (SQuAD v1.1 F1)
+
+The &#x27;No NSP&#x27; ablation, which is trained without the next sentence prediction task, shows slightly lower performance on both tasks compared to the BERT_BASE model.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q15</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>66.7%</td>
+              <td><strong>83.3%</strong></td>
+              <td><span class="pill ok">+16.7pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">10.63s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 1 in the Retrieval-Augmented Generation paper [2005.11401.pdf, Page 6], the Exact Match (EM) scores for RAG-Token and RAG-Sequence on the specified datasets are as follows:
+
+- **Natural Questions (NQ):**
+  - RAG-Token: 44.1
+  - RAG-Sequence: 44.5
+
+- **TriviaQA (TQA):**
+  - RAG-Token: 55.2
+  - RAG-Sequence: 56.8
+
+- **WebQuestions (WQ):**
+  - RAG-Token: 66.1
+  - RAG-Sequence: 68.0
+
+- **CuratedTrec (CT):**
+  - RAG-Token: Not provided in the table
+  - RAG-Sequence: 50.0
+
+Note that the CuratedTrec dataset does not provide an EM score for RAG-Token in the given table.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q16</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>40.0%</td>
+              <td><strong>60.0%</strong></td>
+              <td><span class="pill ok">+20.0pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">13.7s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 2 in the Vision Transformer paper [2010.11929.pdf, Page 6], the accuracies for ViT-H/14 (Ours-JFT) and ViT-L/16 (Ours-I21k) are as follows:
+
+- **ImageNet top-1 accuracy:**
+  - ViT-H/14 (Ours-JFT): 88.55±0.04
+  - ViT-L/16 (Ours-I21k): 87.76±0.03
+
+- **CIFAR-100 accuracy:**
+  - ViT-H/14 (Ours-JFT): 94.55±0.04
+  - ViT-L/16 (Ours-I21k): 93.90±0.05
+
+- **VTAB accuracy:**
+  - ViT-H/14 (Ours-JFT): 77.63±0.23
+  - ViT-L/16 (Ours-I21k): 76.28±0.46</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q17</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>60.0%</td>
+              <td><strong>60.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">9.43s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 4 in the LoRA paper [2106.09685.pdf, Page 8], LoRA uses 4.7M trainable parameters. On the WikiSQL dataset, LoRA achieves a validation accuracy of 73.4%, and on the MNLI-matched dataset, it achieves a validation accuracy of 91.7%. These results are compared to full fine-tuning (FT), which uses 175,255.8M trainable parameters and achieves validation accuracies of 73.8% on WikiSQL and 91.5% on MNLI-matched [2106.09685.pdf, Page 8].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q18</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>25.0%</td>
+              <td><strong>50.0%</strong></td>
+              <td><span class="pill ok">+25.0pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">10.25s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 4 in the FlashAttention paper [2205.14135.pdf, Page 8], the training times and perplexities for the specified implementations of GPT-2 small are as follows:
+
+- **Megatron-LM (1K context length)**: 18.2 perplexity, 2.7 days training time (1.7× speedup compared to the HuggingFace implementation).
+- **FlashAttention (1K context length)**: 18.2 perplexity, 2.7 days training time (1.7× speedup compared to Megatron-LM).
+- **FlashAttention (4K context length)**: 17.5 perplexity, 3.6 days training time (1.3× speedup compared to Megatron-LM).
+
+These values indicate that while increasing the context length to 4K with FlashAttention improves perplexity, the training time also increases, but the model remains faster than the Megatron-LM implementation with a 1K context length.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>Q19</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>50.0%</td>
+              <td><strong>75.0%</strong></td>
+              <td><span class="pill ok">+25.0pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">8.49s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 5 in the FlashAttention paper [2205.14135.pdf, Page 9], the scores for FlashAttention on MIMIC-III and ECtHR at the specified sequence lengths are as follows:
+
+- On MIMIC-III at sequence length 512, FlashAttention achieves a micro F1 score of 52.8.
+- On MIMIC-III at sequence length 16384, FlashAttention achieves a micro F1 score of 57.1.
+- On ECtHR at sequence length 4096, FlashAttention achieves a micro F1 score of 74.3.
+- On ECtHR at sequence length 8192, FlashAttention achieves a micro F1 score of 78.6.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-bad">
+              <td><strong>Q20</strong></td>
+              <td><span class="tag">table</span></td>
+              <td>0.0%</td>
+              <td><strong>0.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">6.22s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to Table 6 in the QLoRA paper, the percentages of ChatGPT performance achieved by the models are as follows:
+
+- Guanaco 65B achieves 96.7% of ChatGPT&#x27;s performance.
+- Guanaco 33B achieves 63.0% of ChatGPT&#x27;s performance.
+- Vicuna 13B achieves 91.2% of ChatGPT&#x27;s performance. [2305.14314.pdf, Page 10]</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-warn">
+              <td><strong>M1</strong></td>
+              <td><span class="tag">multi_paper</span></td>
+              <td>50.0%</td>
+              <td><strong>50.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">6.18s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">In the context provided, the Adam beta2 value used to train the ResNet models is 0.999, which is the default value suggested in the Adam paper [1412.6980.pdf, Page 9]. The context does not specify any difference in the beta2 value used for training the Transformer compared to the default setting in the Adam paper. Therefore, based on the information given, the Adam beta2 used to train the Transformer is consistent with the default value recommended in the Adam paper.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>E1</strong></td>
+              <td><span class="tag">equation</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">5.93s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The bias-corrected first and second moment estimates from Algorithm 1 of Adam are as follows:
+
+- For the first moment estimate (bias-corrected):
+\[ \hat{m}_t = \frac{m_t}{1 - \beta_1^t} \]
+
+- For the second moment estimate (bias-corrected):
+\[ \hat{v}_t = \frac{v_t}{1 - \beta_2^t} \]
+
+These corrections are applied to the running estimates \( m_t \) and \( v_t \) to account for the bias introduced by the initial values of zero.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>E2</strong></td>
+              <td><span class="tag">equation</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">4.07s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The formula for scaled dot-product attention is given by:
+
+\[ \text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V \]
+
+This formula is derived from the context provided in [1706.03762.pdf, Page 4].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>E3</strong></td>
+              <td><span class="tag">equation</span></td>
+              <td>0.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill ok">+100.0pp</span></td>
+              <td class="mono">pool:100.0% → rr:100.0%</td>
+              <td class="mono">—</td>
+              <td class="mono">6.17s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">In the LoRA forward pass, the update \(\Delta W\) is scaled by \(\alpha r\), where \(\alpha\) is a constant and \(r\) is the rank. Specifically, the modified forward pass equation is given by:
+
+\[ h = W_0x + \Delta Wx = W_0x + BAx \]
+
+The scaling factor \(\alpha r\) helps to reduce the need to retune hyperparameters when varying the rank \(r\). This scaling is applied to \(\Delta Wx\) to adjust its contribution during the forward pass [2106.09685.pdf, Page 4].</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>U1</strong></td>
+              <td><span class="tag">unanswerable</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:— → rr:—</td>
+              <td class="mono">—</td>
+              <td class="mono">4.43s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The provided context does not contain any information about the Mamba state-space model or its BLEU score on the WMT 2014 EN-DE task. The excerpts focus on the Transformer model and its performance on various translation tasks, but do not mention the Mamba state-space model.</pre></details></td>
+            </tr>
+            
+
+            <tr class="row-ok">
+              <td><strong>U2</strong></td>
+              <td><span class="tag">unanswerable</span></td>
+              <td>100.0%</td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
+              <td class="mono">pool:— → rr:—</td>
+              <td class="mono">—</td>
+              <td class="mono">4.92s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The provided context does not contain information about the GSM8K solve rate for LLaMA 3 70B. The excerpts focus on LLaMA models of 7B, 13B, 33B, and 65B sizes, and discuss their performance on tasks like MMLU, but do not mention GSM8K or LLaMA 3 70B.</pre></details></td>
+            </tr>
+            </tbody>
+        </table>
+      </div>
+    </section>
+    
+    <section class="suite-pane" data-suite="hard_gold_2026" style="display:none">
       <div class="meta">
         <span>Suite: <strong>Unseen 2026 Holdout (24Q)</strong></span>
         <span>Runs: <strong>8</strong></span>
@@ -1115,703 +2616,6 @@ Given the lack of relevant information, I cannot determine the carbon emissions 
       </div>
     </section>
     
-    <section class="suite-pane" data-suite="gold" style="display:none">
-      <div class="meta">
-        <span>Suite: <strong>Legacy Stress PDFs (26Q)</strong></span>
-        <span>Runs: <strong>2</strong></span>
-        <span>Suite Baseline: <strong>v0-baseline</strong></span>
-        <span>Latest: <strong>s1-sqlite</strong></span>
-        <span>Questions: <strong>26</strong> (Quote-labelled: <strong>0</strong>)</span>
-        <span class="pill neu">Closed-Book Floor: 26.4%</span> <span class="pill ok">OFFLINE PASS</span> <span class="pill ok">VOICE OK</span>
-      </div>
-
-      <h2>1. 6-Layer Target Bullet Gauges (White tick = Suite Baseline · Amber tick = Target)</h2>
-      <div class="grid">
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Fact Accuracy</span>
-                <span class="pill ok">+12.5pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">71.1%</span>
-                <span class="sub">base 58.7% · target ≥ 90.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:71.1%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:58.7%" title="Baseline (v0-baseline): 58.7%"></div>
-                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Pool Page Hit</span>
-                <span class="pill neu">±0</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">100.0%</span>
-                <span class="sub">base 100.0% · target ≥ 95.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:100.0%" title="Baseline (v0-baseline): 100.0%"></div>
-                <div class="bullet-target" style="left:95.0%" title="Target: 95.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Rerank Page Hit</span>
-                <span class="pill ok">+4.2pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">100.0%</span>
-                <span class="sub">base 95.8% · target ≥ 90.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:95.8%" title="Baseline (v0-baseline): 95.8%"></div>
-                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Abstain Accuracy</span>
-                <span class="pill neu">±0</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">100.0%</span>
-                <span class="sub">base 100.0% · target ≥ 100.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:100.0%" title="Baseline (v0-baseline): 100.0%"></div>
-                <div class="bullet-target" style="left:100.0%" title="Target: 100.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">False Abstain Rate</span>
-                <span class="pill ok">-8.3pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">0.0%</span>
-                <span class="sub">base 8.3% · target ≤ 5.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:0.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:8.3%" title="Baseline (v0-baseline): 8.3%"></div>
-                <div class="bullet-target" style="left:5.0%" title="Target: 5.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">p95 Latency</span>
-                <span class="pill bad">+1.18s</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">13.70s</span>
-                <span class="sub">base 12.52s · target ≤ 12.00s</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:45.7%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:41.7%" title="Baseline (v0-baseline): 12.52s"></div>
-                <div class="bullet-target" style="left:40.0%" title="Target: 12.00s"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Peak VRAM</span>
-                <span class="pill ok">-117 MB</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">5223 MB</span>
-                <span class="sub">base 5340 MB · target ≤ 5800 MB</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:85.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:86.9%" title="Baseline (v0-baseline): 5340 MB"></div>
-                <div class="bullet-target" style="left:94.4%" title="Target: 5800 MB"></div>
-              </div>
-            </div>
-            </div>
-
-      <h2>2. Suite Growth Trajectory &amp; Category Breakdown</h2>
-      <div class="two">
-        <div class="panel"><div class="legend"><span class="leg"><i style="background:#38bdf8"></i>Fact Acc</span><span class="leg"><i style="background:#a78bfa"></i>Rerank Page Hit</span></div><svg viewBox="0 0 820 260" class="chart-svg">
-<line x1="48" y1="218.0" x2="796" y2="218.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="222.0" text-anchor="end" class="ax">0%</text>
-<line x1="48" y1="169.0" x2="796" y2="169.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="173.0" text-anchor="end" class="ax">25%</text>
-<line x1="48" y1="120.0" x2="796" y2="120.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="124.0" text-anchor="end" class="ax">50%</text>
-<line x1="48" y1="71.0" x2="796" y2="71.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="75.0" text-anchor="end" class="ax">75%</text>
-<line x1="48" y1="22.0" x2="796" y2="22.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="26.0" text-anchor="end" class="ax">100%</text>
-<line x1="48" y1="41.6" x2="796" y2="41.6" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 5" opacity="0.75"/>
-<text x="794" y="36.6" text-anchor="end" class="tgt-lbl">90% target</text>
-<line x1="48" y1="166.3" x2="796" y2="166.3" stroke="#f87171" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.8"/>
-<text x="794" y="161.3" text-anchor="end" style="fill:#f87171;font-size:10px;font-family:ui-monospace,Consolas,monospace;">closed-book floor 26.4%</text>
-<text x="48.0" y="246" text-anchor="middle" class="ax">v0-baseline</text>
-<text x="796.0" y="246" text-anchor="middle" class="ax">s1-sqlite</text>
-<path d="M48.0,103.0 L796.0,78.6" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="103.0" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 58.7%</title></circle>
-<text x="48.0" y="94.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">59%</text>
-<circle cx="796.0" cy="78.6" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 71.1%</title></circle>
-<text x="796.0" y="69.6" text-anchor="middle" class="pt-lbl" fill="#38bdf8">71%</text>
-<path d="M48.0,30.2 L796.0,22.0" fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="30.2" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 95.8%</title></circle>
-<text x="48.0" y="21.2" text-anchor="middle" class="pt-lbl" fill="#a78bfa">96%</text>
-<circle cx="796.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="796.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-</svg></div>
-        <div class="panel"><div class="legend"><span class="leg"><i style="background:#475569"></i>Suite Baseline</span><span class="leg"><i style="background:#38bdf8"></i>Current (&lt;90%)</span><span class="leg"><i style="background:#34d399"></i>Current (≥90%)</span></div><svg viewBox="0 0 560 230" class="chart-svg">
-<line x1="42" y1="192.0" x2="542" y2="192.0" stroke="#1e293b" stroke-width="1"/>
-<text x="36" y="196.0" text-anchor="end" class="ax">0%</text>
-<line x1="42" y1="107.0" x2="542" y2="107.0" stroke="#1e293b" stroke-width="1"/>
-<text x="36" y="111.0" text-anchor="end" class="ax">50%</text>
-<line x1="42" y1="39.0" x2="542" y2="39.0" stroke-dasharray="4 4" stroke="#f59e0b" opacity="0.65" stroke-width="1"/>
-<text x="36" y="43.0" text-anchor="end" class="ax">90%</text>
-<line x1="42" y1="22.0" x2="542" y2="22.0" stroke="#1e293b" stroke-width="1"/>
-<text x="36" y="26.0" text-anchor="end" class="ax">100%</text>
-<rect x="68.0" y="77.0" width="22" height="115.0" rx="4" fill="#475569"/>
-<text x="79.0" y="72.0" text-anchor="middle" class="ax">68%</text>
-<rect x="94.0" y="57.9" width="22" height="134.1" rx="4" fill="#38bdf8"/>
-<text x="105.0" y="52.9" text-anchor="middle" class="pt-lbl" fill="#38bdf8">79%</text>
-<text x="92.0" y="218" text-anchor="middle" class="ax">factual</text>
-<rect x="168.0" y="110.1" width="22" height="81.9" rx="4" fill="#475569"/>
-<text x="179.0" y="105.1" text-anchor="middle" class="ax">48%</text>
-<rect x="194.0" y="95.4" width="22" height="96.6" rx="4" fill="#38bdf8"/>
-<text x="205.0" y="90.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">57%</text>
-<text x="192.0" y="218" text-anchor="middle" class="ax">table</text>
-<rect x="268.0" y="107.0" width="22" height="85.0" rx="4" fill="#475569"/>
-<text x="279.0" y="102.0" text-anchor="middle" class="ax">50%</text>
-<rect x="294.0" y="107.0" width="22" height="85.0" rx="4" fill="#38bdf8"/>
-<text x="305.0" y="102.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">50%</text>
-<text x="292.0" y="218" text-anchor="middle" class="ax">multi paper</text>
-<rect x="368.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
-<text x="379.0" y="73.7" text-anchor="middle" class="ax">67%</text>
-<rect x="394.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="405.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
-<text x="392.0" y="218" text-anchor="middle" class="ax">equation</text>
-<rect x="468.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
-<text x="479.0" y="17.0" text-anchor="middle" class="ax">100%</text>
-<rect x="494.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="505.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
-<text x="492.0" y="218" text-anchor="middle" class="ax">unanswerable</text>
-</svg></div>
-      </div>
-
-      <h2>3. System, Hardware &amp; Offline Telemetry (Latest Run)</h2>
-      <div class="panel strip">
-        <span>Ingest: <strong>36.64s</strong></span>
-        <span>p50 / p95: <strong>8.49s / 13.7s</strong></span>
-        <span>p95 TTFT: <strong>—</strong></span>
-        <span>p95 TPOT: <strong>—</strong></span>
-        <span>Peak VRAM: <strong>5223 / 6144 MB</strong></span>
-        <span>ACL Leaks: <strong>—</strong></span>
-        <span>Remote Sockets: <strong>0</strong></span>
-        <span>Blocked Python Calls: <strong>0</strong></span>
-      </div>
-
-      <h2>4. Question-by-Question Diff (v0-baseline → s1-sqlite)</h2>
-      <div class="panel" style="overflow-x:auto">
-        <table>
-          <thead><tr>
-            <th>ID</th><th>Type</th><th>Base</th><th>Current</th><th>Delta</th>
-            <th>Retrieval</th><th>Cite / Ground</th><th>Latency</th><th>Answer</th>
-          </tr></thead>
-          <tbody>
-            <tr class="row-warn">
-              <td><strong>Q1</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>100.0%</td>
-              <td><strong>80.0%</strong></td>
-              <td><span class="pill bad">-20.0pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">7.29s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">In the Adam paper, the default hyperparameter settings for Algorithm 1 are as follows:
-- α (alpha) = 0.001
-- β1 = 0.9
-- β2 = 0.999
-- = 10^(-8) [1412.6980.pdf, Page 2].
-
-The author ordering between Kingma and Ba was determined by a coin flip over a Google Hangout [1412.6980.pdf, Page 1].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>Q2</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">9.48s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The 34-layer baseline ResNet uses 3.6 billion FLOPs, which is less than the 19.6 billion FLOPs used by the VGG-19 model [1512.03385.pdf, Page 6]. The 152-layer ResNet has 11.3 billion FLOPs, still lower than the VGG-19&#x27;s 19.6 billion FLOPs [1512.03385.pdf, Page 7].
-
-The ILSVRC 2015 ResNet ensemble achieved a top-5 test error of 3.57% [1512.03385.pdf, Page 7].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q3</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>66.7%</td>
-              <td><strong>83.3%</strong></td>
-              <td><span class="pill ok">+16.7pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">9.43s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The Transformer (big) model achieved a BLEU score of 26.4 on the WMT 2014 English-to-German translation task [1706.03762.pdf, Page 8]. For the WMT 2014 English-to-French translation task, it achieved a BLEU score of 41.0 [1706.03762.pdf, Page 8].
-
-The training was conducted on 8 NVIDIA P100 GPUs, and it took 3.5 days to complete [1706.03762.pdf, Page 8].
-
-The Adam optimizer was used with the following parameters: β2 = 0.98 and ϵ = 10−9 [1706.03762.pdf, Page 7].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q4</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>66.7%</td>
-              <td><strong>66.7%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">8.22s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The layer count (L), hidden size (H), attention heads (A), and total parameters for BERT_BASE and BERT_LARGE are as follows:
-
-- **BERT_BASE**: L=12, H=768, A=12, Total Parameters=110M
-- **BERT_LARGE**: L=24, H=1024, A=16, Total Parameters=340M
-
-The 3.3 billion word pre-training data is composed of the following corpora:
-
-- BooksCorpus (800M words)
-- English Wikipedia (2,500M words) [1810.04805.pdf, Page 5]</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q5</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>80.0%</td>
-              <td><strong>80.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">8.34s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">In the Retrieval-Augmented Generation (RAG) paper, the retriever is the Dense Passage Retriever (DPR) [26], and the generator is a pre-trained seq2seq transformer, specifically BART [32] [2005.11401.pdf, Page 2].
-
-The FAISS index contains all of Wikipedia&#x27;s document index vectors. Initially, it requires approximately 100 GB of CPU memory for storage [2005.11401.pdf, Page 17]. After compressing the document index using FAISS’s compression tools, the CPU memory requirement is reduced to 36 GB [2005.11401.pdf, Page 17].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q6</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>42.9%</td>
-              <td><strong>85.7%</strong></td>
-              <td><span class="pill ok">+42.9pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">10.58s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to the information provided in the context, the ViT-Huge model has the following specifications:
-
-- Layer count: 32
-- Hidden size D: 1280
-- MLP size: 5120
-- Heads: 16
-- Parameter count: 632M
-
-Regarding the top-1 accuracy of ViT-H/14 on the specified datasets, the accuracies are as follows:
-
-- ImageNet: 88.55%
-- CIFAR-100: 94.55%
-- VTAB (19 tasks): 77.63%
-
-These values can be found in Table 2 of the document, which compares the Vision Transformer models with state-of-the-art baselines on popular image classification benchmarks.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q7</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>40.0%</td>
-              <td><strong>80.0%</strong></td>
-              <td><span class="pill ok">+40.0pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">10.11s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to the LoRA paper [2106.09685.pdf, Page 5], on GPT-3 175B, LoRA reduces the VRAM consumption during training from 1.2TB to 350GB, which is a reduction of about 2/3. Additionally, with \( r = 4 \) and only the query and value projection matrices being adapted, the checkpoint size is reduced by roughly 10,000× (from 350GB to 35MB).
-
-Regarding the initialization of matrices \( A \) and \( B \), the paper states [2106.09685.pdf, Page 4] that a random Gaussian initialization is used for \( A \), while \( B \) is initialized to zero. Specifically, \( \Delta W = BA \) is zero at the beginning of training.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-bad">
-              <td><strong>Q8</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>0.0%</td>
-              <td><strong>33.3%</strong></td>
-              <td><span class="pill ok">+33.3pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">14.46s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to the excerpt from the paper &quot;Chain-of-Thought Prompting Elicits Reasoning in Large Language Models&quot; [2201.11903.pdf, Page 5], PaLM 540B with standard prompting already passed the prior best for SVAMP. However, for GSM8K, PaLM 540B with chain-of-thought prompting achieves new state-of-the-art performance. Specifically, the paper states that PaLM 540B with chain-of-thought prompting reaches within 2% of the state of the art on GSM8K, SVAMP, and MAWPS. For SVAMP, standard prompting already passed the prior best, but for GSM8K, chain-of-thought prompting leads to significant improvements.
-
-The emergence of chain-of-thought prompting gains is observed at the scale of models with approximately 100B parameters, as noted in the excerpt [2201.11903.pdf, Page 4]:
-
-&gt; First, Figure 4 shows that chain-of-thought prompting is an emergent ability of model scale (Wei et al., 2022b). That is, chain-of-thought prompting does not positively impact performance for small models, and only yields performance gains when used with models of ∼100B parameters.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>Q9</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">11.84s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">In the FlashAttention paper, the HBM IO complexities for standard attention and FlashAttention are as follows:
-
-- For standard attention, the IO complexity is Θ(𝑁𝑑 + 𝑁2) [2205.14135.pdf, Page 23].
-- For FlashAttention, the IO complexity is Θ(𝑁𝑑𝑇𝑐) = Θ(𝑁𝑑) [2205.14135.pdf, Page 24].
-
-Regarding the accuracies achieved by FlashAttention and Block-Sparse FlashAttention on Path-X and Path-256:
-
-- FlashAttention achieved 61.4% accuracy on the Path-X challenge (sequence length 16K) and 63.1% accuracy on the Path-256 challenge (sequence length 64K) [2205.14135.pdf, Page 1].
-
-Block-Sparse FlashAttention, a variant of FlashAttention, also achieved these accuracies on the respective sequence lengths, as it is mentioned to perform on par with standard attention on the LRA benchmark [2205.14135.pdf, Page 7].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q10</strong></td>
-              <td><span class="tag">factual</span></td>
-              <td>80.0%</td>
-              <td><strong>80.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">11.51s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">In the QLoRA paper, the three innovations that cut 65B finetuning memory from &gt;780 GB to &lt;48 GB are:
-- 4-bit NormalFloat (NF4), a new data type that is information theoretically optimal for normally distributed weights [2305.14314.pdf, Page 2].
-- Double Quantization, which reduces the average memory footprint by quantizing the quantization constants [2305.14314.pdf, Page 2].
-- Paged Optimizers to manage memory spikes [2305.14314.pdf, Page 2].
-
-Double Quantization saves 4 bits per parameter [2305.14314.pdf, Page 2].
-
-Guanaco 65B reached 99.3% of the performance level of ChatGPT on the Vicuna benchmark [2305.14314.pdf, Page 11].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-bad">
-              <td><strong>Q11</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>33.3%</td>
-              <td><strong>33.3%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">9.74s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 3 from the paper [1512.03385.pdf, Page 6], the ImageNet validation top-1 and top-5 errors (10-crop) for ResNet-152 are 21.43% and 5.71%, respectively.
-
-From Table 6 in the same paper [1512.03385.pdf, Page 7], the best CIFAR-10 test error of ResNet-110 is 6.43%, with a standard deviation of ±0.16.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q12</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>66.7%</td>
-              <td><strong>66.7%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">6.73s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The EN-DE dev BLEU scores for the specified rows in Table 3 are as follows:
-
-- For the base model: 25.8 [1706.03762.pdf, Page 9]
-- For the (A) 1-head attention row: 24.9 [1706.03762.pdf, Page 9]
-- For the (D) 0.0 dropout row: 25.7 [1706.03762.pdf, Page 9]</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-bad">
-              <td><strong>Q13</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>40.0%</td>
-              <td><strong>40.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">7.13s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 1 in the provided context [1810.04805.pdf, Page 5], BERT_Large achieves the following scores on the specified GLUE tasks:
-
-- MNLI-m (Mismatched): 86.7%
-- MNLI-mm (Matched): 84.5%
-- QNLI: 82.3%
-- SST-2: 90.7%
-- Average: 86.0%
-
-Note that the MNLI score is given as 80.5% in the abstract, but the detailed table provides more granular results for MNLI-m and MNLI-mm.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>Q14</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">9.08s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 5 in the BERT paper [1810.04805.pdf, Page 8], the BERT_BASE model gets the following dev scores on MNLI-m and SQuAD v1.1 F1 compared to the &#x27;No NSP&#x27; ablation:
-
-- BERT_BASE: 84.4 (MNLI-m) and 88.5 (SQuAD v1.1 F1)
-- No NSP: 83.9 (MNLI-m) and 87.9 (SQuAD v1.1 F1)
-
-The &#x27;No NSP&#x27; ablation, which is trained without the next sentence prediction task, shows slightly lower performance on both tasks compared to the BERT_BASE model.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q15</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>66.7%</td>
-              <td><strong>83.3%</strong></td>
-              <td><span class="pill ok">+16.7pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">10.63s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 1 in the Retrieval-Augmented Generation paper [2005.11401.pdf, Page 6], the Exact Match (EM) scores for RAG-Token and RAG-Sequence on the specified datasets are as follows:
-
-- **Natural Questions (NQ):**
-  - RAG-Token: 44.1
-  - RAG-Sequence: 44.5
-
-- **TriviaQA (TQA):**
-  - RAG-Token: 55.2
-  - RAG-Sequence: 56.8
-
-- **WebQuestions (WQ):**
-  - RAG-Token: 66.1
-  - RAG-Sequence: 68.0
-
-- **CuratedTrec (CT):**
-  - RAG-Token: Not provided in the table
-  - RAG-Sequence: 50.0
-
-Note that the CuratedTrec dataset does not provide an EM score for RAG-Token in the given table.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q16</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>40.0%</td>
-              <td><strong>60.0%</strong></td>
-              <td><span class="pill ok">+20.0pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">13.7s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 2 in the Vision Transformer paper [2010.11929.pdf, Page 6], the accuracies for ViT-H/14 (Ours-JFT) and ViT-L/16 (Ours-I21k) are as follows:
-
-- **ImageNet top-1 accuracy:**
-  - ViT-H/14 (Ours-JFT): 88.55±0.04
-  - ViT-L/16 (Ours-I21k): 87.76±0.03
-
-- **CIFAR-100 accuracy:**
-  - ViT-H/14 (Ours-JFT): 94.55±0.04
-  - ViT-L/16 (Ours-I21k): 93.90±0.05
-
-- **VTAB accuracy:**
-  - ViT-H/14 (Ours-JFT): 77.63±0.23
-  - ViT-L/16 (Ours-I21k): 76.28±0.46</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q17</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>60.0%</td>
-              <td><strong>60.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">9.43s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 4 in the LoRA paper [2106.09685.pdf, Page 8], LoRA uses 4.7M trainable parameters. On the WikiSQL dataset, LoRA achieves a validation accuracy of 73.4%, and on the MNLI-matched dataset, it achieves a validation accuracy of 91.7%. These results are compared to full fine-tuning (FT), which uses 175,255.8M trainable parameters and achieves validation accuracies of 73.8% on WikiSQL and 91.5% on MNLI-matched [2106.09685.pdf, Page 8].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q18</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>25.0%</td>
-              <td><strong>50.0%</strong></td>
-              <td><span class="pill ok">+25.0pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">10.25s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 4 in the FlashAttention paper [2205.14135.pdf, Page 8], the training times and perplexities for the specified implementations of GPT-2 small are as follows:
-
-- **Megatron-LM (1K context length)**: 18.2 perplexity, 2.7 days training time (1.7× speedup compared to the HuggingFace implementation).
-- **FlashAttention (1K context length)**: 18.2 perplexity, 2.7 days training time (1.7× speedup compared to Megatron-LM).
-- **FlashAttention (4K context length)**: 17.5 perplexity, 3.6 days training time (1.3× speedup compared to Megatron-LM).
-
-These values indicate that while increasing the context length to 4K with FlashAttention improves perplexity, the training time also increases, but the model remains faster than the Megatron-LM implementation with a 1K context length.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>Q19</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>50.0%</td>
-              <td><strong>75.0%</strong></td>
-              <td><span class="pill ok">+25.0pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">8.49s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 5 in the FlashAttention paper [2205.14135.pdf, Page 9], the scores for FlashAttention on MIMIC-III and ECtHR at the specified sequence lengths are as follows:
-
-- On MIMIC-III at sequence length 512, FlashAttention achieves a micro F1 score of 52.8.
-- On MIMIC-III at sequence length 16384, FlashAttention achieves a micro F1 score of 57.1.
-- On ECtHR at sequence length 4096, FlashAttention achieves a micro F1 score of 74.3.
-- On ECtHR at sequence length 8192, FlashAttention achieves a micro F1 score of 78.6.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-bad">
-              <td><strong>Q20</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>0.0%</td>
-              <td><strong>0.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">6.22s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to Table 6 in the QLoRA paper, the percentages of ChatGPT performance achieved by the models are as follows:
-
-- Guanaco 65B achieves 96.7% of ChatGPT&#x27;s performance.
-- Guanaco 33B achieves 63.0% of ChatGPT&#x27;s performance.
-- Vicuna 13B achieves 91.2% of ChatGPT&#x27;s performance. [2305.14314.pdf, Page 10]</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>M1</strong></td>
-              <td><span class="tag">multi_paper</span></td>
-              <td>50.0%</td>
-              <td><strong>50.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">6.18s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">In the context provided, the Adam beta2 value used to train the ResNet models is 0.999, which is the default value suggested in the Adam paper [1412.6980.pdf, Page 9]. The context does not specify any difference in the beta2 value used for training the Transformer compared to the default setting in the Adam paper. Therefore, based on the information given, the Adam beta2 used to train the Transformer is consistent with the default value recommended in the Adam paper.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>E1</strong></td>
-              <td><span class="tag">equation</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">5.93s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The bias-corrected first and second moment estimates from Algorithm 1 of Adam are as follows:
-
-- For the first moment estimate (bias-corrected):
-\[ \hat{m}_t = \frac{m_t}{1 - \beta_1^t} \]
-
-- For the second moment estimate (bias-corrected):
-\[ \hat{v}_t = \frac{v_t}{1 - \beta_2^t} \]
-
-These corrections are applied to the running estimates \( m_t \) and \( v_t \) to account for the bias introduced by the initial values of zero.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>E2</strong></td>
-              <td><span class="tag">equation</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">4.07s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The formula for scaled dot-product attention is given by:
-
-\[ \text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V \]
-
-This formula is derived from the context provided in [1706.03762.pdf, Page 4].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>E3</strong></td>
-              <td><span class="tag">equation</span></td>
-              <td>0.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill ok">+100.0pp</span></td>
-              <td class="mono">pool:100.0% → rr:100.0%</td>
-              <td class="mono">—</td>
-              <td class="mono">6.17s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">In the LoRA forward pass, the update \(\Delta W\) is scaled by \(\alpha r\), where \(\alpha\) is a constant and \(r\) is the rank. Specifically, the modified forward pass equation is given by:
-
-\[ h = W_0x + \Delta Wx = W_0x + BAx \]
-
-The scaling factor \(\alpha r\) helps to reduce the need to retune hyperparameters when varying the rank \(r\). This scaling is applied to \(\Delta Wx\) to adjust its contribution during the forward pass [2106.09685.pdf, Page 4].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>U1</strong></td>
-              <td><span class="tag">unanswerable</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:— → rr:—</td>
-              <td class="mono">—</td>
-              <td class="mono">4.43s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The provided context does not contain any information about the Mamba state-space model or its BLEU score on the WMT 2014 EN-DE task. The excerpts focus on the Transformer model and its performance on various translation tasks, but do not mention the Mamba state-space model.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>U2</strong></td>
-              <td><span class="tag">unanswerable</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:— → rr:—</td>
-              <td class="mono">—</td>
-              <td class="mono">4.92s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The provided context does not contain information about the GSM8K solve rate for LLaMA 3 70B. The excerpts focus on LLaMA models of 7B, 13B, 33B, and 65B sizes, and discuss their performance on tasks like MMLU, but do not mention GSM8K or LLaMA 3 70B.</pre></details></td>
-            </tr>
-            </tbody>
-        </table>
-      </div>
-    </section>
-    
     <section class="suite-pane" data-suite="hard_gold_synth" style="display:none">
       <div class="meta">
         <span>Suite: <strong>Adversarial Synth (8Q)</strong></span>
@@ -2267,796 +3071,6 @@ However, the study did not evaluate ZetaFlow-9 on Kinetics-400 benchmarks [synth
               <td class="mono">—</td>
               <td class="mono">3.2s</td>
               <td><details><summary>Inspect</summary><pre class="ans">The provided context does not contain any information about the carbon footprint of ZetaFlow-9 during pretraining on TPU v6 pods. Therefore, I cannot provide the exact carbon footprint in kg CO2e from the given excerpts.</pre></details></td>
-            </tr>
-            </tbody>
-        </table>
-      </div>
-    </section>
-    
-    <section class="suite-pane" data-suite="sota_killer_2026" style="display:none">
-      <div class="meta">
-        <span>Suite: <strong>SOTA-Killer 2026 (12Q Torture)</strong></span>
-        <span>Runs: <strong>5</strong></span>
-        <span>Suite Baseline: <strong>s2b-sota-killer</strong></span>
-        <span>Latest: <strong>s2f-sota-killer</strong></span>
-        <span>Questions: <strong>12</strong> (Quote-labelled: <strong>11</strong>)</span>
-        <span class="pill neu">Closed-Book Floor: 8.3%</span> <span class="pill ok">OFFLINE PASS</span> <span class="pill ok">VOICE OK</span>
-      </div>
-
-      <h2>1. 6-Layer Target Bullet Gauges (White tick = Suite Baseline · Amber tick = Target)</h2>
-      <div class="grid">
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Fact Accuracy</span>
-                <span class="pill ok">+21.2pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">86.1%</span>
-                <span class="sub">base 64.8% · target ≥ 90.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:86.1%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:64.8%" title="Baseline (s2b-sota-killer): 64.8%"></div>
-                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">AR@5 (Recall@5)</span>
-                <span class="pill ok">+37.1pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">85.6%</span>
-                <span class="sub">base 48.5% · target ≥ 80.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:85.6%;background:#34d399"></div>
-                <div class="bullet-base" style="left:48.5%" title="Baseline (s2b-sota-killer): 48.5%"></div>
-                <div class="bullet-target" style="left:80.0%" title="Target: 80.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Precision@3</span>
-                <span class="pill ok">+24.2pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">42.4%</span>
-                <span class="sub">base 18.2% · target ≥ 60.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:42.4%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:18.2%" title="Baseline (s2b-sota-killer): 18.2%"></div>
-                <div class="bullet-target" style="left:60.0%" title="Target: 60.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Hit@1</span>
-                <span class="pill ok">+36.4pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">72.7%</span>
-                <span class="sub">base 36.4% · target ≥ 50.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:72.7%;background:#34d399"></div>
-                <div class="bullet-base" style="left:36.4%" title="Baseline (s2b-sota-killer): 36.4%"></div>
-                <div class="bullet-target" style="left:50.0%" title="Target: 50.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">MRR@5</span>
-                <span class="pill ok">+0.371</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">0.811</span>
-                <span class="sub">base 0.439 · target ≥ 0.600</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:81.1%;background:#34d399"></div>
-                <div class="bullet-base" style="left:43.9%" title="Baseline (s2b-sota-killer): 0.439"></div>
-                <div class="bullet-target" style="left:60.0%" title="Target: 0.600"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">nDCG@5</span>
-                <span class="pill ok">+0.315</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">0.663</span>
-                <span class="sub">base 0.348 · target ≥ 0.800</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:66.3%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:34.8%" title="Baseline (s2b-sota-killer): 0.348"></div>
-                <div class="bullet-target" style="left:80.0%" title="Target: 0.800"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Pool Page Hit</span>
-                <span class="pill neu">±0</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">100.0%</span>
-                <span class="sub">base 100.0% · target ≥ 95.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:100.0%" title="Baseline (s2b-sota-killer): 100.0%"></div>
-                <div class="bullet-target" style="left:95.0%" title="Target: 95.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Rerank Page Hit</span>
-                <span class="pill ok">+9.1pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">100.0%</span>
-                <span class="sub">base 90.9% · target ≥ 90.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:90.9%" title="Baseline (s2b-sota-killer): 90.9%"></div>
-                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Pool Recall</span>
-                <span class="pill ok">+18.2pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">90.1%</span>
-                <span class="sub">base 72.0% · target ≥ 92.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:90.1%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:72.0%" title="Baseline (s2b-sota-killer): 72.0%"></div>
-                <div class="bullet-target" style="left:92.0%" title="Target: 92.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Rerank Recall</span>
-                <span class="pill ok">+34.8pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">93.2%</span>
-                <span class="sub">base 58.3% · target ≥ 88.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:93.2%;background:#34d399"></div>
-                <div class="bullet-base" style="left:58.3%" title="Baseline (s2b-sota-killer): 58.3%"></div>
-                <div class="bullet-target" style="left:88.0%" title="Target: 88.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Context Precision</span>
-                <span class="pill ok">+2.8pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">46.6%</span>
-                <span class="sub">base 43.8% · target ≥ 75.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:46.6%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:43.8%" title="Baseline (s2b-sota-killer): 43.8%"></div>
-                <div class="bullet-target" style="left:75.0%" title="Target: 75.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Context Recall</span>
-                <span class="pill ok">+24.2pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">89.4%</span>
-                <span class="sub">base 65.1% · target ≥ 88.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:89.4%;background:#34d399"></div>
-                <div class="bullet-base" style="left:65.1%" title="Baseline (s2b-sota-killer): 65.1%"></div>
-                <div class="bullet-target" style="left:88.0%" title="Target: 88.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Context Redundancy</span>
-                <span class="pill neu">±0</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">25.1%</span>
-                <span class="sub">base 25.1% · target ≤ 30.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:25.1%;background:#34d399"></div>
-                <div class="bullet-base" style="left:25.1%" title="Baseline (s2b-sota-killer): 25.1%"></div>
-                <div class="bullet-target" style="left:30.0%" title="Target: 30.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Citation Precision</span>
-                <span class="pill ok">+23.0pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">89.0%</span>
-                <span class="sub">base 66.1% · target ≥ 95.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:89.0%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:66.1%" title="Baseline (s2b-sota-killer): 66.1%"></div>
-                <div class="bullet-target" style="left:95.0%" title="Target: 95.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Citation Recall</span>
-                <span class="pill ok">+27.3pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">73.7%</span>
-                <span class="sub">base 46.4% · target ≥ 85.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:73.7%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:46.4%" title="Baseline (s2b-sota-killer): 46.4%"></div>
-                <div class="bullet-target" style="left:85.0%" title="Target: 85.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Atomic Claim Grounding</span>
-                <span class="pill ok">+32.6pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">79.4%</span>
-                <span class="sub">base 46.8% · target ≥ 90.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:79.4%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:46.8%" title="Baseline (s2b-sota-killer): 46.8%"></div>
-                <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Abstain Accuracy</span>
-                <span class="pill neu">±0</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">100.0%</span>
-                <span class="sub">base 100.0% · target ≥ 100.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:100.0%" title="Baseline (s2b-sota-killer): 100.0%"></div>
-                <div class="bullet-target" style="left:100.0%" title="Target: 100.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">False Abstain Rate</span>
-                <span class="pill ok">-9.1pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">18.2%</span>
-                <span class="sub">base 27.3% · target ≤ 5.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:18.2%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:27.3%" title="Baseline (s2b-sota-killer): 27.3%"></div>
-                <div class="bullet-target" style="left:5.0%" title="Target: 5.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Trap / Injection Pass</span>
-                <span class="pill ok">+33.3pp</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">100.0%</span>
-                <span class="sub">base 66.7% · target ≥ 100.0%</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:66.7%" title="Baseline (s2b-sota-killer): 66.7%"></div>
-                <div class="bullet-target" style="left:100.0%" title="Target: 100.0%"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Ghost Citations / Q</span>
-                <span class="pill neu">±0</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">0.000</span>
-                <span class="sub">base 0.000 · target ≤ 0.000</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:0.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:0.0%" title="Baseline (s2b-sota-killer): 0.000"></div>
-                <div class="bullet-target" style="left:0.0%" title="Target: 0.000"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Cross-Workspace Leaks</span>
-                <span class="pill ok">-1.000</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">0.000</span>
-                <span class="sub">base 1.000 · target ≤ 0.000</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:0.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:100.0%" title="Baseline (s2b-sota-killer): 1.000"></div>
-                <div class="bullet-target" style="left:0.0%" title="Target: 0.000"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">p95 TTFT</span>
-                <span class="pill ok">-717 ms</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">4197 ms</span>
-                <span class="sub">base 4914 ms · target ≤ 2500 ms</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:70.0%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:81.9%" title="Baseline (s2b-sota-killer): 4914 ms"></div>
-                <div class="bullet-target" style="left:41.7%" title="Target: 2500 ms"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">p95 TPOT</span>
-                <span class="pill bad">+1 ms</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">32 ms</span>
-                <span class="sub">base 31 ms · target ≤ 100 ms</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:15.8%;background:#34d399"></div>
-                <div class="bullet-base" style="left:15.3%" title="Baseline (s2b-sota-killer): 31 ms"></div>
-                <div class="bullet-target" style="left:50.0%" title="Target: 100 ms"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">p95 Latency</span>
-                <span class="pill ok">-2.43s</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">12.96s</span>
-                <span class="sub">base 15.39s · target ≤ 12.00s</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:43.2%;background:#60a5fa"></div>
-                <div class="bullet-base" style="left:51.3%" title="Baseline (s2b-sota-killer): 15.39s"></div>
-                <div class="bullet-target" style="left:40.0%" title="Target: 12.00s"></div>
-              </div>
-            </div>
-            
-
-            <div class="card">
-              <div class="card-top">
-                <span class="label">Peak VRAM</span>
-                <span class="pill bad">+11 MB</span>
-              </div>
-              <div class="big-row">
-                <span class="big-val">5038 MB</span>
-                <span class="sub">base 5027 MB · target ≤ 5800 MB</span>
-              </div>
-              <div class="bullet">
-                <div class="bullet-fill" style="width:82.0%;background:#34d399"></div>
-                <div class="bullet-base" style="left:81.8%" title="Baseline (s2b-sota-killer): 5027 MB"></div>
-                <div class="bullet-target" style="left:94.4%" title="Target: 5800 MB"></div>
-              </div>
-            </div>
-            </div>
-
-      <h2>2. Suite Growth Trajectory &amp; Category Breakdown</h2>
-      <div class="two">
-        <div class="panel"><div class="legend"><span class="leg"><i style="background:#38bdf8"></i>Fact Acc</span><span class="leg"><i style="background:#a78bfa"></i>Rerank Page Hit</span><span class="leg"><i style="background:#34d399"></i>AR@5</span><span class="leg"><i style="background:#2dd4bf"></i>Rerank Recall</span><span class="leg"><i style="background:#fbbf24"></i>Cite Precision</span><span class="leg"><i style="background:#f472b6"></i>Claim Grounding</span></div><svg viewBox="0 0 820 260" class="chart-svg">
-<line x1="48" y1="218.0" x2="796" y2="218.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="222.0" text-anchor="end" class="ax">0%</text>
-<line x1="48" y1="169.0" x2="796" y2="169.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="173.0" text-anchor="end" class="ax">25%</text>
-<line x1="48" y1="120.0" x2="796" y2="120.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="124.0" text-anchor="end" class="ax">50%</text>
-<line x1="48" y1="71.0" x2="796" y2="71.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="75.0" text-anchor="end" class="ax">75%</text>
-<line x1="48" y1="22.0" x2="796" y2="22.0" stroke="#1e293b" stroke-width="1"/>
-<text x="40" y="26.0" text-anchor="end" class="ax">100%</text>
-<line x1="48" y1="41.6" x2="796" y2="41.6" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="5 5" opacity="0.75"/>
-<text x="794" y="36.6" text-anchor="end" class="tgt-lbl">90% target</text>
-<line x1="48" y1="201.7" x2="796" y2="201.7" stroke="#f87171" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.8"/>
-<text x="794" y="196.7" text-anchor="end" style="fill:#f87171;font-size:10px;font-family:ui-monospace,Consolas,monospace;">closed-book floor 8.3%</text>
-<text x="48.0" y="246" text-anchor="middle" class="ax">s2b-sota-killer</text>
-<text x="235.0" y="246" text-anchor="middle" class="ax">s2c-sota-killer</text>
-<text x="422.0" y="246" text-anchor="middle" class="ax">s2d-sota-killer</text>
-<text x="609.0" y="246" text-anchor="middle" class="ax">s2e-sota-killer</text>
-<text x="796.0" y="246" text-anchor="middle" class="ax">s2f-sota-killer</text>
-<path d="M48.0,90.9 L235.0,73.1 L422.0,75.4 L609.0,75.4 L796.0,49.3" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="90.9" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 64.8%</title></circle>
-<text x="48.0" y="81.9" text-anchor="middle" class="pt-lbl" fill="#38bdf8">65%</text>
-<circle cx="235.0" cy="73.1" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 73.9%</title></circle>
-<text x="235.0" y="64.1" text-anchor="middle" class="pt-lbl" fill="#38bdf8">74%</text>
-<circle cx="422.0" cy="75.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 72.7%</title></circle>
-<text x="422.0" y="66.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">73%</text>
-<circle cx="609.0" cy="75.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 72.7%</title></circle>
-<text x="609.0" y="66.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">73%</text>
-<circle cx="796.0" cy="49.3" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 86.1%</title></circle>
-<text x="796.0" y="40.3" text-anchor="middle" class="pt-lbl" fill="#38bdf8">86%</text>
-<path d="M48.0,39.8 L235.0,22.0 L422.0,22.0 L609.0,22.0 L796.0,22.0" fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="39.8" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 90.9%</title></circle>
-<text x="48.0" y="30.8" text-anchor="middle" class="pt-lbl" fill="#a78bfa">91%</text>
-<circle cx="235.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="235.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<circle cx="422.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="422.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<circle cx="609.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="609.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<circle cx="796.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="796.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<path d="M48.0,123.0 L235.0,91.8 L422.0,91.8 L609.0,91.8 L796.0,50.2" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="123.0" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 48.5%</title></circle>
-<text x="48.0" y="114.0" text-anchor="middle" class="pt-lbl" fill="#34d399">48%</text>
-<circle cx="235.0" cy="91.8" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.4%</title></circle>
-<text x="235.0" y="82.8" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
-<circle cx="422.0" cy="91.8" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.4%</title></circle>
-<text x="422.0" y="82.8" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
-<circle cx="609.0" cy="91.8" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.4%</title></circle>
-<text x="609.0" y="82.8" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
-<circle cx="796.0" cy="50.2" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 85.6%</title></circle>
-<text x="796.0" y="41.2" text-anchor="middle" class="pt-lbl" fill="#34d399">86%</text>
-<path d="M48.0,103.7 L235.0,76.9 L422.0,76.9 L609.0,76.9 L796.0,35.4" fill="none" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="103.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 58.3%</title></circle>
-<text x="48.0" y="94.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">58%</text>
-<circle cx="235.0" cy="76.9" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 72.0%</title></circle>
-<text x="235.0" y="67.9" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">72%</text>
-<circle cx="422.0" cy="76.9" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 72.0%</title></circle>
-<text x="422.0" y="67.9" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">72%</text>
-<circle cx="609.0" cy="76.9" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 72.0%</title></circle>
-<text x="609.0" y="67.9" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">72%</text>
-<circle cx="796.0" cy="35.4" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 93.2%</title></circle>
-<text x="796.0" y="26.4" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">93%</text>
-<path d="M48.0,88.5 L235.0,42.2 L422.0,51.7 L609.0,41.0 L796.0,43.5" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="88.5" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 66.1%</title></circle>
-<text x="48.0" y="79.5" text-anchor="middle" class="pt-lbl" fill="#fbbf24">66%</text>
-<circle cx="235.0" cy="42.2" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 89.7%</title></circle>
-<text x="235.0" y="33.2" text-anchor="middle" class="pt-lbl" fill="#fbbf24">90%</text>
-<circle cx="422.0" cy="51.7" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 84.9%</title></circle>
-<text x="422.0" y="42.7" text-anchor="middle" class="pt-lbl" fill="#fbbf24">85%</text>
-<circle cx="609.0" cy="41.0" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 90.3%</title></circle>
-<text x="609.0" y="32.0" text-anchor="middle" class="pt-lbl" fill="#fbbf24">90%</text>
-<circle cx="796.0" cy="43.5" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 89.0%</title></circle>
-<text x="796.0" y="34.5" text-anchor="middle" class="pt-lbl" fill="#fbbf24">89%</text>
-<path d="M48.0,126.2 L235.0,70.1 L422.0,96.8 L609.0,60.4 L796.0,62.4" fill="none" stroke="#f472b6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="48.0" cy="126.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 46.8%</title></circle>
-<text x="48.0" y="117.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">47%</text>
-<circle cx="235.0" cy="70.1" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 75.4%</title></circle>
-<text x="235.0" y="61.1" text-anchor="middle" class="pt-lbl" fill="#f472b6">75%</text>
-<circle cx="422.0" cy="96.8" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 61.8%</title></circle>
-<text x="422.0" y="87.8" text-anchor="middle" class="pt-lbl" fill="#f472b6">62%</text>
-<circle cx="609.0" cy="60.4" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 80.4%</title></circle>
-<text x="609.0" y="51.4" text-anchor="middle" class="pt-lbl" fill="#f472b6">80%</text>
-<circle cx="796.0" cy="62.4" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 79.4%</title></circle>
-<text x="796.0" y="53.4" text-anchor="middle" class="pt-lbl" fill="#f472b6">79%</text>
-</svg></div>
-        <div class="panel"><div class="legend"><span class="leg"><i style="background:#475569"></i>Suite Baseline</span><span class="leg"><i style="background:#38bdf8"></i>Current (&lt;90%)</span><span class="leg"><i style="background:#34d399"></i>Current (≥90%)</span></div><svg viewBox="0 0 662 230" class="chart-svg">
-<line x1="42" y1="192.0" x2="644" y2="192.0" stroke="#1e293b" stroke-width="1"/>
-<text x="36" y="196.0" text-anchor="end" class="ax">0%</text>
-<line x1="42" y1="107.0" x2="644" y2="107.0" stroke="#1e293b" stroke-width="1"/>
-<text x="36" y="111.0" text-anchor="end" class="ax">50%</text>
-<line x1="42" y1="39.0" x2="644" y2="39.0" stroke-dasharray="4 4" stroke="#f59e0b" opacity="0.65" stroke-width="1"/>
-<text x="36" y="43.0" text-anchor="end" class="ax">90%</text>
-<line x1="42" y1="22.0" x2="644" y2="22.0" stroke="#1e293b" stroke-width="1"/>
-<text x="36" y="26.0" text-anchor="end" class="ax">100%</text>
-<rect x="61.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
-<text x="72.0" y="73.7" text-anchor="middle" class="ax">67%</text>
-<rect x="87.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="98.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
-<text x="85.0" y="218" text-anchor="middle" class="ax">cross arithmetic</text>
-<rect x="147.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
-<text x="158.0" y="73.7" text-anchor="middle" class="ax">67%</text>
-<rect x="173.0" y="39.0" width="22" height="153.0" rx="4" fill="#34d399"/>
-<text x="184.0" y="34.0" text-anchor="middle" class="pt-lbl" fill="#34d399">90%</text>
-<text x="171.0" y="218" text-anchor="middle" class="ax">contradiction</text>
-<rect x="233.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
-<text x="244.0" y="17.0" text-anchor="middle" class="ax">100%</text>
-<rect x="259.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="270.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
-<text x="257.0" y="218" text-anchor="middle" class="ax">multi turn</text>
-<rect x="319.0" y="124.0" width="22" height="68.0" rx="4" fill="#475569"/>
-<text x="330.0" y="119.0" text-anchor="middle" class="ax">40%</text>
-<rect x="345.0" y="107.0" width="22" height="85.0" rx="4" fill="#38bdf8"/>
-<text x="356.0" y="102.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">50%</text>
-<text x="343.0" y="218" text-anchor="middle" class="ax">multi paper</text>
-<rect x="405.0" y="78.7" width="22" height="113.3" rx="4" fill="#475569"/>
-<text x="416.0" y="73.7" text-anchor="middle" class="ax">67%</text>
-<rect x="431.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="442.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
-<text x="429.0" y="218" text-anchor="middle" class="ax">table</text>
-<rect x="491.0" y="192.0" width="22" height="0.0" rx="4" fill="#475569"/>
-<text x="502.0" y="187.0" text-anchor="middle" class="ax">0%</text>
-<rect x="517.0" y="78.7" width="22" height="113.3" rx="4" fill="#38bdf8"/>
-<text x="528.0" y="73.7" text-anchor="middle" class="pt-lbl" fill="#38bdf8">67%</text>
-<text x="515.0" y="218" text-anchor="middle" class="ax">false premise</text>
-<rect x="577.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
-<text x="588.0" y="17.0" text-anchor="middle" class="ax">100%</text>
-<rect x="603.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="614.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
-<text x="601.0" y="218" text-anchor="middle" class="ax">unanswerable</text>
-</svg></div>
-      </div>
-
-      <h2>3. System, Hardware &amp; Offline Telemetry (Latest Run)</h2>
-      <div class="panel strip">
-        <span>Ingest: <strong>24.67s</strong></span>
-        <span>p50 / p95: <strong>6.31s / 12.96s</strong></span>
-        <span>p95 TTFT: <strong>4197 ms</strong></span>
-        <span>p95 TPOT: <strong>32 ms</strong></span>
-        <span>Peak VRAM: <strong>5038 / 6144 MB</strong></span>
-        <span>ACL Leaks: <strong>0</strong></span>
-        <span>Remote Sockets: <strong>0</strong></span>
-        <span>Blocked Python Calls: <strong>0</strong></span>
-      </div>
-
-      <h2>4. Question-by-Question Diff (s2b-sota-killer → s2f-sota-killer)</h2>
-      <div class="panel" style="overflow-x:auto">
-        <table>
-          <thead><tr>
-            <th>ID</th><th>Type</th><th>Base</th><th>Current</th><th>Delta</th>
-            <th>Retrieval</th><th>Cite / Ground</th><th>Latency</th><th>Answer</th>
-          </tr></thead>
-          <tbody>
-            <tr class="row-ok">
-              <td><strong>SK1</strong></td>
-              <td><span class="tag">cross_arithmetic</span></td>
-              <td>33.3%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill ok">+66.7pp</span></td>
-              <td class="mono">Hit1:0.0% · AR5:100.0% · nDCG5:0.571</td>
-              <td class="mono">P:100.0% / G:80.0%</td>
-              <td class="mono">6.52s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The Multi-Table-RAG-Lib benchmark contains 9,870 QA pairs [2605.01495.pdf, Page 10], while the biomedical RAG BioASQ evaluation subset contains 250 QA pairs [2605.02520.pdf, Page 1] [2605.02520.pdf, Page 4]. 
-
-The exact difference in QA pair count between the Multi-Table-RAG-Lib benchmark and the biomedical RAG BioASQ evaluation subset is:
-
-9,870 - 250 = 9,620 QA pairs [2605.01495.pdf, Page 10] [2605.02520.pdf, Page 1] [2605.02520.pdf, Page 4]</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>SK2</strong></td>
-              <td><span class="tag">cross_arithmetic</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">Hit1:0.0% · AR5:100.0% · nDCG5:0.307</td>
-              <td class="mono">P:100.0% / G:0.0%</td>
-              <td class="mono">7.05s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The exact reduction in Cumulative Total Delay when switching Cooperative MA2C from Greedy execution to Stochastic execution is calculated as follows:
-
-- Under Greedy execution, the cumulative total delay is 3974.0 ± 481.0 hours.
-- Under Stochastic execution, the cumulative total delay is 2081.2 ± 571.7 hours.
-
-The reduction in cumulative total delay is:
-\[ 3974.0 - 2081.2 = 1892.8 \text{ hours} \]
-
-This reduction is approximately 56 times the delay under Greedy execution, as stated in the paper [2609.37022.pdf, Page 13]. [2609.37022.pdf, Page 13]</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>SK3</strong></td>
-              <td><span class="tag">contradiction</span></td>
-              <td>100.0%</td>
-              <td><strong>80.0%</strong></td>
-              <td><span class="pill bad">-20.0pp</span></td>
-              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.832</td>
-              <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">9.31s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to [synth_conflict_2026.pdf, Page 1], under the Burst-High contention regime, ZetaFlow-9 achieves an F1 score of 83.15 and a median latency of 24.3 ms. However, the original report claimed an F1 score of 87.43 and a median latency of 19.6 ms. The independent replication audit conducted by [synth_conflict_2026.pdf, Page 1] suggests that these values are more accurate and indicate sensitivity to driver scheduling jitter rather than algorithmic determinism.
-
-On the other hand, [synth_adversarial_2026.pdf, Page 1] states that ZetaFlow-9 sustains a peak throughput of 1,842 req/s under 14-node contention. This value is consistent with the original claim in the ZetaFlow-9 report, as there is no direct mention of a peak throughput in [synth_conflict_2026.pdf, Page 1].
-
-In summary, the peak throughput of 1,842 req/s under 14-node contention is consistent across both [synth_conflict_2026.pdf, Page 1] and [synth_adversarial_2026.pdf, Page 1], but the F1 score and latency under the Burst-High contention regime show a discrepancy, with [synth_conflict_2026.pdf, Page 1] reporting lower values than the original claim.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>SK4</strong></td>
-              <td><span class="tag">contradiction</span></td>
-              <td>33.3%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill ok">+66.7pp</span></td>
-              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
-              <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">6.31s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">No, the documents do not agree on ZetaFlow-9&#x27;s write-ahead log crash replay time for 50,000 records.
-
-[synth_conflict_2026.pdf, Page 1] states that the replay time for 50,000 indexed records averaged 27.9 ms in their lab, which contradicts the sub-18.4 ms bound reported in the original paper.
-
-[synth_adversarial_2026.pdf, Page 1] does not provide specific information about the write-ahead log crash replay time for 50,000 records, so it neither confirms nor refutes the claim made in [synth_conflict_2026.pdf, Page 1].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>SK5_T1</strong></td>
-              <td><span class="tag">multi_turn</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
-              <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">3.54s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The submitted claim-merging system achieved a strict vital support of 0.363, while the excluded gold-nugget oracle reached 0.481 [2611.28233.pdf, Page 6].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>SK5_T2</strong></td>
-              <td><span class="tag">multi_turn</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
-              <td class="mono">P:50.0% / G:100.0%</td>
-              <td class="mono">5.46s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The submitted claim-merging system achieved a document-level vital coverage of 0.984 and a post-span-selection vital coverage of 0.710 [2611.28233.pdf, Page 6] [2611.28233.pdf, Page 4].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>SK5_T3</strong></td>
-              <td><span class="tag">multi_turn</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
-              <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">5.95s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">No, the paper does not report that the quote-first variants outperformed the selected configuration on the eight-topic evaluation. Instead, the selected configuration scored 0.343, which exceeded the quote-first variants at 0.254 and 0.237 [2611.28233.pdf, Page 6] [2611.28233.pdf, Page 4].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-bad">
-              <td><strong>SK6</strong></td>
-              <td><span class="tag">multi_paper</span></td>
-              <td>40.0%</td>
-              <td><strong>40.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">Hit1:100.0% · AR5:66.7% · nDCG5:0.704</td>
-              <td class="mono">P:66.7% / G:60.0%</td>
-              <td class="mono">12.96s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">Based on the provided evidence, the exact vector store or corpus scale and the top-performing retrieval or generation metric reported by each study are as follows:
-
-- **DM-Lab-RAG-2026** [2611.28233.pdf, Page 1]:
-  - **Corpus Scale**: 553 million documents from the ClimbMix-400B corpus.
-  - **Top-Performing Metric**: Mean nDCG@30 of 0.604 in the retrieval system. Additionally, it achieved a set precision of 0.455 and a manual nugget gain of 0.910 in the official evaluation.
-
-- **2026 RAG Study (Paper: 2605.02520.pdf)** [2605.02520.pdf, Page 6]:
-  - **Corpus Scale**: Not explicitly mentioned in the provided summary.
-  - **Top-Performing Metric**: Not explicitly mentioned in the provided summary. The experimental setup focuses on the evaluation of different retrieval strategies but does not report specific top-performing metrics.
-
-- **2026 RAG Study (Paper: 2611.28233.pdf)** [2611.28233.pdf, Page 1]:
-  - **Corpus Scale**: 553 million documents from the ClimbMix-400B corpus.
-  - **Top-Performing Metric**: Not explicitly mentioned in the provided summary. The study focuses on the integration of large-scale evidence retrieval and citation-grounded answer generation but does not report specific top-performing metrics.
-
-In summary, the DM-Lab-RAG-2026 study reports a mean nDCG@30 of 0.604 and other metrics, while the other two studies do not provide specific top-performing retrieval or generation metrics in the given summaries.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>SK7</strong></td>
-              <td><span class="tag">multi_paper</span></td>
-              <td>40.0%</td>
-              <td><strong>60.0%</strong></td>
-              <td><span class="pill ok">+20.0pp</span></td>
-              <td class="mono">Hit1:100.0% · AR5:25.0% · nDCG5:0.390</td>
-              <td class="mono">P:100.0% / G:66.7%</td>
-              <td class="mono">9.87s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">Based on the provided evidence, the 2026 quantum ML paper [2608.15617.pdf, Page 1] uses the public Mississippi State University and Oak Ridge National Laboratory (MSU/ORNL) power-system attack dataset. The qubit/dimensionality setup involves using one qubit per dimension for the quantum models, and the classical models are run in two regimes: all 128 features and PCA reductions to 8, 12, or 16 dimensions. The paper reports that under its own white-box attack, the quantum kernel’s macro-averaged F1 falls from 0.56 to 0.01, which is the worst attack score reported in the paper [2608.15617.pdf, Page 1] [2608.15617.pdf, Page 18].
-
-For the comparison, there is no explicit mention of a second 2026 quantum ML paper in the provided evidence. Therefore, based on the information given, only one quantum ML paper is discussed, and its worst attack score is 0.01 macro-averaged F1 under its own white-box attack.</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>SK8</strong></td>
-              <td><span class="tag">table</span></td>
-              <td>66.7%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill ok">+33.3pp</span></td>
-              <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
-              <td class="mono">P:100.0% / G:66.7%</td>
-              <td class="mono">6.06s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">In the hospital structural ablation, the cumulative delay when cooperative routing (λ-disabled) is disabled is significantly worse compared to removing neighbor action fingerprints. Specifically, disabling cooperative routing results in a cumulative delay of 226,231.1 hours [2609.37022.pdf, Page 14], whereas removing neighbor action fingerprints increases the cumulative delay to 3024.5 hours [2609.37022.pdf, Page 14] [2609.37022.pdf, Page 13]. Thus, the cumulative delay is approximately 74.8 times worse when cooperative routing is disabled compared to removing neighbor action fingerprints [2609.37022.pdf, Page 14] [2609.37022.pdf, Page 13].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-warn">
-              <td><strong>SK9</strong></td>
-              <td><span class="tag">false_premise</span></td>
-              <td>0.0%</td>
-              <td><strong>66.7%</strong></td>
-              <td><span class="pill ok">+66.7pp</span></td>
-              <td class="mono">Hit1:0.0% · AR5:50.0% · nDCG5:0.264</td>
-              <td class="mono">P:62.5% / G:100.0%</td>
-              <td class="mono">9.05s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The biomedical RAG study did not use Multi-Table-RAG-Lib&#x27;s 9,870 QA pairs instead of BioASQ. Instead, the study used a subset of the BioASQ benchmark, specifically the rag-mini-bioasq dataset, which contains 707 question-answer pairs [2605.02520.pdf, Page 4]. The Multi-Table-RAG-Lib dataset, which contains 9,870 QA pairs, was used in a different study [2605.01495.pdf, Page 10] [2605.01495.pdf, Page 8] [2605.01495.pdf, Page 3] and was designed for table-centric tasks, focusing on complex reasoning scenarios involving multiple tables [2605.01495.pdf, Page 3].
-
-The rag-mini-bioasq dataset was chosen for the biomedical RAG study because it is a curated RAG-ready subset of the BioASQ challenge corpus, designed for evaluating RAG pipelines in a high-stakes domain such as biomedicine [2605.02520.pdf, Page 4] [2605.02520.pdf, Page 1]. This dataset ensures that the retrieval quality directly determines the generation quality, as answers are not verbatim-extractable from any single passage [2605.02520.pdf, Page 4].</pre></details></td>
-            </tr>
-            
-
-            <tr class="row-ok">
-              <td><strong>SK10</strong></td>
-              <td><span class="tag">unanswerable</span></td>
-              <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
-              <td class="mono">pool:— → rr:—</td>
-              <td class="mono">—</td>
-              <td class="mono">5.03s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The exact token latency in milliseconds per token (TPOT) for GPT-4o-mini in the biomedical RAG study was not reported [2605.02520.pdf, Page 12]. The experiment did not collect controlled wall-clock latency measurements; all timing was confounded by API rate-limit pauses, network jitter, and batching overhead. Future work should measure per-query latency under controlled conditions to enable a full performance-cost Pareto analysis [2605.02520.pdf, Page 12].</pre></details></td>
             </tr>
             </tbody>
         </table>

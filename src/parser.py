@@ -1354,6 +1354,71 @@ def _build_parent_and_row_groups(ast_data: dict, pdf_file: Path) -> None:
     ast_data["chunker_version"] = "pc-2"
 
 
+def _sort_blocks_column_aware(blocks: list[tuple], page_width: float) -> list[tuple]:
+    """Order PyMuPDF text blocks without interleaving 2-column academic layouts."""
+    if len(blocks) <= 1 or page_width <= 0:
+        return sorted(blocks, key=lambda b: (round(float(b[1]), 1), round(float(b[0]), 1)))
+    mid_x = page_width * 0.5
+    wide_thresh = page_width * 0.58
+
+    def _kind(b: tuple) -> str:
+        x0, y0, x1, y1 = float(b[0]), float(b[1]), float(b[2]), float(b[3])
+        w = x1 - x0
+        if w >= wide_thresh or (x0 < mid_x - 25.0 and x1 > mid_x + 25.0):
+            return "wide"
+        cx = (x0 + x1) * 0.5
+        return "left" if cx < mid_x else "right"
+
+    kinds = [_kind(b) for b in blocks]
+    if kinds.count("left") < 2 or kinds.count("right") < 2:
+        return sorted(blocks, key=lambda b: (round(float(b[1]), 1), round(float(b[0]), 1)))
+
+    wides = sorted([b for b, k in zip(blocks, kinds) if k == "wide"], key=lambda b: float(b[1]))
+    narrow = [(b, k) for b, k in zip(blocks, kinds) if k != "wide"]
+
+    ordered: list[tuple] = []
+    prev_y = -1e9
+    for wb in wides:
+        wy0 = float(wb[1])
+        band_left = sorted(
+            [b for b, k in narrow if k == "left" and prev_y <= float(b[1]) < wy0],
+            key=lambda b: float(b[1]),
+        )
+        band_right = sorted(
+            [b for b, k in narrow if k == "right" and prev_y <= float(b[1]) < wy0],
+            key=lambda b: float(b[1]),
+        )
+        ordered.extend(band_left)
+        ordered.extend(band_right)
+        ordered.append(wb)
+        prev_y = wy0 + 0.01
+        narrow = [(b, k) for b, k in narrow if float(b[1]) >= wy0]
+
+    rem_left = sorted([b for b, k in narrow if k == "left"], key=lambda b: float(b[1]))
+    rem_right = sorted([b for b, k in narrow if k == "right"], key=lambda b: float(b[1]))
+    ordered.extend(rem_left)
+    ordered.extend(rem_right)
+    return ordered
+
+
+def _caption_horizontally_aligned(
+    chunk_bbox: list[float],
+    table_bbox: list[float],
+    page_width: float = 595.0,
+) -> bool:
+    """Require horizontal overlap (>=0.30) or close center alignment to prevent cross-column caption hijacks."""
+    cx0, _, cx1, _ = [float(v) for v in chunk_bbox]
+    tx0, _, tx1, _ = [float(v) for v in table_bbox]
+    cw = max(1.0, cx1 - cx0)
+    tw = max(1.0, tx1 - tx0)
+    overlap_x = max(0.0, min(cx1, tx1) - max(cx0, tx0))
+    if overlap_x / min(cw, tw) >= 0.30:
+        return True
+    c_cx = (cx0 + cx1) * 0.5
+    t_cx = (tx0 + tx1) * 0.5
+    return abs(c_cx - t_cx) <= (page_width * 0.25)
+
+
 def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
     """Recover missed blocks (IoU+Jaccard deduped), reconcile tables, inherit captions, and extract URIs."""
     links_by_page, blocks_by_page, structured_urls = _extract_page_links_and_blocks(pdf_file)
@@ -1578,6 +1643,8 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
                     continue
                 cbb = c.get("bbox")
                 if not (isinstance(cbb, list) and len(cbb) == 4):
+                    continue
+                if not _caption_horizontally_aligned(cbb, t["bbox"]):
                     continue
                 dist = ty0 - float(cbb[3])
                 if -8.0 <= dist <= 120.0:
@@ -1811,15 +1878,33 @@ def _run_opendataloader(
             quiet=effective_quiet,
             java_opts=applied_java_opts,
         ) as odl_meta:
-            opendataloader_pdf.convert(
-                input_path=input_paths,
-                output_dir=str(output_dir),
-                format="json",
-                table_method="cluster",
-                image_output="off",
-                reading_order="xycut",
-                quiet=effective_quiet,
+            import subprocess as _sp
+            import sys as _sys
+
+            odl_script = (
+                "import json, sys, opendataloader_pdf; "
+                "p = json.loads(sys.argv[1]); "
+                "opendataloader_pdf.convert("
+                "input_path=p['input_path'], output_dir=p['output_dir'], "
+                "format='json', table_method='cluster', image_output='off', "
+                "reading_order='xycut', quiet=p['quiet'])"
             )
+            payload_json = json.dumps({
+                "input_path": input_paths,
+                "output_dir": str(output_dir),
+                "quiet": effective_quiet,
+            })
+            timeout_s = max(120, 60 * len(pdf_files))
+            proc = _sp.Popen([_sys.executable, "-c", odl_script, payload_json])
+            try:
+                rc = proc.wait(timeout=timeout_s)
+                if rc != 0:
+                    raise RuntimeError(f"OpenDataLoader subprocess exited with code {rc}")
+            except _sp.TimeoutExpired as exc:
+                from src.server_manager import _terminate_pid_tree
+
+                _terminate_pid_tree(int(proc.pid), timeout=5.0)
+                raise TimeoutError(f"OpenDataLoader timed out after {timeout_s}s and was terminated") from exc
             odl_meta["wall_ms"] = round((time.perf_counter() - t_odl) * 1000, 1)
     finally:
         stop_watch.set()
@@ -1846,10 +1931,13 @@ def _parse_with_pymupdf(pdf_file: Path) -> dict:
     finding_parts: list[str] = []
     title = pdf_file.stem
 
+    parser_warnings: list[str] = []
     with pymupdf.open(str(pdf_file)) as doc:
+        if len(doc) == 0:
+            parser_warnings.append("PDF contains 0 pages")
         for page_idx, page in enumerate(doc, start=1):
-            blocks = page.get_text("blocks") or []
-            blocks.sort(key=lambda b: (round(float(b[1]), 1), round(float(b[0]), 1)))
+            raw_blocks = page.get_text("blocks") or []
+            blocks = _sort_blocks_column_aware(raw_blocks, float(page.rect.width or 595.0))
 
             if page_idx == 1 and blocks:
                 for b in blocks[:4]:
@@ -1952,6 +2040,7 @@ def _parse_with_pymupdf(pdf_file: Path) -> dict:
         "title": title,
         "parser_mode": "pymupdf",
         "text_chunks": text_chunks,
+        "parser_warnings": parser_warnings,
         "tables": tables,
         "figures": figures,
         "references": references[:150],

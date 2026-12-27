@@ -958,7 +958,7 @@ META_CONV_RE = re.compile(
 
 
 @app.post("/api/chat/stream")
-async def chat_stream(req: ChatRequest) -> StreamingResponse:
+async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
     retriever, synthesizer = _require_services()
     settings = get_settings()
     run_id = new_run_id("query")
@@ -1085,40 +1085,52 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                             },
                         )
 
-                # Stream tokens from worker thread without blocking asyncio loop
-                loop = asyncio.get_running_loop()
-                token_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
-
-                def _producer() -> None:
-                    try:
-                        for piece in synthesizer.stream_response(
-                            payload,
-                            max_context_chars=req.max_context_chars,
-                            disable_thinking=req.disable_thinking,
-                            temperature=req.temperature,
-                            history=req.history[-16:],
-                        ):
-                            loop.call_soon_threadsafe(token_queue.put_nowait, ("token", piece))
-                        loop.call_soon_threadsafe(token_queue.put_nowait, ("eof", None))
-                    except Exception as exc:
-                        loop.call_soon_threadsafe(token_queue.put_nowait, ("error", str(exc)))
-
-                threading.Thread(target=_producer, daemon=True).start()
-
+                # Stream tokens via cancellable async httpx (aborts immediately on client disconnect)
+                cancel_ev = asyncio.Event()
                 total_chars = 0
                 answer_parts: list[str] = []
-                while True:
-                    kind, val = await token_queue.get()
-                    if kind == "token":
-                        total_chars += len(val)
-                        answer_parts.append(val)
+
+                async def _watch_disconnect() -> None:
+                    while not cancel_ev.is_set():
+                        try:
+                            if await request.is_disconnected():
+                                cancel_ev.set()
+                                return
+                        except Exception:
+                            return
+                        await asyncio.sleep(0.15)
+
+                disc_task = asyncio.create_task(_watch_disconnect())
+                try:
+                    async for piece in synthesizer.astream_response(
+                        req.query,
+                        payload.get("records") or [],
+                        mode=str(payload.get("mode") or "LOCAL"),
+                        history=req.history[-16:],
+                        max_context_chars=req.max_context_chars,
+                        temperature=req.temperature,
+                        cancel_event=cancel_ev,
+                    ):
+                        if cancel_ev.is_set():
+                            break
+                        total_chars += len(piece)
+                        answer_parts.append(piece)
                         state.last_activity = time.monotonic()
-                        yield _sse("token", {"text": val})
-                    elif kind == "error":
-                        yield _sse("error", {"message": val})
+                        yield _sse("token", {"text": piece})
+                except Exception as exc:
+                    if not cancel_ev.is_set():
+                        yield _sse("error", {"message": str(exc)})
                         return
-                    else:
-                        break
+                finally:
+                    cancel_ev.set()
+                    disc_task.cancel()
+                    try:
+                        await disc_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+
+                if await request.is_disconnected():
+                    return
 
                 full_answer = "".join(answer_parts)
                 validated_answer, citation_warnings = validate_citations(

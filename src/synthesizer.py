@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 import time
 
@@ -625,6 +627,93 @@ class LitGraphSynthesizer:
             mode=q_mode,
         )
         return {"context": ctx_text, "meta": meta, "evidence_map": meta.get("evidence_map") or {}}
+
+    async def astream_response(
+        self,
+        query: str,
+        records: list[dict],
+        *,
+        mode: str = "LOCAL",
+        history: list[dict[str, str]] | None = None,
+        max_context_chars: int | None = None,
+        temperature: float = 0.15,
+        prepared: tuple[list[dict[str, str]], dict] | None = None,
+        cancel_event: asyncio.Event | None = None,
+        client: httpx.AsyncClient | None = None,
+    ):
+        """Cancellable async SSE streamer directly against llama-server /v1/chat/completions."""
+        if prepared is not None:
+            messages, fit_meta = prepared
+        else:
+            ctx_text, fit_meta = self._build_context(
+                records,
+                budget_override=max_context_chars,
+                query=query,
+                mode=mode,
+            )
+            ev_map = fit_meta.get("evidence_map") or {}
+            messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+            for turn in (history or [])[-16:]:
+                role = turn.get("role")
+                content = (turn.get("content") or "").strip()
+                if role in {"user", "assistant"} and content:
+                    if role == "assistant" and isinstance(turn.get("evidence_map"), dict):
+                        content, _ = rewrite_evidence_ids(content, turn["evidence_map"])
+                    elif role == "assistant" and ev_map:
+                        content, _ = rewrite_evidence_ids(content, ev_map)
+                    messages.append({"role": role, "content": content[:2200]})
+            messages.append({"role": "user", "content": f"CONTEXT:\n{ctx_text}\n\nQUESTION:\n{query}"})
+        self.last_prompt_meta = fit_meta
+        payload = {
+            "model": get_active_model_id(),
+            "messages": messages,
+            "temperature": float(temperature),
+            "top_p": 0.9,
+            "max_tokens": 1400,
+            "repeat_penalty": 1.0,
+            "stream": True,
+        }
+
+        async def _iter_with(ac: httpx.AsyncClient):
+            async with ac.stream(
+                "POST",
+                f"{self.server_root}/v1/chat/completions",
+                json=payload,
+                headers={"Authorization": "Bearer local-llm"},
+            ) as resp:
+                if resp.status_code != 200:
+                    body = (await resp.aread()).decode("utf-8", "replace")[:400]
+                    raise RuntimeError(f"llama-server HTTP {resp.status_code}: {body}")
+                async for raw_line in resp.aiter_lines():
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    line = raw_line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data_str)
+                    except Exception:
+                        continue
+                    choices = obj.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    piece = delta.get("content")
+                    if piece:
+                        yield piece
+
+        if client is not None:
+            async for piece in _iter_with(client):
+                yield piece
+        else:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=10.0, read=120.0, write=15.0, pool=10.0)
+            ) as ac:
+                async for piece in _iter_with(ac):
+                    yield piece
 
     def stream_response(
         self,

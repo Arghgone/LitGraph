@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -350,7 +351,116 @@ def _build_llama_cmd() -> list[str] | None:
     return cmd
 
 
-def is_server_online(host: str | None = None, port: int | None = None) -> bool:
+MANAGED_PIDS_FILE = LOGS_DIR / "managed_pids.json"
+_MANAGED_PIDS_LOCK = threading.RLock()
+_LLM_PROC: subprocess.Popen | None = None
+
+
+def _read_managed_pids() -> dict[str, int]:
+    try:
+        if MANAGED_PIDS_FILE.exists():
+            data = json.loads(MANAGED_PIDS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): int(v) for k, v in data.items() if isinstance(v, (int, float)) and int(v) > 0}
+    except Exception:
+        pass
+    return {}
+
+
+def _write_managed_pid(role: str, pid: int | None) -> None:
+    with _MANAGED_PIDS_LOCK:
+        try:
+            LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            data = _read_managed_pids()
+            if pid and pid > 0:
+                data[role] = int(pid)
+            else:
+                data.pop(role, None)
+            tmp = MANAGED_PIDS_FILE.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            os.replace(tmp, MANAGED_PIDS_FILE)
+        except Exception:
+            pass
+
+
+def _terminate_pid_tree(pid: int, timeout: float = 5.0) -> None:
+    if not pid or pid <= 0:
+        return
+    try:
+        import psutil
+
+        proc = psutil.Process(pid)
+        children = proc.children(recursive=True)
+        for ch in children:
+            try:
+                ch.terminate()
+            except psutil.Error:
+                pass
+        proc.terminate()
+        _gone, alive = psutil.wait_procs([*children, proc], timeout=timeout)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+    except Exception:
+        try:
+            os.kill(pid, 9)
+        except Exception:
+            pass
+
+
+def _pid_matches_role(pid: int, allowed_names: tuple[str, ...]) -> bool:
+    try:
+        import psutil
+
+        name = (psutil.Process(pid).name() or "").lower()
+        return any(tok in name for tok in allowed_names)
+    except Exception:
+        return False
+
+
+def _tail_log(log_path: Path, lines: int = 25) -> str:
+    try:
+        if not log_path.exists():
+            return ""
+        raw = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(raw[-lines:])
+    except Exception:
+        return ""
+
+
+def _discover_gguf(models_dir: Path | None = None, profile: str | None = None) -> Path | None:
+    """Resolve pinned or VRAM-safe GGUF file inside models_dir."""
+    s = get_settings()
+    mdir = Path(models_dir) if models_dir is not None else MODELS_DIR
+    prof = profile or s.profile
+    if not mdir.exists():
+        return None
+    pinned_name = os.getenv("LITGRAPH_LLM_MODEL_FILE", s.llm_model_filename or "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip()
+    if pinned_name:
+        pinned_path = mdir / pinned_name
+        if pinned_path.exists():
+            return pinned_path
+    ggufs = sorted(mdir.glob("*.gguf"), key=lambda p: p.stat().st_size)
+    if not ggufs:
+        return None
+    if prof == "gpu":
+        qwen_matches = [p for p in ggufs if "qwen2.5-7b" in p.name.lower()]
+        if qwen_matches:
+            return qwen_matches[0]
+        vram_safe = [p for p in ggufs if p.stat().st_size <= int(5.5 * (1024 ** 3))]
+        return vram_safe[-1] if vram_safe else ggufs[0]
+    ram_safe = [p for p in ggufs if p.stat().st_size <= int(4.8 * (1024 ** 3))]
+    return ram_safe[0] if ram_safe else ggufs[0]
+
+
+def is_server_online(
+    host: str | None = None,
+    port: int | None = None,
+    *,
+    require_model_loaded: bool = False,
+) -> bool:
     """Return True when llama-server is listening AND ready to serve requests."""
     s = get_settings()
     h = host or s.llm_host
@@ -361,17 +471,42 @@ def is_server_online(host: str | None = None, port: int | None = None) -> bool:
         if sock.connect_ex((h, p)) != 0:
             return False
 
-    for path in ("/health", "/v1/models"):
+    healthy = False
+    try:
+        with urllib.request.urlopen(f"http://{h}:{p}/health", timeout=2) as resp:
+            if resp.status == 200:
+                healthy = True
+    except urllib.error.HTTPError as exc:
+        if exc.code == 503:
+            return False
+    except Exception:
+        healthy = False
+
+    if not healthy:
         try:
-            with urllib.request.urlopen(f"http://{h}:{p}{path}", timeout=2) as resp:
+            with urllib.request.urlopen(f"http://{h}:{p}/v1/models", timeout=2) as resp:
                 if resp.status == 200:
-                    return True
+                    healthy = True
         except urllib.error.HTTPError as exc:
             if exc.code == 503:
                 return False
         except Exception:
-            continue
-    return True
+            return False
+
+    if healthy and require_model_loaded and router_mode_enabled():
+        try:
+            with urllib.request.urlopen(f"http://{h}:{p}/models", timeout=1.5) as resp:
+                if resp.status != 200:
+                    return False
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                data = payload.get("data") if isinstance(payload, dict) else None
+                if not isinstance(data, list) or not data:
+                    return False
+                if all(str(m.get("status", "")).lower() == "error" for m in data if isinstance(m, dict)):
+                    return False
+        except Exception:
+            return False
+    return healthy
 
 
 def wait_for_server(
@@ -409,32 +544,25 @@ def _wait_for_port_closed(host: str, port: int, *, timeout: float = 2.5) -> bool
 
 
 def stop_llm_server() -> None:
-    """Terminate llama-server and wait for its port to close + brief VRAM settle."""
+    """Terminate ONLY the PID-tracked llama-server handle/record and wait for port close."""
+    global _LLM_PROC
     s = get_settings()
     with timed_span("llm.stop", include_hw=True) as meta:
-        if os.name == "nt":
-            try:
-                res = subprocess.run(
-                    ["taskkill", "/F", "/IM", "llama-server.exe", "/T"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    **hidden_subprocess_kwargs(),
-                )
-                meta["taskkill_rc"] = res.returncode
-                meta["taskkill_msg"] = ((res.stdout or "") + " " + (res.stderr or "")).strip()[:200]
-            except subprocess.TimeoutExpired:
-                meta["taskkill_rc"] = -1
-                meta["taskkill_msg"] = "taskkill timed out after 10s"
-        else:
-            try:
-                res = subprocess.run(["pkill", "-f", "llama-server"], capture_output=True, text=True, timeout=10)
-                meta["pkill_rc"] = res.returncode
-            except subprocess.TimeoutExpired:
-                meta["pkill_rc"] = -1
+        target_pids: list[int] = []
+        if _LLM_PROC is not None:
+            if _LLM_PROC.poll() is None:
+                target_pids.append(int(_LLM_PROC.pid))
+            _LLM_PROC = None
+        recorded = _read_managed_pids().get("llm_pid")
+        if recorded and recorded not in target_pids and _pid_matches_role(recorded, ("llama-server", "llama")):
+            target_pids.append(recorded)
+        meta["stopped_pids"] = target_pids
+        for pid in target_pids:
+            _terminate_pid_tree(pid, timeout=5.0)
+        _write_managed_pid("llm_pid", None)
         closed = _wait_for_port_closed(s.llm_host, s.llm_port, timeout=2.5)
         meta["port_closed"] = closed
-        time.sleep(0.25)
+        time.sleep(0.2)
 
 
 def load_llm_model(model_id: str | None = None, timeout: int = 45) -> bool:
@@ -532,12 +660,19 @@ def unload_llm_model(model_id: str | None = None, timeout: float = 15.0) -> bool
 
 def start_llm_server(timeout: int = 45) -> bool:
     """Boot llama-server silently using the active hardware profile (router mode when supported)."""
+    global _LLM_PROC
+    s = get_settings()
     use_router = router_mode_enabled()
-    if is_server_online():
-        if use_router:
-            return load_llm_model(timeout=timeout)
-        log_event("llm.start", "already_online")
-        return True
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        port_busy = sock.connect_ex((s.llm_host, s.llm_port)) == 0
+    if port_busy:
+        if is_server_online():
+            if use_router:
+                return load_llm_model(timeout=timeout)
+            log_event("llm.start", "already_online")
+            return True
+        raise RuntimeError(f"Port {s.llm_port} is occupied by another process")
 
     ensure_dirs()
     cmd = _build_llama_cmd()
@@ -560,10 +695,17 @@ def start_llm_server(timeout: int = 45) -> bool:
                     shell=False,
                     **win_kw,
                 )
+            _LLM_PROC = proc
+            _write_managed_pid("llm_pid", int(proc.pid))
             sched = disable_ecoqos_and_set_normal_priority(handle=int(getattr(proc, "_handle", 0)) or None)
             log_event("llm.scheduling", "ok" if sched.get("ecoqos_disabled") or sched.get("priority_set") else "noop", **sched)
             ok = wait_for_server(timeout=timeout)
             meta["online"] = ok
+            if not ok:
+                tail = _tail_log(LLAMA_LOG, 25)
+                log_event("llm.boot_failed", "error", tail=tail)
+                meta["stderr_tail"] = tail
+                return False
             if ok and use_router:
                 loaded = load_llm_model(timeout=timeout)
                 meta["model_loaded"] = loaded
@@ -581,11 +723,17 @@ def start_llm_server(timeout: int = 45) -> bool:
                     shell=False,
                     **win_kw,
                 )
+            _LLM_PROC = proc
+            _write_managed_pid("llm_pid", int(proc.pid))
             sched = disable_ecoqos_and_set_normal_priority(handle=int(getattr(proc, "_handle", 0)) or None)
             log_event("llm.scheduling", "ok" if sched.get("ecoqos_disabled") or sched.get("priority_set") else "noop", **sched)
             ok = wait_for_server(timeout=timeout)
             meta["online"] = ok
             meta["used_bat"] = True
+            if not ok:
+                tail = _tail_log(LLAMA_LOG, 25)
+                log_event("llm.boot_failed", "error", tail=tail)
+                meta["stderr_tail"] = tail
             return ok
 
         meta["online"] = False
@@ -842,17 +990,15 @@ def stop_scientific_hybrid_worker() -> bool:
     global _SCIENTIFIC_HYBRID_PROC, _SCIENTIFIC_HYBRID_URL, _ACTIVE_HYBRID_ENRICH_FORMULA, _ACTIVE_HYBRID_OCR
     stopped = False
     if _SCIENTIFIC_HYBRID_PROC is not None:
-        try:
-            _SCIENTIFIC_HYBRID_PROC.terminate()
-            _SCIENTIFIC_HYBRID_PROC.wait(timeout=5)
-        except Exception:
-            try:
-                _SCIENTIFIC_HYBRID_PROC.kill()
-            except Exception:
-                pass
+        _terminate_pid_tree(int(_SCIENTIFIC_HYBRID_PROC.pid), timeout=5.0)
         _SCIENTIFIC_HYBRID_PROC = None
         _SCIENTIFIC_HYBRID_URL = None
         stopped = True
+    rec_pid = _read_managed_pids().get("scientific_pid")
+    if rec_pid and _pid_matches_role(rec_pid, ("python", "java")):
+        _terminate_pid_tree(rec_pid, timeout=5.0)
+        stopped = True
+    _write_managed_pid("scientific_pid", None)
     _ACTIVE_HYBRID_ENRICH_FORMULA = None
     _ACTIVE_HYBRID_OCR = None
     return stopped
@@ -933,6 +1079,7 @@ def ensure_hybrid_worker(*, do_ocr: bool = False, enrich_formula: bool = False, 
         if _wait_hybrid_http(url, timeout=90.0):
             _SCIENTIFIC_HYBRID_PROC = proc
             _SCIENTIFIC_HYBRID_URL = url
+            _write_managed_pid("scientific_pid", int(proc.pid))
             _ACTIVE_HYBRID_ENRICH_FORMULA = True
             _ACTIVE_HYBRID_OCR = bool(do_ocr)
             log_event("hybrid.scientific_start", "ok", url=url, args=args)
