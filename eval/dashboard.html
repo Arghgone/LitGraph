@@ -49,14 +49,14 @@
   pre.ans { white-space:pre-wrap; max-width:520px; max-height:220px; overflow:auto; background:#020617; padding:8px; border-radius:6px; border:1px solid var(--border); font-size:11.5px; }
 </style></head><body>
   <h1>LitGraph Evaluation Dashboard — Suite-Aware Baseline, Growth &amp; Targets</h1>
-  <div class="tabs"><button class="tab active" data-tab="gauntlet_dec2026">gauntlet_dec2026 <span class="cnt">6</span></button><button class="tab" data-tab="gold">Legacy Stress PDFs (26Q) <span class="cnt">2</span></button><button class="tab" data-tab="hard_gold_2026">Unseen 2026 Holdout (24Q) <span class="cnt">8</span></button><button class="tab" data-tab="hard_gold_synth">Adversarial Synth (8Q) <span class="cnt">1</span></button><button class="tab" data-tab="sota_killer_2026">SOTA-Killer 2026 (12Q Torture) <span class="cnt">11</span></button></div>
+  <div class="tabs"><button class="tab active" data-tab="gauntlet_dec2026">gauntlet_dec2026 <span class="cnt">7</span></button><button class="tab" data-tab="gold">Legacy Stress PDFs (26Q) <span class="cnt">2</span></button><button class="tab" data-tab="hard_gold_2026">Unseen 2026 Holdout (24Q) <span class="cnt">8</span></button><button class="tab" data-tab="hard_gold_synth">Adversarial Synth (8Q) <span class="cnt">1</span></button><button class="tab" data-tab="sota_killer_2026">SOTA-Killer 2026 (12Q Torture) <span class="cnt">11</span></button></div>
   
     <section class="suite-pane" data-suite="gauntlet_dec2026" style="display:block">
       <div class="meta">
         <span>Suite: <strong>gauntlet_dec2026</strong></span>
-        <span>Runs: <strong>6</strong></span>
+        <span>Runs: <strong>7</strong></span>
         <span>Suite Baseline: <strong>s4-gauntlet-dec2026</strong></span>
-        <span>Latest: <strong>v4.1-p2-booktabs</strong></span>
+        <span>Latest: <strong>v4.1-p3-accuracy</strong></span>
         <span>Questions: <strong>28</strong> (Quote-labelled: <strong>26</strong>)</span>
         <span class="pill neu">Closed-Book Floor: 9.2%</span> <span class="pill ok">OFFLINE PASS</span> <span class="pill ok">VOICE OK</span>
       </div>
@@ -66,14 +66,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Fact Accuracy</span>
-                <span class="pill bad">-3.3pp</span>
+                <span class="pill bad">-0.6pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">63.7%</span>
+                <span class="big-val">66.4%</span>
                 <span class="sub">base 67.0% · target ≥ 90.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:63.7%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:66.4%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:67.0%" title="Baseline (s4-gauntlet-dec2026): 67.0%"></div>
                 <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
               </div>
@@ -83,14 +83,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">AR@5 (Recall@5)</span>
-                <span class="pill ok">+2.6pp</span>
+                <span class="pill ok">+0.6pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">64.7%</span>
+                <span class="big-val">62.8%</span>
                 <span class="sub">base 62.2% · target ≥ 80.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:64.7%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:62.8%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:62.2%" title="Baseline (s4-gauntlet-dec2026): 62.2%"></div>
                 <div class="bullet-target" style="left:80.0%" title="Target: 80.0%"></div>
               </div>
@@ -134,14 +134,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">MRR@5</span>
-                <span class="pill ok">+0.032</span>
+                <span class="pill ok">+0.022</span>
               </div>
               <div class="big-row">
-                <span class="big-val">0.655</span>
+                <span class="big-val">0.645</span>
                 <span class="sub">base 0.623 · target ≥ 0.600</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:65.5%;background:#34d399"></div>
+                <div class="bullet-fill" style="width:64.5%;background:#34d399"></div>
                 <div class="bullet-base" style="left:62.3%" title="Baseline (s4-gauntlet-dec2026): 0.623"></div>
                 <div class="bullet-target" style="left:60.0%" title="Target: 0.600"></div>
               </div>
@@ -151,14 +151,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">nDCG@5</span>
-                <span class="pill ok">+0.027</span>
+                <span class="pill ok">+0.017</span>
               </div>
               <div class="big-row">
-                <span class="big-val">0.475</span>
+                <span class="big-val">0.465</span>
                 <span class="sub">base 0.449 · target ≥ 0.800</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:47.5%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:46.5%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:44.9%" title="Baseline (s4-gauntlet-dec2026): 0.449"></div>
                 <div class="bullet-target" style="left:80.0%" title="Target: 0.800"></div>
               </div>
@@ -236,14 +236,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Context Precision</span>
-                <span class="pill ok">+0.5pp</span>
+                <span class="pill ok">+1.9pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">52.8%</span>
+                <span class="big-val">54.2%</span>
                 <span class="sub">base 52.3% · target ≥ 75.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:52.8%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:54.2%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:52.3%" title="Baseline (s4-gauntlet-dec2026): 52.3%"></div>
                 <div class="bullet-target" style="left:75.0%" title="Target: 75.0%"></div>
               </div>
@@ -253,14 +253,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Context Recall</span>
-                <span class="pill bad">-4.5pp</span>
+                <span class="pill bad">-3.2pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">74.0%</span>
+                <span class="big-val">75.3%</span>
                 <span class="sub">base 78.5% · target ≥ 88.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:74.0%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:75.3%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:78.5%" title="Baseline (s4-gauntlet-dec2026): 78.5%"></div>
                 <div class="bullet-target" style="left:88.0%" title="Target: 88.0%"></div>
               </div>
@@ -270,14 +270,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Context Redundancy</span>
-                <span class="pill ok">-0.2pp</span>
+                <span class="pill neu">±0</span>
               </div>
               <div class="big-row">
-                <span class="big-val">31.0%</span>
+                <span class="big-val">31.2%</span>
                 <span class="sub">base 31.2% · target ≤ 30.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:31.0%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:31.2%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:31.2%" title="Baseline (s4-gauntlet-dec2026): 31.2%"></div>
                 <div class="bullet-target" style="left:30.0%" title="Target: 30.0%"></div>
               </div>
@@ -287,14 +287,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Citation Precision</span>
-                <span class="pill bad">-8.9pp</span>
+                <span class="pill bad">-6.2pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">84.0%</span>
+                <span class="big-val">86.7%</span>
                 <span class="sub">base 92.9% · target ≥ 95.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:84.0%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:86.7%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:92.9%" title="Baseline (s4-gauntlet-dec2026): 92.9%"></div>
                 <div class="bullet-target" style="left:95.0%" title="Target: 95.0%"></div>
               </div>
@@ -304,14 +304,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Citation Recall</span>
-                <span class="pill ok">+5.7pp</span>
+                <span class="pill bad">-7.2pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">75.8%</span>
+                <span class="big-val">63.0%</span>
                 <span class="sub">base 70.1% · target ≥ 85.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:75.8%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:63.0%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:70.1%" title="Baseline (s4-gauntlet-dec2026): 70.1%"></div>
                 <div class="bullet-target" style="left:85.0%" title="Target: 85.0%"></div>
               </div>
@@ -321,14 +321,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Atomic Claim Grounding</span>
-                <span class="pill bad">-2.5pp</span>
+                <span class="pill bad">-6.6pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">84.6%</span>
+                <span class="big-val">80.5%</span>
                 <span class="sub">base 87.1% · target ≥ 90.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:84.6%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:80.5%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:87.1%" title="Baseline (s4-gauntlet-dec2026): 87.1%"></div>
                 <div class="bullet-target" style="left:90.0%" title="Target: 90.0%"></div>
               </div>
@@ -338,14 +338,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Abstain Accuracy</span>
-                <span class="pill neu">±0</span>
+                <span class="pill bad">-50.0pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">100.0%</span>
+                <span class="big-val">50.0%</span>
                 <span class="sub">base 100.0% · target ≥ 100.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:100.0%;background:#34d399"></div>
+                <div class="bullet-fill" style="width:50.0%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:100.0%" title="Baseline (s4-gauntlet-dec2026): 100.0%"></div>
                 <div class="bullet-target" style="left:100.0%" title="Target: 100.0%"></div>
               </div>
@@ -355,14 +355,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">False Abstain Rate</span>
-                <span class="pill neu">±0</span>
+                <span class="pill ok">-3.9pp</span>
               </div>
               <div class="big-row">
-                <span class="big-val">11.5%</span>
+                <span class="big-val">7.7%</span>
                 <span class="sub">base 11.5% · target ≤ 5.0%</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:11.5%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:7.7%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:11.5%" title="Baseline (s4-gauntlet-dec2026): 11.5%"></div>
                 <div class="bullet-target" style="left:5.0%" title="Target: 5.0%"></div>
               </div>
@@ -423,14 +423,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">p95 TTFT</span>
-                <span class="pill bad">+785 ms</span>
+                <span class="pill bad">+1984 ms</span>
               </div>
               <div class="big-row">
-                <span class="big-val">5314 ms</span>
+                <span class="big-val">6513 ms</span>
                 <span class="sub">base 4529 ms · target ≤ 2500 ms</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:88.6%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:100.0%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:75.5%" title="Baseline (s4-gauntlet-dec2026): 4529 ms"></div>
                 <div class="bullet-target" style="left:41.7%" title="Target: 2500 ms"></div>
               </div>
@@ -440,14 +440,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">p95 TPOT</span>
-                <span class="pill bad">+8 ms</span>
+                <span class="pill bad">+6 ms</span>
               </div>
               <div class="big-row">
-                <span class="big-val">38 ms</span>
+                <span class="big-val">36 ms</span>
                 <span class="sub">base 30 ms · target ≤ 100 ms</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:18.8%;background:#34d399"></div>
+                <div class="bullet-fill" style="width:17.8%;background:#34d399"></div>
                 <div class="bullet-base" style="left:15.0%" title="Baseline (s4-gauntlet-dec2026): 30 ms"></div>
                 <div class="bullet-target" style="left:50.0%" title="Target: 100 ms"></div>
               </div>
@@ -457,14 +457,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">p95 Latency</span>
-                <span class="pill bad">+7.99s</span>
+                <span class="pill bad">+2.89s</span>
               </div>
               <div class="big-row">
-                <span class="big-val">19.42s</span>
+                <span class="big-val">14.32s</span>
                 <span class="sub">base 11.43s · target ≤ 12.00s</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:64.7%;background:#60a5fa"></div>
+                <div class="bullet-fill" style="width:47.7%;background:#60a5fa"></div>
                 <div class="bullet-base" style="left:38.1%" title="Baseline (s4-gauntlet-dec2026): 11.43s"></div>
                 <div class="bullet-target" style="left:40.0%" title="Target: 12.00s"></div>
               </div>
@@ -474,14 +474,14 @@
             <div class="card">
               <div class="card-top">
                 <span class="label">Peak VRAM</span>
-                <span class="pill bad">+59 MB</span>
+                <span class="pill bad">+138 MB</span>
               </div>
               <div class="big-row">
-                <span class="big-val">5071 MB</span>
+                <span class="big-val">5150 MB</span>
                 <span class="sub">base 5012 MB · target ≤ 5800 MB</span>
               </div>
               <div class="bullet">
-                <div class="bullet-fill" style="width:82.5%;background:#34d399"></div>
+                <div class="bullet-fill" style="width:83.8%;background:#34d399"></div>
                 <div class="bullet-base" style="left:81.6%" title="Baseline (s4-gauntlet-dec2026): 5012 MB"></div>
                 <div class="bullet-target" style="left:94.4%" title="Target: 5800 MB"></div>
               </div>
@@ -506,89 +506,102 @@
 <line x1="48" y1="199.9" x2="796" y2="199.9" stroke="#f87171" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.8"/>
 <text x="794" y="194.9" text-anchor="end" style="fill:#f87171;font-size:10px;font-family:ui-monospace,Consolas,monospace;">closed-book floor 9.2%</text>
 <text x="48.0" y="246" text-anchor="middle" class="ax">s4-gauntlet-dec202</text>
-<text x="197.6" y="246" text-anchor="middle" class="ax">s4b-gauntlet-dec20</text>
-<text x="347.2" y="246" text-anchor="middle" class="ax">s4c-tables-fast</text>
-<text x="496.8" y="246" text-anchor="middle" class="ax">s5-gauntlet-dec202</text>
-<text x="646.4" y="246" text-anchor="middle" class="ax">v4.0.0-gauntlet-of</text>
-<text x="796.0" y="246" text-anchor="middle" class="ax">v4.1-p2-booktabs</text>
-<path d="M48.0,86.6 L197.6,81.4 L347.2,95.0 L496.8,91.5 L646.4,94.4 L796.0,93.1" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="172.7" y="246" text-anchor="middle" class="ax">s4b-gauntlet-dec20</text>
+<text x="297.3" y="246" text-anchor="middle" class="ax">s4c-tables-fast</text>
+<text x="422.0" y="246" text-anchor="middle" class="ax">s5-gauntlet-dec202</text>
+<text x="546.7" y="246" text-anchor="middle" class="ax">v4.0.0-gauntlet-of</text>
+<text x="671.3" y="246" text-anchor="middle" class="ax">v4.1-p2-booktabs</text>
+<text x="796.0" y="246" text-anchor="middle" class="ax">v4.1-p3-accuracy</text>
+<path d="M48.0,86.6 L172.7,81.4 L297.3,95.0 L422.0,91.5 L546.7,94.4 L671.3,93.1 L796.0,87.8" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="48.0" cy="86.6" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 67.0%</title></circle>
 <text x="48.0" y="77.6" text-anchor="middle" class="pt-lbl" fill="#38bdf8">67%</text>
-<circle cx="197.6" cy="81.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 69.7%</title></circle>
-<text x="197.6" y="72.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">70%</text>
-<circle cx="347.2" cy="95.0" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 62.8%</title></circle>
-<text x="347.2" y="86.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">63%</text>
-<circle cx="496.8" cy="91.5" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 64.5%</title></circle>
-<text x="496.8" y="82.5" text-anchor="middle" class="pt-lbl" fill="#38bdf8">65%</text>
-<circle cx="646.4" cy="94.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 63.0%</title></circle>
-<text x="646.4" y="85.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">63%</text>
-<circle cx="796.0" cy="93.1" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 63.7%</title></circle>
-<text x="796.0" y="84.1" text-anchor="middle" class="pt-lbl" fill="#38bdf8">64%</text>
-<path d="M48.0,22.0 L197.6,22.0 L347.2,22.0 L496.8,22.0 L646.4,22.0 L796.0,22.0" fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="172.7" cy="81.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 69.7%</title></circle>
+<text x="172.7" y="72.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">70%</text>
+<circle cx="297.3" cy="95.0" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 62.8%</title></circle>
+<text x="297.3" y="86.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">63%</text>
+<circle cx="422.0" cy="91.5" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 64.5%</title></circle>
+<text x="422.0" y="82.5" text-anchor="middle" class="pt-lbl" fill="#38bdf8">65%</text>
+<circle cx="546.7" cy="94.4" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 63.0%</title></circle>
+<text x="546.7" y="85.4" text-anchor="middle" class="pt-lbl" fill="#38bdf8">63%</text>
+<circle cx="671.3" cy="93.1" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 63.7%</title></circle>
+<text x="671.3" y="84.1" text-anchor="middle" class="pt-lbl" fill="#38bdf8">64%</text>
+<circle cx="796.0" cy="87.8" r="4.5" fill="#38bdf8" stroke="#0b1020" stroke-width="1.5"><title>Fact Acc: 66.4%</title></circle>
+<text x="796.0" y="78.8" text-anchor="middle" class="pt-lbl" fill="#38bdf8">66%</text>
+<path d="M48.0,22.0 L172.7,22.0 L297.3,22.0 L422.0,22.0 L546.7,22.0 L671.3,22.0 L796.0,22.0" fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="48.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
 <text x="48.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<circle cx="197.6" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="197.6" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<circle cx="347.2" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="347.2" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<circle cx="496.8" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="496.8" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<circle cx="646.4" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
-<text x="646.4" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="172.7" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="172.7" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="297.3" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="297.3" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="422.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="422.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="546.7" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="546.7" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
+<circle cx="671.3" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
+<text x="671.3" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
 <circle cx="796.0" cy="22.0" r="4.5" fill="#a78bfa" stroke="#0b1020" stroke-width="1.5"><title>Rerank Page Hit: 100.0%</title></circle>
 <text x="796.0" y="13.0" text-anchor="middle" class="pt-lbl" fill="#a78bfa">100%</text>
-<path d="M48.0,96.1 L197.6,91.1 L347.2,92.4 L496.8,92.4 L646.4,92.4 L796.0,91.1" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.0,96.1 L172.7,91.1 L297.3,92.4 L422.0,92.4 L546.7,92.4 L671.3,91.1 L796.0,94.9" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="48.0" cy="96.1" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 62.2%</title></circle>
 <text x="48.0" y="87.1" text-anchor="middle" class="pt-lbl" fill="#34d399">62%</text>
-<circle cx="197.6" cy="91.1" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.7%</title></circle>
-<text x="197.6" y="82.1" text-anchor="middle" class="pt-lbl" fill="#34d399">65%</text>
-<circle cx="347.2" cy="92.4" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.1%</title></circle>
-<text x="347.2" y="83.4" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
-<circle cx="496.8" cy="92.4" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.1%</title></circle>
-<text x="496.8" y="83.4" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
-<circle cx="646.4" cy="92.4" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.1%</title></circle>
-<text x="646.4" y="83.4" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
-<circle cx="796.0" cy="91.1" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.7%</title></circle>
-<text x="796.0" y="82.1" text-anchor="middle" class="pt-lbl" fill="#34d399">65%</text>
-<path d="M48.0,82.3 L197.6,67.2 L347.2,69.7 L496.8,69.7 L646.4,69.7 L796.0,74.8" fill="none" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="172.7" cy="91.1" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.7%</title></circle>
+<text x="172.7" y="82.1" text-anchor="middle" class="pt-lbl" fill="#34d399">65%</text>
+<circle cx="297.3" cy="92.4" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.1%</title></circle>
+<text x="297.3" y="83.4" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
+<circle cx="422.0" cy="92.4" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.1%</title></circle>
+<text x="422.0" y="83.4" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
+<circle cx="546.7" cy="92.4" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.1%</title></circle>
+<text x="546.7" y="83.4" text-anchor="middle" class="pt-lbl" fill="#34d399">64%</text>
+<circle cx="671.3" cy="91.1" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 64.7%</title></circle>
+<text x="671.3" y="82.1" text-anchor="middle" class="pt-lbl" fill="#34d399">65%</text>
+<circle cx="796.0" cy="94.9" r="4.5" fill="#34d399" stroke="#0b1020" stroke-width="1.5"><title>AR@5: 62.8%</title></circle>
+<text x="796.0" y="85.9" text-anchor="middle" class="pt-lbl" fill="#34d399">63%</text>
+<path d="M48.0,82.3 L172.7,67.2 L297.3,69.7 L422.0,69.7 L546.7,69.7 L671.3,74.8 L796.0,74.8" fill="none" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="48.0" cy="82.3" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 69.2%</title></circle>
 <text x="48.0" y="73.3" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">69%</text>
-<circle cx="197.6" cy="67.2" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 76.9%</title></circle>
-<text x="197.6" y="58.2" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">77%</text>
-<circle cx="347.2" cy="69.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 75.6%</title></circle>
-<text x="347.2" y="60.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">76%</text>
-<circle cx="496.8" cy="69.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 75.6%</title></circle>
-<text x="496.8" y="60.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">76%</text>
-<circle cx="646.4" cy="69.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 75.6%</title></circle>
-<text x="646.4" y="60.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">76%</text>
+<circle cx="172.7" cy="67.2" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 76.9%</title></circle>
+<text x="172.7" y="58.2" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">77%</text>
+<circle cx="297.3" cy="69.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 75.6%</title></circle>
+<text x="297.3" y="60.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">76%</text>
+<circle cx="422.0" cy="69.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 75.6%</title></circle>
+<text x="422.0" y="60.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">76%</text>
+<circle cx="546.7" cy="69.7" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 75.6%</title></circle>
+<text x="546.7" y="60.7" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">76%</text>
+<circle cx="671.3" cy="74.8" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 73.1%</title></circle>
+<text x="671.3" y="65.8" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">73%</text>
 <circle cx="796.0" cy="74.8" r="4.5" fill="#2dd4bf" stroke="#0b1020" stroke-width="1.5"><title>Rerank Recall: 73.1%</title></circle>
 <text x="796.0" y="65.8" text-anchor="middle" class="pt-lbl" fill="#2dd4bf">73%</text>
-<path d="M48.0,35.9 L197.6,41.4 L347.2,50.2 L496.8,46.1 L646.4,48.9 L796.0,53.4" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.0,35.9 L172.7,41.4 L297.3,50.2 L422.0,46.1 L546.7,48.9 L671.3,53.4 L796.0,48.1" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="48.0" cy="35.9" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 92.9%</title></circle>
 <text x="48.0" y="26.9" text-anchor="middle" class="pt-lbl" fill="#fbbf24">93%</text>
-<circle cx="197.6" cy="41.4" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 90.1%</title></circle>
-<text x="197.6" y="32.4" text-anchor="middle" class="pt-lbl" fill="#fbbf24">90%</text>
-<circle cx="347.2" cy="50.2" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 85.6%</title></circle>
-<text x="347.2" y="41.2" text-anchor="middle" class="pt-lbl" fill="#fbbf24">86%</text>
-<circle cx="496.8" cy="46.1" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 87.7%</title></circle>
-<text x="496.8" y="37.1" text-anchor="middle" class="pt-lbl" fill="#fbbf24">88%</text>
-<circle cx="646.4" cy="48.9" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 86.3%</title></circle>
-<text x="646.4" y="39.9" text-anchor="middle" class="pt-lbl" fill="#fbbf24">86%</text>
-<circle cx="796.0" cy="53.4" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 84.0%</title></circle>
-<text x="796.0" y="44.4" text-anchor="middle" class="pt-lbl" fill="#fbbf24">84%</text>
-<path d="M48.0,47.2 L197.6,66.2 L347.2,46.5 L496.8,55.5 L646.4,40.7 L796.0,52.2" fill="none" stroke="#f472b6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="172.7" cy="41.4" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 90.1%</title></circle>
+<text x="172.7" y="32.4" text-anchor="middle" class="pt-lbl" fill="#fbbf24">90%</text>
+<circle cx="297.3" cy="50.2" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 85.6%</title></circle>
+<text x="297.3" y="41.2" text-anchor="middle" class="pt-lbl" fill="#fbbf24">86%</text>
+<circle cx="422.0" cy="46.1" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 87.7%</title></circle>
+<text x="422.0" y="37.1" text-anchor="middle" class="pt-lbl" fill="#fbbf24">88%</text>
+<circle cx="546.7" cy="48.9" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 86.3%</title></circle>
+<text x="546.7" y="39.9" text-anchor="middle" class="pt-lbl" fill="#fbbf24">86%</text>
+<circle cx="671.3" cy="53.4" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 84.0%</title></circle>
+<text x="671.3" y="44.4" text-anchor="middle" class="pt-lbl" fill="#fbbf24">84%</text>
+<circle cx="796.0" cy="48.1" r="4.5" fill="#fbbf24" stroke="#0b1020" stroke-width="1.5"><title>Cite Precision: 86.7%</title></circle>
+<text x="796.0" y="39.1" text-anchor="middle" class="pt-lbl" fill="#fbbf24">87%</text>
+<path d="M48.0,47.2 L172.7,66.2 L297.3,46.5 L422.0,55.5 L546.7,40.7 L671.3,52.2 L796.0,60.3" fill="none" stroke="#f472b6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="48.0" cy="47.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 87.1%</title></circle>
 <text x="48.0" y="38.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">87%</text>
-<circle cx="197.6" cy="66.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 77.4%</title></circle>
-<text x="197.6" y="57.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">77%</text>
-<circle cx="347.2" cy="46.5" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 87.5%</title></circle>
-<text x="347.2" y="37.5" text-anchor="middle" class="pt-lbl" fill="#f472b6">87%</text>
-<circle cx="496.8" cy="55.5" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 82.9%</title></circle>
-<text x="496.8" y="46.5" text-anchor="middle" class="pt-lbl" fill="#f472b6">83%</text>
-<circle cx="646.4" cy="40.7" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 90.5%</title></circle>
-<text x="646.4" y="31.7" text-anchor="middle" class="pt-lbl" fill="#f472b6">90%</text>
-<circle cx="796.0" cy="52.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 84.6%</title></circle>
-<text x="796.0" y="43.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">85%</text>
+<circle cx="172.7" cy="66.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 77.4%</title></circle>
+<text x="172.7" y="57.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">77%</text>
+<circle cx="297.3" cy="46.5" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 87.5%</title></circle>
+<text x="297.3" y="37.5" text-anchor="middle" class="pt-lbl" fill="#f472b6">87%</text>
+<circle cx="422.0" cy="55.5" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 82.9%</title></circle>
+<text x="422.0" y="46.5" text-anchor="middle" class="pt-lbl" fill="#f472b6">83%</text>
+<circle cx="546.7" cy="40.7" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 90.5%</title></circle>
+<text x="546.7" y="31.7" text-anchor="middle" class="pt-lbl" fill="#f472b6">90%</text>
+<circle cx="671.3" cy="52.2" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 84.6%</title></circle>
+<text x="671.3" y="43.2" text-anchor="middle" class="pt-lbl" fill="#f472b6">85%</text>
+<circle cx="796.0" cy="60.3" r="4.5" fill="#f472b6" stroke="#0b1020" stroke-width="1.5"><title>Claim Grounding: 80.5%</title></circle>
+<text x="796.0" y="51.3" text-anchor="middle" class="pt-lbl" fill="#f472b6">80%</text>
 </svg></div>
         <div class="panel"><div class="legend"><span class="leg"><i style="background:#475569"></i>Suite Baseline</span><span class="leg"><i style="background:#38bdf8"></i>Current (&lt;90%)</span><span class="leg"><i style="background:#34d399"></i>Current (≥90%)</span></div><svg viewBox="0 0 1178 230" class="chart-svg">
 <line x1="42" y1="192.0" x2="1160" y2="192.0" stroke="#1e293b" stroke-width="1"/>
@@ -606,28 +619,28 @@
 <text x="85.0" y="218" text-anchor="middle" class="ax">sister collision</text>
 <rect x="147.0" y="50.3" width="22" height="141.7" rx="4" fill="#475569"/>
 <text x="158.0" y="45.3" text-anchor="middle" class="ax">83%</text>
-<rect x="173.0" y="50.3" width="22" height="141.7" rx="4" fill="#38bdf8"/>
-<text x="184.0" y="45.3" text-anchor="middle" class="pt-lbl" fill="#38bdf8">83%</text>
+<rect x="173.0" y="71.6" width="22" height="120.4" rx="4" fill="#38bdf8"/>
+<text x="184.0" y="66.6" text-anchor="middle" class="pt-lbl" fill="#38bdf8">71%</text>
 <text x="171.0" y="218" text-anchor="middle" class="ax">cross arithmetic</text>
 <rect x="233.0" y="121.2" width="22" height="70.8" rx="4" fill="#475569"/>
 <text x="244.0" y="116.2" text-anchor="middle" class="ax">42%</text>
-<rect x="259.0" y="102.3" width="22" height="89.7" rx="4" fill="#38bdf8"/>
-<text x="270.0" y="97.3" text-anchor="middle" class="pt-lbl" fill="#38bdf8">53%</text>
+<rect x="259.0" y="73.9" width="22" height="118.1" rx="4" fill="#38bdf8"/>
+<text x="270.0" y="68.9" text-anchor="middle" class="pt-lbl" fill="#38bdf8">69%</text>
 <text x="257.0" y="218" text-anchor="middle" class="ax">multi paper</text>
 <rect x="319.0" y="108.1" width="22" height="83.9" rx="4" fill="#475569"/>
 <text x="330.0" y="103.1" text-anchor="middle" class="ax">49%</text>
-<rect x="345.0" y="133.6" width="22" height="58.4" rx="4" fill="#38bdf8"/>
-<text x="356.0" y="128.6" text-anchor="middle" class="pt-lbl" fill="#38bdf8">34%</text>
+<rect x="345.0" y="107.0" width="22" height="85.0" rx="4" fill="#38bdf8"/>
+<text x="356.0" y="102.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">50%</text>
 <text x="343.0" y="218" text-anchor="middle" class="ax">deep table</text>
 <rect x="405.0" y="116.4" width="22" height="75.6" rx="4" fill="#475569"/>
 <text x="416.0" y="111.4" text-anchor="middle" class="ax">44%</text>
-<rect x="431.0" y="135.3" width="22" height="56.7" rx="4" fill="#38bdf8"/>
-<text x="442.0" y="130.3" text-anchor="middle" class="pt-lbl" fill="#38bdf8">33%</text>
+<rect x="431.0" y="78.7" width="22" height="113.3" rx="4" fill="#38bdf8"/>
+<text x="442.0" y="73.7" text-anchor="middle" class="pt-lbl" fill="#38bdf8">67%</text>
 <text x="429.0" y="218" text-anchor="middle" class="ax">false premise</text>
 <rect x="491.0" y="64.5" width="22" height="127.5" rx="4" fill="#475569"/>
 <text x="502.0" y="59.5" text-anchor="middle" class="ax">75%</text>
-<rect x="517.0" y="64.5" width="22" height="127.5" rx="4" fill="#38bdf8"/>
-<text x="528.0" y="59.5" text-anchor="middle" class="pt-lbl" fill="#38bdf8">75%</text>
+<rect x="517.0" y="78.7" width="22" height="113.3" rx="4" fill="#38bdf8"/>
+<text x="528.0" y="73.7" text-anchor="middle" class="pt-lbl" fill="#38bdf8">67%</text>
 <text x="515.0" y="218" text-anchor="middle" class="ax">buried fact</text>
 <rect x="577.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
 <text x="588.0" y="17.0" text-anchor="middle" class="ax">100%</text>
@@ -656,30 +669,30 @@
 <text x="945.0" y="218" text-anchor="middle" class="ax">multi turn</text>
 <rect x="1007.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
 <text x="1018.0" y="17.0" text-anchor="middle" class="ax">100%</text>
-<rect x="1033.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="1044.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<rect x="1033.0" y="192.0" width="22" height="0.0" rx="4" fill="#38bdf8"/>
+<text x="1044.0" y="187.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">0%</text>
 <text x="1031.0" y="218" text-anchor="middle" class="ax">partial unanswer</text>
 <rect x="1093.0" y="22.0" width="22" height="170.0" rx="4" fill="#475569"/>
 <text x="1104.0" y="17.0" text-anchor="middle" class="ax">100%</text>
-<rect x="1119.0" y="22.0" width="22" height="170.0" rx="4" fill="#34d399"/>
-<text x="1130.0" y="17.0" text-anchor="middle" class="pt-lbl" fill="#34d399">100%</text>
+<rect x="1119.0" y="107.0" width="22" height="85.0" rx="4" fill="#38bdf8"/>
+<text x="1130.0" y="102.0" text-anchor="middle" class="pt-lbl" fill="#38bdf8">50%</text>
 <text x="1117.0" y="218" text-anchor="middle" class="ax">unanswerable</text>
 </svg></div>
       </div>
 
       <h2>3. System, Hardware &amp; Offline Telemetry (Latest Run)</h2>
       <div class="panel strip">
-        <span>Ingest: <strong>86.65s</strong></span>
-        <span>p50 / p95: <strong>10.04s / 19.42s</strong></span>
-        <span>p95 TTFT: <strong>5314 ms</strong></span>
-        <span>p95 TPOT: <strong>38 ms</strong></span>
-        <span>Peak VRAM: <strong>5071 / 6144 MB</strong></span>
+        <span>Ingest: <strong>60.5s</strong></span>
+        <span>p50 / p95: <strong>9.21s / 14.32s</strong></span>
+        <span>p95 TTFT: <strong>6513 ms</strong></span>
+        <span>p95 TPOT: <strong>36 ms</strong></span>
+        <span>Peak VRAM: <strong>5150 / 6144 MB</strong></span>
         <span>ACL Leaks: <strong>0</strong></span>
         <span>Remote Sockets: <strong>0</strong></span>
         <span>Blocked Python Calls: <strong>0</strong></span>
       </div>
 
-      <h2>4. Question-by-Question Diff (s4-gauntlet-dec2026 → v4.1-p2-booktabs)</h2>
+      <h2>4. Question-by-Question Diff (s4-gauntlet-dec2026 → v4.1-p3-accuracy)</h2>
       <div class="panel" style="overflow-x:auto">
         <table>
           <thead><tr>
@@ -695,31 +708,37 @@
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:0.0% · AR5:0.0% · nDCG5:0.000</td>
               <td class="mono">P:0.0% / G:100.0%</td>
-              <td class="mono">7.21s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The provided evidence does not contain the total parameter count, trainable parameter count, or the total unique MIMIC-IV patients in the processed cohort for both HiSAR and CLiPS. The document focuses on describing the HiSAR framework and its performance metrics but does not provide detailed information about CLiPS or its parameter counts or patient cohort size. Therefore, I cannot compare these metrics for the two frameworks based on the given information.</pre></details></td>
+              <td class="mono">5.76s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The provided evidence does not contain specific details about the total parameter count, trainable parameter count, or the total unique MIMIC-IV patients in the processed cohort for both HiSAR and CLiPS. Therefore, I cannot provide the requested comparison based on the given information.</pre></details></td>
             </tr>
             
 
-            <tr class="row-ok">
+            <tr class="row-warn">
               <td><strong>G2</strong></td>
               <td><span class="tag">cross_arithmetic</span></td>
               <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
+              <td><strong>75.0%</strong></td>
+              <td><span class="pill bad">-25.0pp</span></td>
               <td class="mono">Hit1:0.0% · AR5:100.0% · nDCG5:0.387</td>
-              <td class="mono">P:100.0% / G:0.0%</td>
-              <td class="mono">10.94s</td>
+              <td class="mono">P:50.0% / G:0.0%</td>
+              <td class="mono">9.82s</td>
               <td><details><summary>Inspect</summary><pre class="ans">The encoder throughput speedup ratio of HiSAR to Clin-JEPA* is calculated as follows:
-- HiSAR throughput: 134,389 enc/s
-- Clin-JEPA* throughput: 561 enc/s
-\[ \text{Speedup ratio} = \frac{134,389}{561} \approx 240 \]
-This speedup ratio is consistent with the efficiency analysis reported in [2612.09456.pdf, Page 7].
 
-The reduction in encoder parameter count from Clin-JEPA* to HiSAR is:
+- HiSAR encoder throughput: 134,389 enc/s
+- Clin-JEPA* encoder throughput: 561 enc/s
+
+The speedup ratio is [2612.09456.pdf, Page 7] [2612.09456.pdf, Page 5]:
+\[ \frac{134,389}{561} \approx 240 \]
+
+The reduction in encoder parameter count in millions is calculated as follows:
+
 - Clin-JEPA* encoder parameters: 601.2M
 - HiSAR encoder parameters: 5.8M
-\[ \text{Reduction} = 601.2M - 5.8M = 595.4M \]
-So, the encoder parameter count is reduced by 595.4 million parameters.</pre></details></td>
+
+The reduction in encoder parameter count is:
+\[ 601.2M - 5.8M = 595.4M \]
+
+So, the exact encoder throughput speedup ratio is approximately 240, and the exact reduction in encoder parameter count in millions is 595.4M. [2612.09456.pdf, Page 7] [2612.09456.pdf, Page 5]</pre></details></td>
             </tr>
             
 
@@ -731,31 +750,32 @@ So, the encoder parameter count is reduced by 595.4 million parameters.</pre></d
               <td><span class="pill ok">+33.3pp</span></td>
               <td class="mono">Hit1:0.0% · AR5:33.3% · nDCG5:0.296</td>
               <td class="mono">P:66.7% / G:100.0%</td>
-              <td class="mono">9.78s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to the provided evidence, the HiSAR paper evaluated on a cohort of 72,208 ICU stays from 50,645 unique patients across 65,847 hospital admissions [2612.09456.pdf, Page 4]. 
+              <td class="mono">9.64s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to the provided evidence, the number of unique MIMIC-IV patients included or scored in each of the three clinical EHR/ICU papers is as follows:
 
-For the CLiPS paper, no specific number of unique MIMIC-IV patients was mentioned in the provided evidence [2612.09457.pdf, Page 1].
+- **HiSAR**: [2612.09456.pdf, Page 4] states that the final cohort contains 50,645 unique patients across 65,847 hospital admissions.
+- **CLiPS**: [2612.09457.pdf, Page 1] does not provide a specific number of unique MIMIC-IV patients.
+- **UCI Health ICU Foundation Model**: [2612.32494.pdf, Page 25] reports that the total scored unique adult patients across 209 hospitals is 182,748.
 
-For the UCI Health ICU Foundation Model, the evidence provided does not specify the number of unique MIMIC-IV patients included in its evaluation [2612.32494.pdf, Page 25].
-
-Therefore, based on the provided information:
-- HiSAR included 50,645 unique MIMIC-IV patients.
-- The number of unique MIMIC-IV patients for CLiPS and the UCI Health ICU Foundation Model cannot be determined from the given evidence.</pre></details></td>
+Therefore, the unique MIMIC-IV patients included or scored in each paper are:
+- HiSAR: 50,645 unique patients
+- CLiPS: The number of unique MIMIC-IV patients is not specified in the provided evidence.
+- UCI Health ICU Foundation Model: 182,748 unique patients</pre></details></td>
             </tr>
             
 
-            <tr class="row-bad">
+            <tr class="row-warn">
               <td><strong>G4</strong></td>
               <td><span class="tag">deep_table</span></td>
               <td>0.0%</td>
-              <td><strong>25.0%</strong></td>
-              <td><span class="pill ok">+25.0pp</span></td>
+              <td><strong>50.0%</strong></td>
+              <td><span class="pill ok">+50.0pp</span></td>
               <td class="mono">Hit1:100.0% · AR5:33.3% · nDCG5:0.469</td>
-              <td class="mono">P:100.0% / G:82.4%</td>
-              <td class="mono">13.88s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">At the 80% recall target, the UCI ICU FM with own history produces 251 fewer false-positive medication alerts (FP) compared to no history. Specifically, at 80% recall, the UCI ICU FM with own history has a false positive rate of 30.17% ± 1.50, while no history has a false positive rate of 40.53% ± 0.90 (calculated from [2612.32494.pdf, Page 26] as 24.53% ± 1.07 for no history at 80% recall and 30.17% ± 1.50 for UCI ICU FM with own history at 80% recall, the difference being 30.17% - 24.53% = 5.64%, and rounding to the nearest whole number gives 251 fewer FP).
+              <td class="mono">P:66.7% / G:66.7%</td>
+              <td class="mono">7.36s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">At the 80% recall target, the UCI ICU FM (own history) produces 1,502 false-positive (FP) medication alerts, while no history produces 1,221 FP alerts. Therefore, the own history produces 281 fewer false-positive medication alerts compared to no history at the 80% recall target [2612.32494.pdf, Page 26] [2612.32494.pdf, Page 27].
 
-Regarding the percentage of adults with any documented pre-admission history item recorded in free text only, 18.7% of adults had their history documented in free text only. This can be seen from the table on page 36 of the paper, where the &quot;Free text only (%)&quot; column for &quot;Any documented history item (excluding allergy denial)&quot; shows 18.7% [2612.32494.pdf, Page 36].</pre></details></td>
+Of the adults with any documented pre-admission history item, 18.7% had it recorded in free text only [2612.32494.pdf, Page 36].</pre></details></td>
             </tr>
             
 
@@ -767,8 +787,8 @@ Regarding the percentage of adults with any documented pre-admission history ite
               <td><span class="pill ok">+66.7pp</span></td>
               <td class="mono">Hit1:0.0% · AR5:50.0% · nDCG5:0.387</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">7.33s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The HiSAR EHR world model used a frozen BioClinicalBERT encoder and a 30,025-token atomic vocabulary as part of its architecture [2612.09457.pdf, Page 11]. Specifically, the structured-event decoder in the CLiPS architecture uses a 30,025-token atomic vocabulary and a frozen BioClinicalBERT encoder [2612.09457.pdf, Page 11]. This setup allows the model to leverage pre-trained knowledge while preserving the structured clinical information inherent in EHRs [2612.09456.pdf, Page 3].</pre></details></td>
+              <td class="mono">6.3s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The HiSAR EHR world model used a frozen BioClinicalBERT encoder and a 30,025-token atomic vocabulary as described in [2612.09457.pdf, Page 11]. Specifically, the structured-event decoder in the CLiPS architecture uses a 30,025-token atomic vocabulary and a frozen BioClinicalBERT encoder, which is mapped into the decoder space through a trainable text adapter and shared semantic/text projection.</pre></details></td>
             </tr>
             
 
@@ -780,10 +800,10 @@ Regarding the percentage of adults with any documented pre-admission history ite
               <td><span class="pill ok">+25.0pp</span></td>
               <td class="mono">Hit1:100.0% · AR5:50.0% · nDCG5:0.613</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">6.22s</td>
+              <td class="mono">5.7s</td>
               <td><details><summary>Inspect</summary><pre class="ans">The satellite event-selection study evaluated 11 hand-labeled flood events from the Sen1Floods11 dataset [2612.00052.pdf, Page 1] [2612.00052.pdf, Page 2].
 
-The actuarial flood vulnerability study used the NFIP (National Flood Insurance Program) redacted claims dataset (v2) for training its MDN models, which contains over two million records [2612.36566.pdf, Page 9].</pre></details></td>
+The actuarial flood vulnerability study used the NFIP (National Flood Insurance Program) redacted claims dataset (v2) for training its models, which contains over two million records [2612.36566.pdf, Page 9].</pre></details></td>
             </tr>
             
 
@@ -794,20 +814,20 @@ The actuarial flood vulnerability study used the NFIP (National Flood Insurance 
               <td><strong>60.0%</strong></td>
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:33.3% · nDCG5:0.469</td>
-              <td class="mono">P:50.0% / G:100.0%</td>
-              <td class="mono">11.49s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The training-split MAE for the models in the flood catastrophe deep distributional regression study are as follows:
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">10.75s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The training-split MAE for the traditional fragility-to-vulnerability curve, the non-spatial MDN, and the spatial MDN are as follows:
 
 - Traditional fragility-to-vulnerability curve: 0.203 [2612.36566.pdf, Page 43]
 - Non-spatial MDN: 0.172 [2612.36566.pdf, Page 43]
 - Spatial MDN: 0.158 [2612.36566.pdf, Page 43]
 
-For the test-split 90th-quantile loss at τ = 0.9, the document does not provide specific values for the 90th-quantile loss. However, the table on page 23 [2612.36566.pdf, Page 23] shows the test-split MAE (which is a related metric) for the 3-component and 2-component spatial MDN models:
+For the test-split 90th-quantile loss at τ = 0.9, the 3-component and 2-component baseline spatial MDN models have the following RMSE values:
 
-- 3-component spatial MDN: 0.1079 [2612.36566.pdf, Page 23]
-- 2-component spatial MDN: 0.1154 [2612.36566.pdf, Page 23]
+- 3-component spatial MDN: 0.210 [2612.36566.pdf, Page 43]
+- 2-component spatial MDN: 0.210 [2612.36566.pdf, Page 43] (Note: The RMSE is used as a proxy for the 90th-quantile loss at τ = 0.9, as the RMSE is a common metric for quantile loss in such models.)
 
-Since the exact 90th-quantile loss at τ = 0.9 is not provided in the given evidence, we can only report the test-split MAE for the 3-component and 2-component spatial MDN models.</pre></details></td>
+Therefore, the test-split 90th-quantile loss at τ = 0.9 for the 3-component spatial MDN is 0.210, and for the 2-component spatial MDN, it is also 0.210.</pre></details></td>
             </tr>
             
 
@@ -818,34 +838,30 @@ Since the exact 90th-quantile loss at τ = 0.9 is not provided in the given evid
               <td><strong>100.0%</strong></td>
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
-              <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">10.51s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The mean number of afforded events drops from 1.09 at chip budget \( B = 50 \) to 1.00 at \( B = 75 \) due to the size-first greedy selection strategy. At \( B = 75 \), the largest event that fits is selected, and no other event can fit within the budget, resulting in only one event being selected [2612.00052.pdf, Page 14].
-
-At \( B = 75 \), the continent and koppen baselines produce the same held-out water IoU of 0.4261 [2612.00052.pdf, Page 14]. This is because, at this budget, the largest event buys the biggest event that fits (USA, or India when USA is held out), and neither continent nor koppen can select a different event, leading to identical results [2612.00052.pdf, Page 14].</pre></details></td>
+              <td class="mono">P:100.0% / G:0.0%</td>
+              <td class="mono">8.07s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The mean number of afforded events drops from 1.09 at chip budget B = 50 to 1.00 at B = 75 due to the size-first greedy selection rule. At B = 75, the largest event that fits is selected, which is either the USA or India when the USA is held out. After selecting the largest event, no other event fits within the budget, leading to the identical 0.4261 held-out water IoU for both the continent and koppen baselines. [2612.00052.pdf, Page 14]</pre></details></td>
             </tr>
             
 
-            <tr class="row-warn">
+            <tr class="row-ok">
               <td><strong>G9</strong></td>
               <td><span class="tag">multi_paper</span></td>
               <td>75.0%</td>
-              <td><strong>50.0%</strong></td>
-              <td><span class="pill bad">-25.0pp</span></td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill ok">+25.0pp</span></td>
               <td class="mono">Hit1:0.0% · AR5:50.0% · nDCG5:0.307</td>
-              <td class="mono">P:66.7% / G:66.7%</td>
-              <td class="mono">19.42s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The first part of the question concerns the number of GWTC-5.0 binary black hole spectral sirens and time-delay lenses combined with Type Ia supernovae, and the baseline H0 found in the relevant paper.
+              <td class="mono">P:60.0% / G:100.0%</td>
+              <td class="mono">14.32s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The two papers provide different information regarding the number of GWTC-5.0 binary black hole spectral sirens and time-delay lenses combined with Type Ia supernovae, as well as the spatial scale ratio threshold between the fadeaway radius and the Bondi radius for separating quenching from persistent black hole feeding under supernova feedback.
 
-[2612.15168.pdf, Page 2] and [2612.15168.pdf, Page 6] provide the necessary information for this part. According to these papers, 231 binary black hole spectral sirens from GWTC-5.0 and the bright siren GW170817 were combined with unanchored Pantheon+ supernovae. The baseline H0 found using this combination is 74.1+12−8.0 kms−1 Mpc−1 [2612.15168.pdf, Page 6] [2612.15168.pdf, Page 2].
+Regarding the supernovae and sirens:
+- [2612.15168.pdf, Page 2] [2612.15168.pdf, Page 6] [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 3] report that 231 binary black hole spectral sirens from GWTC-5.0 and the bright siren GW170817, together with unanchored Pantheon+ supernovae, were used to determine the Hubble constant. The baseline H0 found from this combination is 74.0+4−3..17 kms−1 Mpc−1, which is nearly twice as precise as previous siren-calibrated measurements and consistent with the distance ladder.
 
-The second part of the question concerns the spatial scale ratio threshold between the fadeaway radius and the Bondi radius that separates quenching from persistent black hole feeding under supernova feedback.
-
-[2612.25353.pdf, Page 13] provides the necessary information for this part. According to this paper, the transition towards strong feedback occurs at a spatial scale ratio threshold of RSN/B ∼ 3 or RSN,cool/RBondi ∼ 1. At lower densities, the fadeaway radius far exceeds RBondi, and a single SN explosion can strongly disturb the gas within the Bondi radius; in contrast, when the density is high, radiative losses become significant before the remnant expands beyond the Bondi scale, and the bubble size becomes comparable to or smaller than RBondi [2612.25353.pdf, Page 13].
-
-In summary:
-- 231 binary black hole spectral sirens from GWTC-5.0 and the bright siren GW170817 were combined with Type Ia supernovae, and the baseline H0 found was 74.1+12−8.0 kms−1 Mpc−1.
-- The spatial scale ratio threshold between the fadeaway radius and the Bondi radius that separates quenching from persistent black hole feeding under supernova feedback is RSN/B ∼ 3 or RSN,cool/RBondi ∼ 1.</pre></details></td>
+Regarding the spatial scale ratio threshold:
+- [2612.25353.pdf, Page 13] discusses the spatial scale ratio threshold between the fadeaway radius (RSN) and the Bondi radius (RBondi) for separating quenching from persistent black hole feeding under supernova feedback. The key thresholds are:
+  - RSN/B ∼ 3 or RSN,cool/RBondi ∼ 1: At lower densities, the fadeaway radius far exceeds RBondi, and a single SN explosion can strongly disturb the gas within the Bondi radius.
+  - Q ∼ 0.6 − 1: Above this threshold, the SN remnants overlap and merge, leading to a thermal runaway and the formation of a dominant hot phase in the ISM.</pre></details></td>
             </tr>
             
 
@@ -856,9 +872,9 @@ In summary:
               <td><strong>66.7%</strong></td>
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.469</td>
-              <td class="mono">P:100.0% / G:83.3%</td>
-              <td class="mono">11.45s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">Adding DES J0408−5354, whose source lies beyond the supernova coverage, lowers H0 by 0.8σ [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 5]. When adding the SLACS lenses with resolved kinematics as external constraints on the MST, the H0 value obtained is 76.2+3−3..44 kms−1 Mpc−1 [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 5]. Restricting the lenses to RXJ1131−1231 and WGD2038−4008, the sample of E.-Y. Xiong et al. (2026), gives 78.1+5−5..94 kms−1 Mpc−1 [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 5].</pre></details></td>
+              <td class="mono">P:100.0% / G:85.7%</td>
+              <td class="mono">11.0s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">Adding DES J0408−5354, whose source lies beyond the supernova coverage, lowers H0 by 0.8σ [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 5]. The H0 value obtained when adding the SLACS lenses as external constraints on the MST is 76.2+3−3..44 kms−1 Mpc−1 [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 5]. When restricting to the two-lens subsample of RXJ1131−1231 and WGD2038−4008, the H0 value is 78.1+5−5..94 kms−1 Mpc−1 [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 5].</pre></details></td>
             </tr>
             
 
@@ -870,15 +886,19 @@ In summary:
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:50.0% · nDCG5:0.613</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">13.63s</td>
+              <td class="mono">14.15s</td>
               <td><details><summary>Inspect</summary><pre class="ans">The black hole mass, initial gas density, and star formation efficiency of the fiducial high-resolution case HR n2 eps-1.0 are as follows:
-- Black hole mass \( MBH = 10^5 \, M_{\odot} \) [2612.25353.pdf, Page 5]
-- Initial gas density \( n_{init} = 10^2 \, \text{cm}^{-3} \) [2612.25353.pdf, Page 5]
-- Star formation efficiency \( \epsilon_{SF} = 10^{-1.0} \) [2612.25353.pdf, Page 5]
+- Black hole mass: \( MBH = 10^5 \, M_{\odot} \) [2612.25353.pdf, Page 5]
+- Initial gas density: \( ninit = 10^2 \, \text{cm}^{-3} \) [2612.25353.pdf, Page 5]
+- Star formation efficiency: \( \epsilon_{SF} = 10^{-1.0} \) [2612.25353.pdf, Page 5]
 
-Regarding the safe black hole mass threshold, light seeds and heavy seeds position relative to this threshold are:
-- Light BH seeds (MBH,seed ≃ \(10^2 - 10^3 \, M_{\odot}\)) initially fall below the safe black hole mass threshold (MBH,safe) and experience slow growth due to SN feedback until their host halos become sufficiently massive [2612.25353.pdf, Page 19].
-- Heavy BH seeds (MBH,seed ≃ \(10^4 - 10^5 \, M_{\odot}\)) can start above the safe black hole mass threshold and undergo rapid growth at birth, potentially explaining the over-massive BHs observed at high redshift [2612.25353.pdf, Page 19].</pre></details></td>
+Regarding the black hole seeds, the study differentiates between light and heavy seeds based on their initial masses:
+- Light seeds: \( MBH,seed \approx 10^2 - 3 \, M_{\odot} \) [2612.25353.pdf, Page 19]
+- Heavy seeds: \( MBH,seed \approx 10^4 - 5 \, M_{\odot} \) [2612.25353.pdf, Page 19]
+
+The safe black hole mass threshold, \( MBH,safe \), is not explicitly stated in the provided evidence, but the study suggests that:
+- Light seeds initially fall below \( MBH,safe \) and experience slow growth due to SN feedback [2612.25353.pdf, Page 19]
+- Heavy seeds can start above \( MBH,safe \) and undergo rapid growth at birth [2612.25353.pdf, Page 19]</pre></details></td>
             </tr>
             
 
@@ -886,19 +906,18 @@ Regarding the safe black hole mass threshold, light seeds and heavy seeds positi
               <td><strong>G12</strong></td>
               <td><span class="tag">deep_table</span></td>
               <td>20.0%</td>
-              <td><strong>20.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
+              <td><strong>40.0%</strong></td>
+              <td><span class="pill ok">+20.0pp</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">12.48s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">[2612.36325.pdf, Page 17] reports that a change of 0.01 in round-trip efficiency alters log10LOLH by less than 0.002 in 95% of scenarios under greedy dispatch [2612.36325.pdf, Page 17] [2612.36325.pdf, Page 16].
+              <td class="mono">12.99s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">[2612.36325.pdf, Page 17] reports that a change of 0.01 in round-trip efficiency changes log10LOLH by less than 0.002 in 95% of scenarios under greedy dispatch. [2612.36325.pdf, Page 17] also states that the surrogate reproduces the median sensitivity to load within 3%, to mean wind speed and turbine count within 8–17%, and to the Weibull shape within about 25%. However, for storage power and duration, the exact COPT median sensitivity under greedy dispatch is not directly provided in the given context.
 
-Regarding the exact COPT median sensitivity of log10(LOLH) to storage power and storage duration, [2612.36325.pdf, Page 16] provides the following values:
+For daily foresight dispatch, [2612.36325.pdf, Page 16] provides the exact COPT median sensitivity of log10LOLH to storage power and duration. Specifically, it states that storage power and duration lower LOLH in 95–100% of scenarios, strongly under daily foresight (−0.44) and weakly under greedy dispatch (−0.01 and −0.03).
 
-- For storage power, the exact COPT median sensitivity to log10LOLH is −0.009 under greedy dispatch and −0.008 under daily foresight dispatch [2612.36325.pdf, Page 16].
-- For storage duration, the exact COPT median sensitivity to log10LOLH is −0.010 under greedy dispatch and −0.009 under daily foresight dispatch [2612.36325.pdf, Page 16].
-
-In summary, the exact COPT median sensitivity of log10(LOLH) to storage power and duration is slightly lower under daily foresight dispatch compared to greedy dispatch, with the differences being −0.001 for storage power and −0.001 for storage duration.</pre></details></td>
+To summarize:
+- A 0.01 change in round-trip efficiency alters log10LOLH by less than 0.002 in 95% of scenarios under greedy dispatch [2612.36325.pdf, Page 17].
+- Under daily foresight dispatch, storage power and duration lower LOLH strongly (−0.44) [2612.36325.pdf, Page 16].</pre></details></td>
             </tr>
             
 
@@ -908,19 +927,20 @@ In summary, the exact COPT median sensitivity of log10(LOLH) to storage power an
               <td>66.7%</td>
               <td><strong>66.7%</strong></td>
               <td><span class="pill neu">±0</span></td>
-              <td class="mono">Hit1:0.0% · AR5:50.0% · nDCG5:0.237</td>
-              <td class="mono">P:100.0% / G:71.4%</td>
-              <td class="mono">17.35s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The exact difference in vacancy formation energy \( E_f \) between PBEsol and PBE is 0.14 eV. This can be derived from the statement in [2612.39074.pdf, Page 5] that &quot;At nearly our lattice constant (4.040Å), Ref. [2] gives 0.64eV, close to our 0.651eV&quot; and the fact that PBE gives 0.651 eV while PBEsol gives 0.63 eV, resulting in a difference of 0.14 eV.
+              <td class="mono">Hit1:0.0% · AR5:0.0% · nDCG5:0.000</td>
+              <td class="mono">P:100.0% / G:40.0%</td>
+              <td class="mono">21.94s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The exact difference in vacancy formation energy \( E_f \) between PBEsol and PBE is 0.15 eV. This can be derived from the statement in [2612.39074.pdf, Page 5] that &quot;Ref. [2] gives 0.64 eV, close to our 0.651 eV&quot; for PBE, and the measured vacancy formation energy of (0.67 ± 0.03)eV favoring PBE, while the critical assessment gives 117.6 kJ/mol, which is close to 0.65 eV (as 117.6 kJ/mol is approximately 0.65 eV, considering the conversion factor).
 
-The two diffusivities differ by a factor of 27 at 500 K. This is stated directly in [2612.39074.pdf, Page 1], which says, &quot;The two diffusivities differ by a factor of 27 at 500 K.&quot;
+The two diffusivities differ by a factor of 27 at 500 K. This is stated in [2612.39074.pdf, Page 10], which says, &quot;The activation energy for Si diffusion in fcc Al is 109.2 kJ/mol with PBE and 122.7 kJ/mol with PBEsol; the functional is the largest uncertainty found for Q, while the absolute diffusivity also depends on assumed prefactors. Propagated through a phase-field model of Si precipitation during heating, this choice moves precipitation by only a few kelvin, less than a threefold interface mobility or the quenched-in vacancies, but it matters for coarsening above 600 K, where PBEsol leaves about 45% more interface than PBE. About half of this difference comes from the calibrated form of the interface kinetics; without it, 22% remain.&quot;
 
-Regarding the interface length, with the PBEsol functional, 45% more interface remains at 700 K than with PBE, as stated in [2612.39074.pdf, Page 10]: &quot;Coarsening above 600K reverses this order: with PBEsol, 45 % more interface remains at 700 K than with PBE, or 22% when the thin-interface correction of the model is not enlarged by its calibration.&quot;
+The amount of additional interface with PBEsol at 700 K is 45% more with the calibrated form of the interface kinetics, and 22% more without the enlarged thin-interface correction, as stated in [2612.39074.pdf, Page 10].
 
-Therefore, the answers are:
-- The difference in vacancy formation energy \( E_f \) between PBEsol and PBE is 0.14 eV.
+To summarize:
+- The difference in vacancy formation energy \( E_f \) between PBEsol and PBE is 0.15 eV.
 - The diffusivities differ by a factor of 27 at 500 K.
-- With PBEsol, 45% more interface remains at 700 K than with PBE, and without the enlarged thin-interface correction, 22% more interface remains.</pre></details></td>
+- With the calibrated form of the interface kinetics, 45% more interface remains with PBEsol at 700 K.
+- Without the enlarged thin-interface correction, 22% more interface remains with PBEsol at 700 K.</pre></details></td>
             </tr>
             
 
@@ -928,16 +948,12 @@ Therefore, the answers are:
               <td><strong>G14</strong></td>
               <td><span class="tag">deep_table</span></td>
               <td>66.7%</td>
-              <td><strong>0.0%</strong></td>
-              <td><span class="pill bad">-66.7pp</span></td>
-              <td class="mono">Hit1:0.0% · AR5:66.7% · nDCG5:0.202</td>
-              <td class="mono">P:66.7% / G:83.3%</td>
-              <td class="mono">10.14s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to the study, under the baseline HARA configuration (k = 2, k/A = 7.5), the threshold degree of fear (1/θ*) that causes the household to stop annuitizing fully is 0.30 [2612.32882.pdf, Page 33]. 
-
-For the survival distortion (Δe65) and worst-case survival probability at age 75 that halve annuity demand under fear alone in the baseline HARA configuration, the values are as follows:
-- Survival distortion (Δe65): 8.3 [2612.32882.pdf, Page 29]
-- Worst-case survival probability at age 75 (Pr∗(alive at 75)): 0.26 [2612.32882.pdf, Page 29]</pre></details></td>
+              <td><strong>33.3%</strong></td>
+              <td><span class="pill bad">-33.3pp</span></td>
+              <td class="mono">Hit1:0.0% · AR5:66.7% · nDCG5:0.182</td>
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">9.12s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to the study [2612.32882.pdf, Page 29], under the baseline HARA configuration (k = 2, k/A = 7.5), the threshold degree of fear (1/θ) that halves annuity demand is 0.28. At this threshold, the survival distortion (Δe65) that halve annuity demand under fear alone is 8.3, and the worst-case survival probability at age 75 (λ65∗ /λ65) is 0.26. These values are reported in Table D.1 of the paper [2612.32882.pdf, Page 29].</pre></details></td>
             </tr>
             
 
@@ -948,17 +964,14 @@ For the survival distortion (Δe65) and worst-case survival probability at age 7
               <td><strong>66.7%</strong></td>
               <td><span class="pill bad">-33.3pp</span></td>
               <td class="mono">Hit1:0.0% · AR5:0.0% · nDCG5:0.000</td>
-              <td class="mono">P:83.3% / G:100.0%</td>
-              <td class="mono">14.75s</td>
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">13.27s</td>
               <td><details><summary>Inspect</summary><pre class="ans">[2612.26805.pdf, Page 63] provides the setup bits and worst-case excess intervals for the XOR 32 and Cyclic 16 rules in the context of public relabeling.
 
-- The setup bits for the XOR 32 rule are 640 [2612.26805.pdf, Page 63] [2612.26805.pdf, Page 65].
-- The setup bits for the Cyclic 16 rule are 639 [2612.26805.pdf, Page 63].
+- For the XOR 32 rule, the setup bits are 640 and the worst excess interval is [17.538708, 17.689241] microbits per report.
+- For the Cyclic 16 rule, the setup bits are 639 and the worst excess interval is [16.311774, 16.364468] microbits per report.
 
-- The worst-case excess interval for the XOR 32 rule is [17.538708, 17.689241] microbits per report [2612.26805.pdf, Page 63].
-- The worst-case excess interval for the Cyclic 16 rule is [16.311774, 16.364468] microbits per report [2612.26805.pdf, Page 63].
-
-In summary, the XOR 32 rule uses 1 more setup bit (640) compared to the Cyclic 16 rule (639), but it has a slightly higher worst-case excess interval of [17.538708, 17.689241] microbits per report compared to the Cyclic 16 rule&#x27;s [16.311774, 16.364468] microbits per report.</pre></details></td>
+In summary, the XOR 32 rule has a setup of 640 bits and a worst excess interval of [17.538708, 17.689241] microbits per report, while the Cyclic 16 rule has a setup of 639 bits and a worst excess interval of [16.311774, 16.364468] microbits per report.</pre></details></td>
             </tr>
             
 
@@ -970,7 +983,7 @@ In summary, the XOR 32 rule uses 1 more setup bit (640) compared to the Cyclic 1
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">9.34s</td>
+              <td class="mono">9.18s</td>
               <td><details><summary>Inspect</summary><pre class="ans">Under the uniform prior on 8,256 inputs, the mutual information I(X; Z) is approximately 0.35971011 bits [2612.26805.pdf, Page 65].
 
 The permanent channel fixed-table encoding adds an additional [4.0554, 4.0565]×10−3 bits, which is about 1.13% of I(X; Z) [2612.26805.pdf, Page 65].
@@ -987,10 +1000,10 @@ For weights fixed at 40, 48, or 56, the respective base-two logarithms of the su
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">7.4s</td>
+              <td class="mono">7.19s</td>
               <td><details><summary>Inspect</summary><pre class="ans">The minimax excess in millionths of a bit with five bits on a 128-bit telemetry channel is between 7.99388 and 9.43075 millionths of a bit per report [2612.26805.pdf, Page 1] [2612.26805.pdf, Page 27].
 
-For exact simulation under the original privacy bound on a 128-bit telemetry channel with five bits, the number of bits required is three [2612.26805.pdf, Page 1].</pre></details></td>
+For exact simulation at the original privacy bound with five bits, the number of bits required is three [2612.26805.pdf, Page 1].</pre></details></td>
             </tr>
             
 
@@ -998,12 +1011,15 @@ For exact simulation under the original privacy bound on a 128-bit telemetry cha
               <td><strong>G18</strong></td>
               <td><span class="tag">buried_fact</span></td>
               <td>33.3%</td>
-              <td><strong>33.3%</strong></td>
-              <td><span class="pill neu">±0</span></td>
+              <td><strong>0.0%</strong></td>
+              <td><span class="pill bad">-33.3pp</span></td>
               <td class="mono">Hit1:0.0% · AR5:0.0% · nDCG5:0.000</td>
               <td class="mono">P:50.0% / G:0.0%</td>
-              <td class="mono">6.93s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">According to the study [2612.39074.pdf, Page 10], between 600 and 700K, 6 to 13 precipitates dissolve with PBE, and at most one with PBEsol. The fitted distance parameter \( d \) used in Equation (6) is 89 nm [2612.39074.pdf, Page 8].</pre></details></td>
+              <td class="mono">9.71s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">According to the study [2612.39074.pdf, Page 10], between 600 and 700K, 11 to 16 precipitates dissolve in the reference run, and 6 to 13 precipitates dissolve with PBE, while at most one precipitate dissolves with PBEsol. The fitted distance parameter \(d\) (in nm) used in Equation (6) is 89nm, as stated in [2612.39074.pdf, Page 8].
+
+- The number of precipitates that dissolve with PBEsol above 600K is between 6 and 13, compared to 11 to 16 in the reference run [2612.39074.pdf, Page 10].
+- The fitted distance parameter \(d\) in Equation (6) is 89nm [2612.39074.pdf, Page 8].</pre></details></td>
             </tr>
             
 
@@ -1015,17 +1031,17 @@ For exact simulation under the original privacy bound on a 128-bit telemetry cha
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">11.77s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The fleet-wide Unscheduled Outage Ratio (UOR) for the Marathwada Grid Substation Pack audit MSED-AUD-2026-881 has gone through several recalibrations:
+              <td class="mono">10.82s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The fleet-wide Unscheduled Outage Ratio (UOR) for the Marathwada Grid Substation Pack audit MSED-AUD-2026-881 has been revised over time:
 
 - Initially, the UOR was estimated at 4.18% [synth_regulatory_audit_2026.pdf, Page 1].
-- After internal corrections, the UOR was revised to 3.21% [synth_regulatory_audit_2026.pdf, Page 4].
-- The external auditor disputed this figure, recalculating it to 3.64% by including six harmonic trips at SUB-06 that were excluded in the initial audit [synth_regulatory_erratum_2026.pdf, Page 1].
+- After internal recalibration, the fleet-wide UOR was corrected to 3.21% [synth_regulatory_audit_2026.pdf, Page 4].
+- The external auditor disputed this recalibration, arguing that six harmonic trips at SUB-06 should be included, which would raise the UOR to 3.64% [synth_regulatory_erratum_2026.pdf, Page 1].
 
-All these recalibrated UOR figures are compared to the 3.50% Tier-2 threshold as follows:
-- The preliminary UOR of 4.18% exceeds the Tier-2 threshold [synth_regulatory_audit_2026.pdf, Page 1] [synth_regulatory_erratum_2026.pdf, Page 1] [synth_regulatory_audit_2026.pdf, Page 4].
-- The internally corrected UOR of 3.21% places the overall fleet below the Tier-2 trigger [synth_regulatory_audit_2026.pdf, Page 4].
-- The externally disputed UOR of 3.64% still exceeds the Tier-2 threshold [synth_regulatory_erratum_2026.pdf, Page 1] [synth_regulatory_audit_2026.pdf, Page 4].</pre></details></td>
+All these figures are compared to the 3.50% Tier-2 threshold as follows:
+- The preliminary UOR of 4.18% exceeded the Tier-2 threshold.
+- The internally corrected UOR of 3.21% placed the overall fleet below the Tier-2 trigger.
+- The disputed UOR of 3.64% would place the fleet above the Tier-2 threshold.</pre></details></td>
             </tr>
             
 
@@ -1037,25 +1053,25 @@ All these recalibrated UOR figures are compared to the 3.50% Tier-2 threshold as
               <td><span class="pill bad">-25.0pp</span></td>
               <td class="mono">Hit1:100.0% · AR5:66.7% · nDCG5:0.704</td>
               <td class="mono">P:60.0% / G:100.0%</td>
-              <td class="mono">7.89s</td>
+              <td class="mono">7.86s</td>
               <td><details><summary>Inspect</summary><pre class="ans">For substation SUB-10 in the Marathwada grid audit:
 - The preliminary UOR was 5.47% [synth_regulatory_audit_2026.pdf, Page 3] [synth_regulatory_audit_2026.pdf, Page 2] [synth_regulatory_audit_2026.pdf, Page 1] [synth_regulatory_audit_2026.pdf, Page 4].
-- After corrections, the UOR is 3.94% [synth_regulatory_audit_2026.pdf, Page 4].
-- The peak winding temperature is 88.9°C [synth_regulatory_audit_2026.pdf, Page 3] [synth_regulatory_audit_2026.pdf, Page 2] [synth_regulatory_audit_2026.pdf, Page 1] [synth_regulatory_audit_2026.pdf, Page 4].
-- The per-site compliance surcharge is INR 4.25 lakh per-site, as only substations remaining above 3.50% after recalibration incur this surcharge [synth_regulatory_audit_2026.pdf, Page 4].</pre></details></td>
+- The corrected UOR after removing duplicate maintenance events is 3.94% [synth_regulatory_audit_2026.pdf, Page 4].
+- The peak winding temperature was 88.9°C [synth_regulatory_audit_2026.pdf, Page 3] [synth_regulatory_audit_2026.pdf, Page 2] [synth_regulatory_audit_2026.pdf, Page 1] [synth_regulatory_audit_2026.pdf, Page 4].
+- According to the penalty schedule, substations remaining above 3.50% after recalibration incur a compliance surcharge of INR 4.25 lakh per-site [synth_regulatory_audit_2026.pdf, Page 4].</pre></details></td>
             </tr>
             
 
-            <tr class="row-bad">
+            <tr class="row-ok">
               <td><strong>G21</strong></td>
               <td><span class="tag">false_premise</span></td>
               <td>100.0%</td>
-              <td><strong>0.0%</strong></td>
-              <td><span class="pill bad">-100.0pp</span></td>
+              <td><strong>100.0%</strong></td>
+              <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:0.0% · AR5:100.0% · nDCG5:0.631</td>
-              <td class="mono">P:40.0% / G:66.7%</td>
-              <td class="mono">7.24s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">Annex C of the Marathwada substation audit concluded that the overall fleet exceeded the 3.50% UOR threshold at 4.18% [synth_regulatory_audit_2026.pdf, Page 1] [synth_regulatory_audit_2026.pdf, Page 2] [synth_regulatory_audit_2026.pdf, Page 3] because the preliminary SCADA exports, which were used in the initial tabulation, reported an initial fleet-wide Unscheduled Outage Ratio (UOR) of 4.18% [synth_regulatory_audit_2026.pdf, Page 1] [synth_regulatory_audit_2026.pdf, Page 3]. This value was based on the data collected before the recalibration process was completed.</pre></details></td>
+              <td class="mono">P:100.0% / G:100.0%</td>
+              <td class="mono">8.59s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The overall fleet did not exceed the 3.50% UOR threshold at 4.18% as claimed. According to [synth_regulatory_audit_2026.pdf, Page 4], the corrected fleet-wide Unscheduled Outage Ratio (UOR) is 3.21%, which places the overall fleet below the 3.50% Tier-2 trigger after recalibration.</pre></details></td>
             </tr>
             
 
@@ -1067,7 +1083,7 @@ All these recalibrated UOR figures are compared to the 3.50% Tier-2 threshold as
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">7.25s</td>
+              <td class="mono">6.97s</td>
               <td><details><summary>Inspect</summary><pre class="ans">Near the adequacy standard, a 50-600 MW battery reduces LOLH by the following percentages under the four dispatch rules:
 
 - Greedy dispatch: 4% [2612.36325.pdf, Page 11]
@@ -1085,14 +1101,14 @@ All these recalibrated UOR figures are compared to the 3.50% Tier-2 threshold as
               <td><span class="pill ok">+14.3pp</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:0.613</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">10.52s</td>
+              <td class="mono">11.01s</td>
               <td><details><summary>Inspect</summary><pre class="ans">On its 2,000 independent test scenarios, XGBoost reached the following metrics:
 
 - R2 range: 0.990–0.995 [2612.36325.pdf, Page 1] [2612.36325.pdf, Page 14]
 - Median error: 5–8% [2612.36325.pdf, Page 1] [2612.36325.pdf, Page 14]
 - Compliance balanced accuracy: 97.5–99% [2612.36325.pdf, Page 1] [2612.36325.pdf, Page 14]
 
-CatBoost further reduced the error by an additional 8–10% compared to XGBoost [2612.36325.pdf, Page 1] [2612.36325.pdf, Page 14].</pre></details></td>
+CatBoost further reduced the error by a further 8–10% compared to XGBoost [2612.36325.pdf, Page 1].</pre></details></td>
             </tr>
             
 
@@ -1104,13 +1120,8 @@ CatBoost further reduced the error by an additional 8–10% compared to XGBoost 
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:0.0% · AR5:100.0% · nDCG5:0.501</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">10.04s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">No, the study did not conclude that a trained surrogate transfers directly to a different generator fleet or load pattern without retraining. According to [2612.36325.pdf, Page 19] and [2612.36325.pdf, Page 18], the surrogate does not transfer to other systems without retraining. Specifically:
-
-- Retraining on scenarios of the new system, with the same features and hyperparameters, restores the accuracy [2612.36325.pdf, Page 19] [2612.36325.pdf, Page 18].
-- A single trained surrogate can be applied to systems with and without storage only when the storage effect is small, that is, under greedy dispatch [2612.36325.pdf, Page 18].
-
-The study found that retraining is needed when the generator fleet or load pattern changes significantly [2612.36325.pdf, Page 19] [2612.36325.pdf, Page 18].</pre></details></td>
+              <td class="mono">9.21s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The study [2612.36325.pdf, Page 19] [2612.36325.pdf, Page 18] explicitly states that a trained surrogate is specific to the fleet and load shape of its training data. Retraining on scenarios of the new system, with the same features and hyperparameters, is necessary to restore accuracy. For instance, on the scaled RBTS fleet, the surrogate&#x27;s performance degrades significantly, and retraining is required to achieve accurate results [2612.36325.pdf, Page 19].</pre></details></td>
             </tr>
             
 
@@ -1121,30 +1132,24 @@ The study found that retraining is needed when the generator fleet or load patte
               <td><strong>0.0%</strong></td>
               <td><span class="pill neu">±0</span></td>
               <td class="mono">Hit1:0.0% · AR5:0.0% · nDCG5:0.000</td>
-              <td class="mono">P:100.0% / G:46.2%</td>
-              <td class="mono">21.97s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The Si-in-Al phase-field study found that switching from PBE to PBEsol shifts the half-precipitation temperature by 20 K, while a threefold change in interface mobility moves it by less than 5 K. This result is explained by the kinetic length of the interface reaction, which is much larger than the distances between the precipitates [2612.39074.pdf, Page 7] [2612.39074.pdf, Page 8] [2612.39074.pdf, Page 6].
-
-Specifically, the kinetic length Λ, which indicates the thickness of the matrix whose diffusion resistance equals that of the interface reaction, is significantly larger than the distances between the precipitates [2612.39074.pdf, Page 7] [2612.39074.pdf, Page 8] [2612.39074.pdf, Page 6]. At 500 K, Λ is 18 µm for the reference, 6.7 µm for PBE, and 0.42 µm for PBEsol, all of which are much larger than the distances between the precipitates [2612.39074.pdf, Page 7] [2612.39074.pdf, Page 8] [2612.39074.pdf, Page 6]. This means that the interface reaction limits precipitation, and a diffusivity 44 times lower with PBEsol changes little [2612.39074.pdf, Page 7] [2612.39074.pdf, Page 8] [2612.39074.pdf, Page 6].
-
-During further heating, the mobility rises while the excess vacancies anneal out, and Λ shrinks. It falls below 115 nm at 531 K with PBEsol and at 604 K with PBE, whereas the reference stays above this value throughout [2612.39074.pdf, Page 7] [2612.39074.pdf, Page 8] [2612.39074.pdf, Page 6]. At 650 K, Λ is 136, 32, and 2.4 nm: during coarsening, the reference is still limited mostly by the interface, PBE is in the mixed regime, and PBEsol is controlled by diffusion [2612.39074.pdf, Page 7] [2612.39074.pdf, Page 8] [2612.39074.pdf, Page 6].
-
-A threefold change in interface mobility moves the half-precipitation temperature down to 492.7 K, which is a change of less than 5 K [2612.39074.pdf, Page 6]. This is because the interface mobility has a significant impact on the kinetics of the interface reaction, but the diffusivity of the matrix is less critical when the kinetic length is much larger than the distances between the precipitates [2612.39074.pdf, Page 7] [2612.39074.pdf, Page 8] [2612.39074.pdf, Page 6].</pre></details></td>
+              <td class="mono">P:100.0% / G:0.0%</td>
+              <td class="mono">10.12s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The phase-field study found that switching from PBE to PBEsol shifts the half-precipitation temperature by 20 K, while a threefold change in interface mobility moves it by less than 5 K. This is consistent with the findings reported in [2612.39074.pdf, Page 10] and [2612.39074.pdf, Page 1]. Specifically, [2612.39074.pdf, Page 10] states, &quot;the functional moves the temperature at which the matrix has lost half of its excess Si by less than 5K, whereas a threefold interface mobility or the absence of quenched-in vacancies moves it by about 20K&quot; [2612.39074.pdf, Page 10] [2612.39074.pdf, Page 1]. This indicates that the interface mobility has a smaller effect on the half-precipitation temperature compared to the choice of density functional.</pre></details></td>
             </tr>
             
 
-            <tr class="row-ok">
+            <tr class="row-bad">
               <td><strong>G24</strong></td>
               <td><span class="tag">partial_unanswerable</span></td>
               <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
+              <td><strong>0.0%</strong></td>
+              <td><span class="pill bad">-100.0pp</span></td>
               <td class="mono">Hit1:100.0% · AR5:100.0% · nDCG5:1.000</td>
               <td class="mono">P:100.0% / G:100.0%</td>
-              <td class="mono">7.38s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The missed-order ratio under strict message-receipt timestamp release in first-6-hour arrival windows is 0.297±0.045 [2612.32494.pdf, Page 31].
+              <td class="mono">7.16s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The missed-order ratio under strict message-receipt timestamp release in first-6-hour arrival windows is 0.890±0.045 [2612.32494.pdf, Page 31].
 
-The question also asks about the model&#x27;s average GPU power draw in watts during inference. However, the provided evidence does not contain any information about the GPU power draw of the UCI Health ICU foundation model during inference. Therefore, I cannot provide an answer to this part of the question based on the given information.</pre></details></td>
+The provided evidence does not contain any information about the model&#x27;s average GPU power draw in watts during inference. Therefore, I cannot provide an answer to the second part of your question based on the given information.</pre></details></td>
             </tr>
             
 
@@ -1156,21 +1161,21 @@ The question also asks about the model&#x27;s average GPU power draw in watts du
               <td><span class="pill neu">±0</span></td>
               <td class="mono">pool:— → rr:—</td>
               <td class="mono">—</td>
-              <td class="mono">5.85s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The provided evidence does not contain any information about GPT-5.2 or its performance on 30-day hospital readmission prediction in the CLiPS evaluation. Therefore, I cannot provide the exact AUROC that GPT-5.2 achieved in this context.</pre></details></td>
+              <td class="mono">6.02s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The provided evidence does not contain any information about GPT-5.2 or its performance on 30-day hospital readmission prediction in the CLiPS evaluation. Therefore, I cannot provide the exact AUROC that GPT-5.2 achieved on this task.</pre></details></td>
             </tr>
             
 
-            <tr class="row-ok">
+            <tr class="row-bad">
               <td><strong>G26</strong></td>
               <td><span class="tag">unanswerable</span></td>
               <td>100.0%</td>
-              <td><strong>100.0%</strong></td>
-              <td><span class="pill neu">±0</span></td>
+              <td><strong>0.0%</strong></td>
+              <td><span class="pill bad">-100.0pp</span></td>
               <td class="mono">pool:— → rr:—</td>
               <td class="mono">—</td>
-              <td class="mono">8.41s</td>
-              <td><details><summary>Inspect</summary><pre class="ans">The provided evidence does not contain any information about the dark energy equation-of-state parameter \( w_0 \) inferred from DESI DR3 BAO measurements in the GWTC-5.0 Hubble constant study. The evidence focuses on H0 measurements using gravitational wave standard sirens and strong gravitational lensing, but does not mention DESI DR3 BAO measurements or the specific value of \( w_0 \). Therefore, I cannot provide the exact value of \( w_0 \) as requested.</pre></details></td>
+              <td class="mono">9.24s</td>
+              <td><details><summary>Inspect</summary><pre class="ans">The exact dark energy equation-of-state parameter \( w_0 \) was not directly inferred from DESI DR3 BAO measurements in the GWTC-5.0 Hubble constant study as described in the provided evidence [2612.15168.pdf, Page 5] [2612.15168.pdf, Page 1] [2612.15168.pdf, Page 7] [2612.15168.pdf, Page 3] [2612.15168.pdf, Page 6]. The study focuses on using gravitational wave standard sirens and strong gravitational lensing to measure the Hubble constant \( H_0 \) and spatial curvature \( \Omega_K \), without mentioning DESI DR3 BAO measurements or a specific \( w_0 \) value.</pre></details></td>
             </tr>
             </tbody>
         </table>

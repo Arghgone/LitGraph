@@ -142,7 +142,7 @@ def _select_score_driven(
     if not pool_sorted:
         return []
     top1 = float(pool_sorted[0].get("rerank_score", 0.0))
-    floor = max(-1.5, top1 - doc_margin)
+    floor = max(-2.0, top1 - doc_margin)
 
     best_per_doc: dict[str, float] = {}
     for r in pool_sorted:
@@ -449,7 +449,7 @@ class LitGraphReranker:
             deduped_records.append(r)
 
         scored_queries = valid_queries[:3]
-        scored_records = _cap_per_doc_pool(deduped_records, max_cands=18)
+        scored_records = _cap_per_doc_pool(deduped_records, max_cands=22)
 
         t0 = time.perf_counter()
         joined_q = " ".join(scored_queries)
