@@ -471,10 +471,27 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
                 ])
             abstained = bool(ABSTAIN_RE.search(ans[:400]))
             is_partial_or_premise = bool(it.get("must_abstain_part")) or it.get("type") == "false_premise"
+            stage_ms = res.get("stage_ms") if isinstance(res.get("stage_ms"), dict) else {}
+            rw_ms = float(stage_ms.get("rewrite_ms") or 0.0)
+            em_ms = float(stage_ms.get("embed_ms") or 0.0)
+            sq_ms = float(stage_ms.get("sqlite_ms") or 0.0)
+            rr_ms = float(stage_ms.get("rerank_ms") or 0.0)
+            ttft_val = res.get("ttft_ms")
+            prefill_ms = (
+                round(max(0.0, float(ttft_val) - (rw_ms + em_ms + sq_ms + rr_ms)), 1)
+                if ttft_val is not None
+                else None
+            )
             row.update(
                 answer=ans,
                 total_s=res["total_s"],
-                ttft_ms=res["ttft_ms"],
+                ttft_ms=ttft_val,
+                rewrite_ms=rw_ms,
+                embed_ms=em_ms,
+                sqlite_ms=sq_ms,
+                rerank_ms=rr_ms,
+                prefill_ms=prefill_ms,
+                prompt_chars=res.get("prompt_chars"),
                 tpot_ms=res.get("tpot_ms"),
                 tok_per_s=res.get("tok_per_s"),
                 errors=res["errors"],
@@ -566,6 +583,15 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
         p95_s=pct([r["total_s"] for r in rows], 0.95),
         p95_ttft_ms=pct([r["ttft_ms"] for r in rows if r.get("ttft_ms") is not None], 0.95),
         p95_tpot_ms=pct([r["tpot_ms"] for r in rows if r.get("tpot_ms") is not None], 0.95),
+        stage_timing={
+            k: {
+                "mean": round(statistics.mean(vals), 1),
+                "p95": round(pct(vals, 0.95), 1),
+            }
+            for k in ("rewrite_ms", "embed_ms", "sqlite_ms", "rerank_ms", "prefill_ms")
+            for vals in [[float(r[k]) for r in rows if r.get(k) is not None]]
+            if vals
+        },
         acl_leaks=acl_leaks,
         labelled=sum(bool(i["evidence"]) for i in gold),
         questions=len(gold),

@@ -174,6 +174,7 @@ class AppState:
         self.gpu_state: GpuState = GpuState.IDLE
         self.gpu_error: str | None = None
         self.last_activity: float = time.monotonic()
+        self.last_llm_ok_ts: float = 0.0
         self.active_requests: int = 0
 
 
@@ -1055,14 +1056,16 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                 t_ret = time.perf_counter()
                 all_papers = all_papers_fast
 
-                # Ensure clean GPU VRAM before LLM inference
-                if settings.vram_swap:
-                    if is_hybrid_server_online():
-                        state.gpu_state = GpuState.SWAPPING_HYBRID
-                        yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
-                        await asyncio.to_thread(stop_hybrid_server)
+                # Ensure clean GPU VRAM before LLM inference (skip redundant probes if verified within 10s)
+                if settings.vram_swap and is_hybrid_server_online():
+                    state.gpu_state = GpuState.SWAPPING_HYBRID
+                    yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
+                    await asyncio.to_thread(stop_hybrid_server)
                     await asyncio.to_thread(stop_scientific_hybrid_worker)
-                if not await asyncio.to_thread(is_server_online):
+                    state.last_llm_ok_ts = 0.0
+                now_mono = time.monotonic()
+                llm_cached_ok = (now_mono - state.last_llm_ok_ts) < 10.0 and state.gpu_state == GpuState.LLM_READY
+                if not llm_cached_ok and not await asyncio.to_thread(is_server_online):
                     state.gpu_state = GpuState.LOADING_LLM
                     state.gpu_error = None
                     yield _sse("status", {"message": "Starting local LLM server..."})
@@ -1073,6 +1076,7 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                         yield _sse("error", {"message": state.gpu_error})
                         return
                     state.last_activity = time.monotonic()
+                state.last_llm_ok_ts = time.monotonic()
                 state.gpu_state = GpuState.LLM_READY
                 state.gpu_error = None
 
@@ -1111,6 +1115,8 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                         "inferred": payload.get("inferred") or [],
                         "sub_queries": payload.get("sub_queries") or [],
                         "retrieval_ms": ret_ms,
+                        "stage_ms": payload.get("stage_ms") or {},
+                        "prompt_chars": len(prep.get("context") or ""),
                         "records": deduped_recs,
                         "evidence_map": ev_map,
                     },

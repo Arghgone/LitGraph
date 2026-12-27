@@ -563,7 +563,9 @@ class LitGraphRetriever:
 
         # Check explicit paper mentions on the RAW user query FIRST so history can never hijack them
         raw_mentioned = extract_mentioned_papers(query, all_papers)
+        t_rw0 = time.perf_counter()
         rewrite_meta = _rewrite_query_with_history(query, history, raw_mentioned=raw_mentioned)
+        rewrite_ms = round((time.perf_counter() - t_rw0) * 1000, 1)
         effective_query = rewrite_meta["standalone_query"]
 
         if raw_mentioned:
@@ -612,7 +614,9 @@ class LitGraphRetriever:
 
         clean_subs = [_strip_paper_names(sq, mentioned) if mentioned else sq for sq in sub_queries_raw]
         t_recall_start = time.perf_counter()
+        t_emb0 = time.perf_counter()
         sub_embs = embed_texts(self.embedder, clean_subs)
+        embed_ms = round((time.perf_counter() - t_emb0) * 1000, 1)
         q_emb = sub_embs[0]
         raw_candidates: list[dict] = []
         recall_ms = 0.0
@@ -911,6 +915,7 @@ class LitGraphRetriever:
                 else None
             ),
         }
+        sqlite_ms = round(max(0.0, recall_ms - embed_ms), 1)
         return {
             "query": query,
             "standalone_query": effective_query,
@@ -920,6 +925,12 @@ class LitGraphRetriever:
             "sub_queries": clean_subs,
             "low_confidence": low_confidence,
             "records": records,
+            "stage_ms": {
+                "rewrite_ms": rewrite_ms,
+                "embed_ms": embed_ms,
+                "sqlite_ms": sqlite_ms,
+                "rerank_ms": round(rerank_ms, 1),
+            },
             "telemetry": telemetry_events,
         }
 

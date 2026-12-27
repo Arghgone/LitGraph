@@ -682,6 +682,7 @@ class LitGraphSynthesizer:
             "top_p": 0.9,
             "max_tokens": 1400,
             "repeat_penalty": 1.0,
+            "cache_prompt": True,
             "stream": True,
         }
 
@@ -827,7 +828,7 @@ class LitGraphSynthesizer:
                     temperature=temperature,
                     top_p=0.9,
                     max_tokens=1400,
-                    extra_body={"repeat_penalty": 1.0},
+                    extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
                     stream=True,
                 )
             except Exception as first_exc:
@@ -848,7 +849,7 @@ class LitGraphSynthesizer:
                         temperature=temperature,
                         top_p=0.9,
                         max_tokens=1400,
-                        extra_body={"repeat_penalty": 1.0},
+                        extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
                         stream=True,
                     )
                 else:
