@@ -16,9 +16,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src import user_db
 from src.config import get_settings
 from src.hybrid_manager import (
     is_hybrid_server_online,
@@ -52,6 +53,7 @@ from src.server_manager import (
     disable_ecoqos_and_set_normal_priority,
     ensure_hybrid_worker,
     evict_for_ingestion,
+    get_active_model_id,
     get_gpu_vram_info,
     is_server_online,
     resume_after_ingestion,
@@ -59,6 +61,7 @@ from src.server_manager import (
     should_keep_llm_warm_after_upload,
     start_llm_server,
     stop_llm_server,
+    stop_scientific_hybrid_worker,
 )
 from src.synthesizer import LitGraphSynthesizer, validate_citations
 from src.telemetry import (
@@ -226,6 +229,21 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="LitGraph API", version="3.0.0-alpha", lifespan=lifespan)
 
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
+
+
+@app.middleware("http")
+async def loopback_host_guard(request: Request, call_next):
+    host_hdr = (request.headers.get("host") or "").strip().lower()
+    if host_hdr:
+        if host_hdr.startswith("["):
+            host_only = host_hdr.split("]", 1)[0] + "]"
+        else:
+            host_only = host_hdr.split(":", 1)[0]
+        if host_only not in _LOOPBACK_HOSTS:
+            return JSONResponse(status_code=403, content={"detail": f"Forbidden host: {host_only}"})
+    return await call_next(request)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -360,6 +378,7 @@ def _call_llm_followups(req: FollowupsRequest, base_url: str, model_name: str) -
     with urllib.request.urlopen(http_req, timeout=6.0) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="ignore"))
     raw = str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
+    raw = re.sub(r"<think>[\s\S]*?</think>", "", raw).strip()
     m = re.search(r"\[[\s\S]*\]", raw)
     if not m:
         return []
@@ -450,7 +469,10 @@ def _has_strong_lexical_hit(query: str, records: list[dict[str, Any]]) -> bool:
         if compounds and any(c in hay for c in compounds):
             return True
         if tokens:
-            hits = sum(1 for t in tokens if t in hay)
+            hits = sum(
+                1 for t in tokens
+                if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", hay) is not None
+            )
             if hits >= max(1, (len(tokens) + 1) // 2) and (hits >= 2 or len(tokens) == 1):
                 return True
     return False
@@ -515,7 +537,7 @@ def get_status() -> dict[str, Any]:
         "vram_mb": s.vram_mb,
         "parser_mode": s.parser_mode,
         "vram_swap": s.vram_swap,
-        "use_neo4j": s.use_neo4j,
+        "use_neo4j": False,
         "llm_idle_timeout_s": s.llm_idle_timeout_s,
         "store": retriever.store_name,
         "gpu_state": state.gpu_state.value,
@@ -972,10 +994,12 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                     return
 
                 # Ensure clean GPU VRAM before LLM inference
-                if is_hybrid_server_online() and settings.vram_swap:
-                    state.gpu_state = GpuState.SWAPPING_HYBRID
-                    yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
-                    await asyncio.to_thread(stop_hybrid_server)
+                if settings.vram_swap:
+                    if is_hybrid_server_online():
+                        state.gpu_state = GpuState.SWAPPING_HYBRID
+                        yield _sse("status", {"message": "Releasing HybridServer VRAM before inference..."})
+                        await asyncio.to_thread(stop_hybrid_server)
+                    await asyncio.to_thread(stop_scientific_hybrid_worker)
                 if not await asyncio.to_thread(is_server_online):
                     state.gpu_state = GpuState.LOADING_LLM
                     state.gpu_error = None
@@ -1007,6 +1031,12 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                 payload["standalone_query"] = standalone_q
                 payload["low_confidence"] = low_conf
 
+                deduped_recs = _dedupe_provenance_records(payload.get("records") or [], max_items=12)
+                prep = synthesizer.prepare_prompt_context(
+                    payload,
+                    max_context_chars=req.max_context_chars,
+                )
+                ev_map = prep["evidence_map"]
                 yield _sse(
                     "meta",
                     {
@@ -1019,7 +1049,8 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                         "inferred": payload.get("inferred") or [],
                         "sub_queries": payload.get("sub_queries") or [],
                         "retrieval_ms": ret_ms,
-                        "records": _dedupe_provenance_records(payload.get("records") or [], max_items=6),
+                        "records": deduped_recs,
+                        "evidence_map": ev_map,
                     },
                 )
                 tel = payload.get("telemetry") or {}
@@ -1090,7 +1121,11 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                         break
 
                 full_answer = "".join(answer_parts)
-                validated_answer, citation_warnings = validate_citations(full_answer, payload.get("records") or [])
+                validated_answer, citation_warnings = validate_citations(
+                    full_answer,
+                    payload.get("records") or [],
+                    ev_map,
+                )
                 elapsed_ms = round((time.perf_counter() - t_q) * 1000, 1)
                 log_event(
                     "api.query_complete",
@@ -1109,9 +1144,8 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
                     "elapsed_ms": elapsed_ms,
                     "total_chars": total_chars,
                     "citation_warnings": citation_warnings,
+                    "validated_text": validated_answer,
                 }
-                if citation_warnings:
-                    done_payload["validated_text"] = validated_answer
                 yield _sse("done", done_payload)
         except Exception as exc:
             yield _sse("error", {"message": f"{type(exc).__name__}: {exc}"})
@@ -1136,7 +1170,7 @@ async def chat_followups(req: FollowupsRequest) -> dict[str, list[str]]:
             _call_llm_followups,
             req,
             settings.llm_base_url,
-            settings.llm_model_name,
+            get_active_model_id(),
         )
         return {"followups": items if items else fallback}
     except Exception:
@@ -1201,7 +1235,7 @@ async def chat_title(req: ChatTitleRequest) -> dict[str, str]:
             req.query,
             req.answer,
             settings.llm_base_url,
-            settings.llm_model_name,
+            get_active_model_id(),
         )
         return {"title": title if len(title) >= 2 else fallback}
     except Exception:
@@ -1222,6 +1256,11 @@ async def ingest_stream(
 ) -> StreamingResponse:
     retriever, _ = _require_services()
     settings = get_settings()
+
+    # Validate parser mode BEFORE persisting any uploaded bytes to disk
+    req_mode = (mode or "auto").lower().strip()
+    if req_mode not in {"auto", "local", "hybrid", "pymupdf"}:
+        raise HTTPException(status_code=400, detail=f"Invalid parser mode: {mode}")
 
     # Validate & persist uploads BEFORE smart triage & returning StreamingResponse
     saved_paths: list[Path] = []
@@ -1248,8 +1287,8 @@ async def ingest_stream(
     scanned_detected = False
     if deep_scientific:
         resolved_mode = "hybrid"
-    elif mode == "auto":
-        # Smart born-digital vs scanned triage (~20ms): keep LLM alive for clean text PDFs
+    elif req_mode == "auto":
+        # Smart born-digital vs scanned triage (~20ms): inspect ALL uploaded files (no early break)
         from src.parser import _inspect_pdf
 
         has_scanned = False
@@ -1262,13 +1301,9 @@ async def ingest_stream(
             if st_info.get("likely_scanned_pages", 0) > 0:
                 has_scanned = True
                 scanned_detected = True
-                break
         resolved_mode = "hybrid" if has_scanned else "local"
     else:
-        resolved_mode = mode.lower().strip()
-
-    if resolved_mode not in {"local", "hybrid", "pymupdf"}:
-        raise HTTPException(status_code=400, detail=f"Invalid parser mode: {mode}")
+        resolved_mode = req_mode
 
     vram_decision = choose_ingest_vram_tier(resolved_mode, file_count=len(saved_paths))
     tier = str(vram_decision["tier"])
@@ -1482,9 +1517,11 @@ async def api_start_llm() -> dict[str, Any]:
         ok = await asyncio.to_thread(is_server_online)
         if not ok:
             state.gpu_error = None
-            if is_hybrid_server_online() and get_settings().vram_swap:
-                state.gpu_state = GpuState.SWAPPING_HYBRID
-                await asyncio.to_thread(stop_hybrid_server)
+            if get_settings().vram_swap:
+                if is_hybrid_server_online():
+                    state.gpu_state = GpuState.SWAPPING_HYBRID
+                    await asyncio.to_thread(stop_hybrid_server)
+                await asyncio.to_thread(stop_scientific_hybrid_worker)
             state.gpu_state = GpuState.LOADING_LLM
             ok = await asyncio.to_thread(start_llm_server, 45)
         state.gpu_state = GpuState.LLM_READY if ok else GpuState.ERROR
@@ -1537,6 +1574,7 @@ async def api_stop_hybrid(req: HybridActionRequest) -> dict[str, Any]:
         state.gpu_state = GpuState.SWAPPING_HYBRID
         state.gpu_error = None
         stopped = await asyncio.to_thread(stop_hybrid_server)
+        await asyncio.to_thread(stop_scientific_hybrid_worker)
         llm_ok = is_server_online()
         if req.reload_llm and not llm_ok:
             state.gpu_state = GpuState.LOADING_LLM
@@ -2112,6 +2150,100 @@ async def api_voice_speak(req: VoiceSpeakRequest):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Synthesis failed: {exc}") from exc
     return Response(content=wav_bytes, media_type="audio/wav", headers={"X-Voice-Tier": tier})
+
+
+# ====================================================================
+# User Data Persistence (per-workspace user.db)
+# ====================================================================
+
+
+class ThreadPatchRequest(BaseModel):
+    title: str | None = None
+    pinned: bool | None = None
+
+
+class ChatMigrateRequest(BaseModel):
+    threads: list[dict[str, Any]] = Field(default_factory=list)
+    findings: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@app.get("/api/chats")
+def api_list_chats() -> dict[str, Any]:
+    return {"threads": user_db.list_threads()}
+
+
+@app.put("/api/chats/{thread_id}")
+def api_upsert_chat(thread_id: str, thread: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(thread)
+    payload["id"] = thread_id
+    try:
+        return {"ok": True, "thread": user_db.upsert_thread(payload)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.patch("/api/chats/{thread_id}")
+def api_patch_chat(thread_id: str, req: ThreadPatchRequest) -> dict[str, Any]:
+    ok = user_db.patch_thread(thread_id, title=req.title, pinned=req.pinned)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Thread '{thread_id}' not found.")
+    return {"ok": True, "id": thread_id}
+
+
+@app.delete("/api/chats/{thread_id}")
+def api_delete_chat(thread_id: str) -> dict[str, Any]:
+    ok = user_db.delete_thread(thread_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Thread '{thread_id}' not found.")
+    return {"ok": True, "deleted": thread_id}
+
+
+@app.post("/api/chats/migrate")
+def api_migrate_chats(req: ChatMigrateRequest) -> dict[str, Any]:
+    existing_threads = {t["id"] for t in user_db.list_threads()}
+    existing_findings = {f["id"] for f in user_db.list_findings()}
+    migrated_threads = 0
+    migrated_findings = 0
+    for th in req.threads:
+        tid = str(th.get("id") or "").strip()
+        if not tid or tid in existing_threads:
+            continue
+        user_db.upsert_thread(th)
+        existing_threads.add(tid)
+        migrated_threads += 1
+    for fn in req.findings:
+        fid = str(fn.get("id") or "").strip()
+        if not fid or fid in existing_findings:
+            continue
+        user_db.upsert_finding(fn)
+        existing_findings.add(fid)
+        migrated_findings += 1
+    return {
+        "ok": True,
+        "migrated_threads": migrated_threads,
+        "migrated_findings": migrated_findings,
+    }
+
+
+@app.get("/api/findings")
+def api_list_findings() -> dict[str, Any]:
+    return {"findings": user_db.list_findings()}
+
+
+@app.post("/api/findings")
+def api_upsert_finding(finding: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return {"ok": True, "finding": user_db.upsert_finding(finding)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/findings/{finding_id}")
+def api_delete_finding(finding_id: str) -> dict[str, Any]:
+    ok = user_db.delete_finding(finding_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found.")
+    return {"ok": True, "deleted": finding_id}
 
 
 # Optional production static serve if Next.js static export exists at frontend/out

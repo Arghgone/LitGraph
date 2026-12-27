@@ -1,0 +1,701 @@
+# Unseen 2026 Holdout Corpus — Verbatim Ground-Truth Extract Pack
+# Papers: 6
+
+========================================================================
+PAPER: 2605.01495.pdf (11 pages)
+========================================================================
+--- PAGE 1 ---
+FT-RAG: A Fine-grained Retrieval-Augmented Generation
+Framework for Complex Table Reasoning
+Zebin Guo
+Georgia Institute of Technology
+Atlanta, Georgia, USA
+zbguo@gatech.edu
+Weidong Geng
+Zhejiang University
+Hangzhou, Zhejiang, China
+gengwd@zju.edu.cn
+Ruichen Mao
+Zhejiang Lab
+Hangzhou, Zhejiang, China
+maoruichen@zhejianglab.org
+Abstract
+Retrieval-Augmented Generation (RAG) enhances Large Language
+Models (LLMs) by grounding responses in external knowledge dur-
+ing inference. However, conventiona RAG systems under-perform
+on structured tabular data, largely due to coarse retrieval granu-
+larity and insufficient table semantic comprehension. To address
+these limitations, we introduce FT-RAG, a fine-grained framework
+that employs knowledge association by decomposing tables into
+entry-level semantic units to construct a structured graph. FT-RAG
+employs a structural neighbor expansion mechanism to find se-
+mantically connected entities during graph retrieval, followed by
+multi-modal fusion to consolidate the context of table retrieval
+results. Further, to address the scarcity of specialized datasets in
+this domain, we introduce Multi-Table-RAG-Lib, a benchmark com-
+prising 9870 QA pairs with high complexity and difficulty, curated
+to demand multi-table integration and text-table information fu-
+sion for reasoning. FT-RAG surpasses top-performing baselines
+across all metrics, achieving a 23.5% and 59.2% improvement in
+table-level and cell-level Hit Rates, respectively. Generation perfor-
+mance also sees a remarkable 62.2% increase in exact value accuracy
+recall. These metrics verify the framework’s effectiveness in factual
+grounding across both pure tabular and heterogeneous table-text
+contexts. Therefore, our method establishes a new state-of-the-art
+performance for complex reasoning over mixed-modality docu-
+ments.
+CCS Concepts
+• Computing methodologies →Natural language generation;
+• Information systems →Information retrieval.
+Keywords
+Retrieval-Augmented Generation, Table Reasoning, Large Language
+Models, Question Answering
+ACM Reference Format:
+Zebin Guo, Weidong Geng, and Ruichen Mao. 2026. FT-RAG: A Fine-grained
+Retrieval-Augmented Generation Framework for Complex Table Reasoning.
+In Proceedings of The 32nd ACM SIGKDD Conference on Knowledge Discovery
+and Data Mining (KDD ’26). ACM, New York, NY, USA, 11 pages.
+1
+Introduction
+In real-world scenarios such as financial analysis and scientific re-
+view, high-value knowledge is often densely encoded in tables. For
+human analysts, extracting insights from these complex documents
+is an arduous task, requiring th
+
+--- PAGE 6 (Table region) ---
+𝑜𝑖. By concatenating these top-ranked textual contexts with the
+Table 1: Pure Tabular Retrieval Performance (%)
+Method
+Metric
+top-1
+top-3
+top-5
+top-10
+Standard RAG
+HR
+36.6
+51.9
+58.9
+68.9
+R
+25.5
+36.5
+41.2
+48.7
+
+--- PAGE 7 (Table region) ---
+metrics, we adopt the Top-5 and Top-20 pure table retrieval results
+Table 2: Context-Augmented Retrieval Performance (%)
+Method
+Metric
+top-4
+top-12
+top-20
+top-40
+Standard RAG
+HR
+48.5
+69.6
+78.6
+89.0
+R
+35.3
+50.9
+58.2
+68.3
+
+--- PAGE 8 (Table region) ---
+effectively locks values to their precise semantic coordinates.
+Table 3: Generation Performance Comparison
+Method
+Value Accuracy Recall
+Claim Precision
+Claim Recall
+Standard RAG
+22.0%
+60.5%
+55.8%
+LangChain
+24.2%
+51.3%
+51.0%
+Self-RAG
+18.1%
+48.2%
+24.9%
+MixRAG
+
+--- PAGE 9 (Table region) ---
+Dataset Statistics
+Table 4 summarizes the statistical characteristics of the Multi-
+Table-RAG-Lib subset derived from MultiHiertt. The dataset
+
+--- PAGE 10 (Table region) ---
+cell units.
+Table 4: Statistics of the Multi-Table-RAG-Lib Subset.
+Metric
+Count
+Total Documents
+81
+Total Tables
+328
+Total Semantic Cell Units
+9,990
+QA Pairs (𝑓= 0, Pure Retrieval)
+4,935
+QA Pairs (𝑓= 1, Augmented)
+4,935
+Total QA Pairs
+9,870
+Average Statistics per Document
+Tables / Doc
+4.05 (Range: 3–7)
+
+========================================================================
+PAPER: 2605.02520.pdf (15 pages)
+========================================================================
+--- PAGE 1 ---
+Benchmarking Retrieval Strategies for Biomedical RAG 
+1 
+ 
+Benchmarking Retrieval Strategies for Biomedical Retrieval-Augmented 
+Generation: A Controlled Empirical Study1 
+Devi Prasad Bal 
+The University of Texas at Austin 
+devibal@utexas.edu 
+Subhashree Puhan 
+The University of Texas at Austin 
+subhashree.puhan@utexas.edu 
+ 
+Abstract 
+Retrieval-Augmented Generation (RAG) offers a well-established path to grounding large language 
+model (LLM) outputs in external knowledge, yet the question of which retrieval strategy works best in 
+a high-stakes domain such as biomedicine has not received the controlled, multi-metric treatment it 
+deserves. This paper presents a systematic empirical comparison of five retrieval strategies—Dense 
+Vector Search, Hybrid BM25 + Dense retrieval, Cross-Encoder Reranking, Multi-Query Expansion, 
+and Maximal Marginal Relevance (MMR)—within a biomedical question-answering RAG pipeline. All 
+strategies share a fixed generation model (GPT-4o-mini), a common vector store (ChromaDB), and 
+OpenAI’s text-embedding-3-small embeddings, ensuring that observed differences are attributable to 
+retrieval alone. Evaluation is conducted on 250 question-answer (QA) pairs drawn from a preprocessed 
+subset of the BioASQ benchmark (rag-mini-bioasq) using four DeepEval metrics: contextual precision, 
+contextual recall, faithfulness, and answer relevancy, each reported with 95 % confidence intervals 
+computed over 250 samples. A no-context ablation is included as a lower bound. Cross-Encoder 
+Reranking achieves the best composite score (0.827) and highest contextual precision (0.852), 
+confirming that query-document interaction yields measurable retrieval gains. Multi-Query Expansion, 
+despite its recall-oriented design, produces the weakest contextual precision (0.671), suggesting naive 
+query diversification introduces retrieval noise. MMR sacrifices answer relevancy for diversity, while 
+the Dense baseline (composite 0.822) falls within 0.005 points of the top strategy. All RAG conditions 
+dramatically outperform the no-context ablation on answer relevancy (0.658–0.701 vs. 0.287), 
+confirming the practical value of retrieval. The full pipeline, hyperparameters, and evaluation code are 
+publicly available. 
+Keywords: Retrieval-Augmented Generation, biomedical question answering, information retrieval, 
+dense retrieval, hybrid search, cross-encoder reranking, multi-query expansion, maximal marginal 
+relevance, BioASQ, RAG evaluation, DeepEval 
+ 
+1  Introduction 
+Large language models have achieved remarkable performance across a wide range of natur
+
+--- PAGE 6 (Table region) ---
+42
+Table 1. Experimental hyperparameters.
+Strategy evaluation proceeds sequentially: context retrieval is batched first across all 250 questions, then
+generation and metric computation run in batches of 50 with a 20-second inter-batch pause to respect API rate
+limits. Intermediate results are checkpointed every 50 QA pairs to allow resumption in case of API interruption.
+The judge model temperature is set to 0.0 to ensure deterministic scoring; because DeepEval handles judge model
+
+--- PAGE 7 (Table region) ---
+5  Results
+Table 2 presents the complete evaluation results, Figure 1 visualizes the per-strategy, per-metric scores as
+a heatmap, and Figure 2 shows the composite score ranking. Every RAG strategy scores markedly higher than the
+no-context ablation on answer relevancy (0.658–0.701 vs. 0.287), confirming that retrieval provides a measurable
+benefit in this domain. We discuss each metric and notable strategy-level patterns in turn.
+Strategy
+Ctx. Prec.
+Ctx. Recall
+Faithful.
+Ans. Relev.
+Composite
+Dense Vector Search (k-
+NN)
+0.809 [0.766,
+0.846]
+0.887 [0.856,
+0.921]
+0.897 [0.875,
+0.918]
+
+--- PAGE 7 (Table region) ---
+0.316
+Table 2. Mean metric scores with 95% confidence intervals (n = 250). Ctx. Prec. = Contextual Precision; Ctx. Recall = Contextual
+Recall; Faithful. = Faithfulness; Ans. Relev. = Answer Relevancy. Composite is the unweighted mean of all four metrics (RAG
+strategies only). †No-context faithfulness is high by construction: DeepEval scores faithfulness against retrieved context; with no
+context provided, there is no material for the model to contradict.
+
+========================================================================
+PAPER: 2611.28233.pdf (8 pages)
+========================================================================
+--- PAGE 1 ---
+DM-Lab at TREC 2026 RAG: Multi-Query Retrieval, Ensemble
+Judging, and Claim-Pack Generation
+Elyas Irankhah∗
+elyas.irankhah@yale.edu
+Department of Emergency Medicine
+Yale University School of Medicine
+New Haven, CT, USA
+Muhammad Arif∗
+muhammad.arif@yale.edu
+Department of Emergency Medicine
+Yale University School of Medicine
+New Haven, CT, USA
+Sreeraj Ramachandran
+sreeraj.ramachandran@yale.edu
+Department of Emergency Medicine
+Yale University School of Medicine
+New Haven, CT, USA
+Samah Fodeh-Jarad
+samah.fodeh@yale.edu
+Department of Emergency Medicine
+Yale University School of Medicine
+New Haven, CT, USA
+Abstract
+We present DM-Lab-RAG-2026, a framework developed for the
+TREC 2026 Retrieval-Augmented Generation (RAG) track. The
+framework integrates large-scale evidence retrieval and citation-
+grounded answer generation over the 553-million-document
+ClimbMix-400B corpus. The retrieval architecture combines
+multi-query BM25, reciprocal rank fusion, ensemble relevance
+assessment, listwise reranking, and adaptive retrieval depth. The
+generation pipeline employs a claim-first strategy to extract
+evidence-linked atomic claims, construct cited responses, and
+verify source support. Across 22 development topics, the retrieval
+system achieved a mean nDCG@30 of 0.604. In the official
+evaluation, it attained a set precision of 0.455 and a manual nugget
+gain of 0.910. Additional experiments examine the influence
+of reranking, evidence selection, and citation verification on
+system performance. The evaluation demonstrates the potential of
+diversified lexical retrieval and language-model-based relevance
+assessment for large-scale evidence discovery. It further identifies
+evidence preservation and structured answer construction as
+key considerations for reliable RAG. This work provides a
+reproducible framework for investigating retrieval effectiveness
+and evidence-grounded generation.
+CCS Concepts
+• Information systems →Retrieval models and ranking; Ques-
+tion answering.
+Keywords
+retrieval-augmented generation, TREC, reciprocal rank fusion,
+BM25
+1
+Introduction
+Retrieval-augmented generation (RAG) enables language models to
+produce knowledge-intensive answers using externally retrieved
+evidence [10]. Its effectiveness depends on identifying relevant doc-
+uments, covering essential information, and generating coherent
+responses with reliable citations [7, 11]. These requirements become
+particularly challenging for complex narrative queries involving
+∗Co-corresponding authors.
+multiple information needs. Effective retrieval alone cannot guar-
+antee that relevant evidence is pre
+
+--- PAGE 2 (Table region) ---
+design choices.
+Table 1: Design consequences of the task rules.
+Rule
+Consequence
+119 narratives; IDs and text pre-
+served exactly
+Copy metadata from the official file
+and check it automatically.
+Retrieval depth 𝑘chosen per nar-
+rative; submit all and only useful
+documents
+Depth is itself a prediction, so the
+stopping rule matters.
+Answers limited to 1,024 words by
+str.split()
+Budget selection becomes a cover-
+age problem.
+Answer objects carry 0 to 3 cita-
+tions, strongest first
+
+--- PAGE 3 (Table region) ---
+over mean nDCG@30 across the three development qrels, with a
+Table 2: Frozen development ensemble. On test, a missing
+signal’s weight is redistributed.
+Signal
+Source
+Weight
+𝑟
+Rank percentile after fusion
+0.3
+𝑔
+gpt-4.1-mini grade, 0 to 100
+0.1
+𝑢𝑞
+UMBRELA grade, Qwen3.5-9B
+0.4
+𝑢𝑚
+UMBRELA grade, Ministral-3-14B
+0.1
+cov
+
+--- PAGE 3 (Table region) ---
+0.1
+Table 3: Submitted retrieval depth.
+Run
+Topics
+Min
+Median
+Mean
+Max
+DMLabWin055
+119
+1
+59
+56.0
+99
+leave-one-topic-out check. The repository records mean nDCG@30
+of 0.5911 under leave-one-topic-out evaluation. The corresponding
+in-sample value is 0.5992 for the dual-judge blend before listwise
+reranking. The test recipe uses the same weights and redistributes
+the weight of any missing signal. The published test command
+
+--- PAGE 4 (Table region) ---
+Elyas Irankhah, Muhammad Arif, Sreeraj Ramachandran, and Samah Fodeh-Jarad
+Table 4: Submitted answers.
+Run
+Words
+Objects
+Refs
+Uncited
+DMLabRAGMerge
+996
+67.3
+32.1
+16.4
+Table 5: Mean nDCG across three relevance judges on 22
+development topics.
+Judge
+Ens.@10
++List@10
+Ens.@30
++List@30
+
+--- PAGE 4 (Table region) ---
+16.4
+Table 5: Mean nDCG across three relevance judges on 22
+development topics.
+Judge
+Ens.@10
++List@10
+Ens.@30
++List@30
+GPT-5.5
+0.574
+0.627
+0.533
+0.550
+Ministral-3-14B
+0.712
+0.722
+0.655
+0.657
+Qwen3.5-9B
+
+--- PAGE 4 (Table region) ---
+labeled no support are removed. Partial-support citations are kept.
+Table 4 summarizes the uploaded file. Of 8,003 answer objects, 1,948
+have an empty citation list.
+Merged sentences appear in selection order. This policy can
+produce a list of facts with weak transitions and limited synthesis.
+Repair can leave uncited objects. Each such object receives zero
+weighted citation recall. Citation order follows extraction order,
+although the guidelines request strongest support first.
+5
+Development Results
+We evaluated the retrieval system on 22 TREC 2025 development
+topics using three relevance-judgment sets. Table 5 presents the
+ensemble and listwise reranking results. The final configuration
+achieved a mean nDCG@10 of 0.656 and nDCG@30 of 0.604. Both
+configurations retained 100 documents per topic which allow direct
+assessment of ranking effectiveness without variable-depth effects.
+A paired bootstrap analysis with 10,000 samples assessed the con-
+tribution of listwise reranking. Mean improvements reached +0.016
+for nDCG@10 and +0.005 for nDCG@30. Their respective 95% confi-
+
+--- PAGE 5 (Table region) ---
+DM-Lab at TREC 2026 RAG: Multi-Query Retrieval, Ensemble Judging, and Claim-Pack Generation
+Table 7: Official generation evaluation of DMLabRAGMerge.
+Metric
+DM-Lab
+BT rating, batch 1
+975
+BT rating, batch 2
+940
+Rubric vital, batch 1
+0.536
+Rubric all, batch 1
+0.593
+Manual vital, batch 2
+0.461
+Manual all, batch 2
+0.481
+Automatic vital, batch 2
+0.077
+Automatic all, batch 2
+
+--- PAGE 6 (Table region) ---
+Submitted Configurations
+Table 8 summarizes the frozen parameters of both submitted sys-
+tems.
+A.2
+Additional Diagnostics
+A.2.1
+Generation Loss Analysis. Development diagnostics exam-
+ined evidence retention across generation stages. Vital coverage
+reached 0.984 at the document level and 0.710 after span selection.
+The submitted claim-merging system achieved strict vital support
+of 0.363. A gold-nugget oracle reached 0.481 but was excluded from
+submission. On an eight-topic evaluation, the selected configuration
+scored 0.343, exceeding the quote-first variants at 0.254 and 0.237.
+The analysis identifies evidence selection and answer construction
+as major factors affecting factual coverage.
+A.2.2
+Answer-File Statistics. The submitted generation file con-
+tains 8,003 answer objects across 119 narratives. Answer lengths
+range from 989 to 1,000 words, averaging 996.2. Each answer con-
+
+--- PAGE 7 (Table region) ---
+DM-Lab at TREC 2026 RAG: Multi-Query Retrieval, Ensemble Judging, and Claim-Pack Generation
+Table 8: Configuration parameters of the submitted retrieval and generation systems.
+Component
+Retrieval configuration
+Generation configuration
+Evidence selection
+Up to 7 BM25 queries; 200 documents/query; RRF 𝑘=
+60; pool of 100
+Top 40 reranked documents before depth truncation
+Language models
+gpt-4.1-mini, Qwen3.5-9B, Ministral-3-14B
+gpt-5.6-sol, gpt-4.1-mini
+Listwise reranking
+Top 30; 1,800 characters/document; 𝛼= 0.55
+—
+Selection constraints
+max(𝑢𝑞,𝑢𝑚) ≥2; depth 1–100
+Maximum 1,000 words
+Deduplication
+
+========================================================================
+PAPER: 2608.15617.pdf (37 pages)
+========================================================================
+--- PAGE 1 ---
+1
+Benchmarking Quantum Machine Learning for
+Power-System Attack Detection:
+Evaluation Choices Can Decide the Outcome
+Md Rezwanul Islam and ASM Shihavuddin
+Abstract—Smart grids rely on machine-learning detectors to
+spot cyberattacks such as false data injection, and quantum
+machine learning has been proposed for this task. No study we
+could read tests quantum and classical detectors under white-
+box, transfer, and black-box attacks and random label flips in
+one protocol. We compare simulated quantum-kernel support
+vector machines and variational quantum classifiers with six
+tuned classical models on the public Mississippi State University
+and Oak Ridge National Laboratory power-system attack dataset,
+under equal tuning budgets. Our main finding is that evaluation
+choices can decide the outcome. On this dataset, seven choices in
+how models are tested each changed a reported result while the
+model families stayed fixed. Row-level splits, used by the studies
+we checked, put near-copies of test rows in training: a tuned tree
+ensemble scores 0.905 macro-averaged F1 on them and 0.594
+on held-out files. On held-out files at matched dimensionality,
+a tuned classical and a tuned quantum model clear chance by
+little. A poorly fitted surrogate makes attacks transfer over four
+times more strongly one way than the other, and on this dataset
+a correct fit removes the difference. Under its own white-box
+attack, the quantum kernel’s macro-averaged F1 falls from 0.56
+to 0.01 (chance is 0.50) where a transferred attack in the same
+run left 0.52; tree models admit no gradient-based white-box
+attack, so their figures are upper bounds. These attack results are
+for eight-dimension detectors trained under the row-level split.
+We repeated the main checks on a gas-pipeline control-system
+dataset and on two simulated transmission grids. No quantum
+model we ran is more accurate or consistently more robust on any
+of them, and the split inflation is largest on the main dataset,
+where holding out whole files leaves few near-copies of a test
+row in training. Of the seven choices, three reproduce on the
+gas data (two within noise) and two in part, and none of the
+four checked on the simulated grids reproduces in full. On the
+gas data the main study’s standardization maps every ordinary
+pressure reading to one value. With that feature log-scaled and
+every model retuned, six of the eight matched detectors gain
+0.17 to 0.20 macro-averaged F1; the gas counts above use this
+fix. On the simulated grids, the grids’ own bad-data test flags
+every row perturbed without respecting the power-flow p
+
+========================================================================
+PAPER: 2607.09906.pdf (12 pages)
+========================================================================
+--- PAGE 1 ---
+Depth-Efficient Quantum Topological Data Analysis
+for Regime-Specific Detection of Financial Stress
+Arul Rhik Mazumder
+Carnegie Mellon University
+Pittsburgh, PA, USA
+ORCID: 0000-0002-2395-4400
+Shreyan Ronit Mazumder
+Cambridge Rindge and Latin School
+Cambridge, MA, USA
+Abstract—We present, to our knowledge, the first adaptation
+of Pauli Correlation Encoding (PCE) to quantum topological
+data analysis, reformulating Betti number estimation as a depth-
+efficient variational optimization over a compressed qubit reg-
+ister. From a Takens embedding and Vietoris–Rips filtration of
+S&P 500 returns, we extract combinatorial Laplacians and re-
+cast null-space counting as a continuous-PCE Rayleigh-quotient
+minimization with variational deflation, encoding nk simplex
+indices into O(n1/κ
+k
+) qubits with shallow, ancilla-free circuits.
+Because the resulting loss is rational rather than bilinear in the
+correlators, the barren-plateau bound of [1] does not transfer;
+empirically the gradient variance decays only polynomially, with
+no exponential barren plateau, over n = 4–12 qubits. The
+classical stage matches ripser [2] on all 190 sliding windows
+(2007–2009). On the real market Laplacians (β1 = 1–22), PCE-
+VQE recovers no null vector from a random start, but warm-
+starting from a classical null-space surrogate recovers β1 exactly
+on all seven windows tested (nk ≤259), placing the obstacle in the
+optimization landscape rather than the encoding. Chronologically
+split classification gives in-regime ROC AUC 0.818, but out-
+of-distribution evaluation on the 2020 COVID shock and 2022
+rate cycle (AUC 0.009, 0.515) shows the calibration does not
+generalize across crisis regimes.
+Index Terms—quantum topological data analysis, Betti num-
+bers, Pauli correlation encoding, variational quantum eigensolver,
+financial crash detection, combinatorial Laplacian
+I. INTRODUCTION
+Financial markets exhibit nonlinear dynamics that are poorly
+captured by standard statistical summaries. The 2008 financial
+crisis emerged from correlations and structural instabilities
+invisible to conventional volatility measures such as variance
+or VaR. During stable regimes a time series {xt} exhibits
+small, roughly Gaussian fluctuations; approaching a crash,
+the underlying dynamical attractor undergoes topological de-
+formation that can precede the dislocation. In particular,
+Gidea and Katz [3] showed that persistence-based topologi-
+cal features of a multi-index point cloud (S&P 500, DJIA,
+NASDAQ, and Russell 2000 viewed jointly as coordinates
+in R4) exhibit a sustained rise in the spectral density of
+Lp-norms
+
+========================================================================
+PAPER: 2609.37022.pdf (18 pages)
+========================================================================
+--- PAGE 1 ---
+Physics-Informed Multi-Agent Coordination for
+Hospital Patient Flow Optimization
+Guoqing Zhang[0009−0007−6956−0814], Rafik Hadfi[0000−0003−2352−1936], and
+Takayuki Ito[0000−0001−5093−3886]
+Graduate School of Informatics, Kyoto University, Kyoto, Japan
+zhang.guoqing.27t@st.kyoto-u.ac.jp, {rafik.hadfi, ito}@i.kyoto-u.ac.jp
+Abstract. Efficient coordination of patient flow between autonomous
+hospital departments is critical to mitigate overcrowding and balance
+resource utilization. While queueing theory, specifically open Baskett-
+Chandy-Muntz-Palacios (BCMP) networks, provides an interpretable
+topology for healthcare operations, analytical models rely on station-
+ary assumptions and fixed routing matrices that degrade under state-
+dependent real-world dynamics. In contrast, centralized reinforcement
+learning approaches struggle to accommodate the decentralized struc-
+ture of hospital governance, where individual clinical departments func-
+tion with localized observations, heterogeneous resources, and divergent
+operational objectives. In this paper, we present a Multi-Agent Sys-
+tems (MAS) framework titled Physics-Informed Multi-Agent Coordina-
+tion, which embeds empirically calibrated BCMP queueing topologies as
+physical priors within a decentralized multi-agent reinforcement learning
+architecture. Formulated as a Decentralized Partially Observable Markov
+Decision Process (Dec-POMDP) under coupled resource constraints, our
+method enables autonomous departmental agents to cooperatively nego-
+tiate patient routing and dynamic service scaling. To mitigate environ-
+mental non-stationarity without inducing excessive communication over-
+head, agents exchange localized action fingerprints along network edges
+and optimize a spatially decomposed reward structure. Empirical evalu-
+ations driven by real-world MIMIC-IV patient trajectories indicate that
+this cooperative multi-agent approach substantially reduces cumulative
+system delay compared to static Markovian approximations, heuristic
+dispatching, and independent multi-agent baselines, while maintaining
+clinical safety constraints.
+Keywords: Multi-Agent Coordination · Decentralized POMDP · Rein-
+forcement Learning · BCMP Queueing Networks · Healthcare Operations
+1
+Introduction
+Modern large-scale hospitals are intrinsically decentralized organizations char-
+acterized by simultaneous interactions among autonomous clinical units, such as
+the Emergency Department (ED), Intensive Care Units (ICUs), surgical suites,
+and general inpatient wards. These specialized departments continuously manage
+arXiv:2609.37022v2  [cs.AI
+
+--- PAGE 12 (Table region) ---
+policy stability under different action selection regimes.
+Table 1. System Performance and Departmental Bottleneck Queues across MAS
+Strategies
+Policy Strategy
+Joint Reward Cumulative Total Delay (hrs) Mean α
+Mean Bottleneck Queue Depth (Lq)
+Medicine Ward Med/Surg Emergency (ED)
+Cooperative MA2C (Greedy)
+−0.278 ± 0.000
+3974.0 ± 481.0
+0.044
+0.043
+0.009
+0.636
+Cooperative MA2C (Stochastic)
+−0.290 ± 0.000
+2081.2 ± 571.7
+0.075
+0.000
+
+--- PAGE 14 (Table region) ---
+G. Zhang et al.
+Table 2. Structural Ablation Evaluation of Multi-Agent Framework Components
+Ablated Configuration Architecture
+Cumulative Delay (hrs) Mean Speedup (α) ICU Premature Discharge Rate (%)
+Full Cooperative MA2C (Proposed)
+2835.2 ± 972.1
+0.044
+0.211
+(a) w/o Neighbor Action Fingerprints
+3024.5 ± 893.0
+0.037
+0.227
+(b) w/o Cooperative Routing (λ-disabled)
+226231.1 ± 23861.5
+0.051
+0.368
+(c) w/o Dynamic Acceleration (α-disabled)
+3990.8 ± 877.6
+0.000
+
+--- PAGE 14 (Table region) ---
+directly out of Intensive Care Units without traversing required step-down wards.
+Table 3. Empirical Validation of Clinical Pathway Safety against Real Hospital
+Records
+Operational Policy Benchmark
+Ping-Pong Transfer Rate (%) Premature ICU Discharge Rate (%)
+Real Historical Data (MIMIC-IV Records)
+7.375
+2.585
+Independent MARL Baseline (IA2C, Greedy Execution)
+2.769
+0.298
+Independent MARL Baseline (IA2C, Stochastic Execution)
+0.674
+0.095
+Cooperative MA2C (Greedy Execution)
+1.727
+0.214
+Cooperative MA2C (Stochastic Execution)
+1.736

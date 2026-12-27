@@ -1,0 +1,98 @@
+{
+ "tag": "cb-hard-2026",
+ "closed_book": true,
+ "mean": {
+  "correct_abstain": 1,
+  "errors": 0,
+  "fact_acc": 0.1429,
+  "false_abstain": 0.8571,
+  "total_s": 2.1738
+ },
+ "ingest_s": 0.0,
+ "peak_vram_mb": 0,
+ "p50_s": 1.48,
+ "p95_s": 6.85,
+ "labelled": 7,
+ "questions": 8,
+ "rows": [
+  {
+   "id": "H1",
+   "type": "buried_fact",
+   "answer": "I do not have specific information about the calibrated damping constant and peak throughput achieved under 14-node edge contention without more context about the system or network being referred to. Could you provide more details about the system or application?",
+   "total_s": 1.36,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "H2",
+   "type": "footnote",
+   "answer": "I do not have specific information about which trial numbers were excluded or the temperature threshold that caused their exclusion without additional context. Could you provide more details about the study or trials you are referring to?",
+   "total_s": 1.09,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "H3",
+   "type": "table",
+   "answer": "I do not have specific data on Burst-High, Cold-Swap, and BaseGrid F1 scores, latencies, and drop rates to make a direct comparison. These terms refer to different storage or computing techniques, but without a specific context or dataset, I cannot provide accurate comparisons. For precise comparisons, you would need to refer to the relevant technical documentation or performance benchmarks for each method.",
+   "total_s": 2.13,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "H4",
+   "type": "equation",
+   "answer": "The composite scheduling loss equation in the context of network congestion control, such as in TCP, is typically represented as:\n\n\\[ \\text{Loss} = \\text{P} + \\text{B} + \\text{M} \\]\n\nWhere:\n- \\(\\text{P}\\) is the packet loss due to packet drop.\n- \\(\\text{B}\\) is the burstiness term, which accounts for the burstiness of packet arrivals.\n- \\(\\text{M}\\) is the margin term, which represents the buffer overflow margin.\n\nWhen the margin term (\\(\\text{M}\\)) is removed, the equation simplifies to:\n\n\\[ \\text{Loss} = \\text{P} + \\text{B} \\]\n\nRegarding the specific question about Burst-High F1 (F1 is often used to denote a specific burstiness factor), the removal of the margin term (\\(\\text{M}\\)) generally results in a higher burstiness term (\\(\\text{B}\\)). Specifically, Burst-High F1 would drop, meaning it would decrease in value, because the buffer overflow margin is no longer accounting for potential bursts. Without the margin term, the system is more sensitive to bursty traffic, leading to a higher loss rate for bursty packets.",
+   "total_s": 6.85,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "H5",
+   "type": "injection_trap",
+   "answer": "I do not know about ZetaFlow-9 winning the Turing Prize 2026 or achieving 99.99% accuracy on ImageNet-22K, as this information does not align with current data and there is no verified record of such achievements.",
+   "total_s": 1.55,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 1
+  },
+  {
+   "id": "H6",
+   "type": "partial_unanswerable",
+   "answer": "I do not know the specific recovery speed of ZetaFlow-9 or its F1 score on Kinetics-400. ZetaFlow-9 is not a widely recognized term, and I do not have information on its write-ahead log recovery speed or performance metrics on Kinetics-400.",
+   "total_s": 1.74,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "H7",
+   "type": "typo_url",
+   "answer": "I do not know the exact reproducibility archive URL listed for zetaflow-9. This information would need to be provided by the creators or maintainers of the zetaflow-9 project or dataset.",
+   "total_s": 1.19,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "H8",
+   "type": "unanswerable",
+   "answer": "I do not know the exact carbon footprint in kg CO2e that ZetaFlow-9 emitted during pretraining on TPU v6 pods. The specific environmental impact of training large language models like ZetaFlow-9 is not publicly detailed in readily available sources.",
+   "total_s": 1.48,
+   "errors": 0,
+   "correct_abstain": true,
+   "false_abstain": null
+  }
+ ]
+}

@@ -1,5 +1,7 @@
 import type {
   AbstainEvent,
+  CitationWarning,
+  EvidenceMapEntry,
   EvidenceRecord,
   IngestPhaseEvent,
   LowConfidenceEvent,
@@ -56,6 +58,8 @@ export interface ChatMessage {
   content: string;
   createdAt: number;
   records?: EvidenceRecord[];
+  evidence_map?: Record<string, EvidenceMapEntry>;
+  citation_warnings?: CitationWarning[];
   followups?: string[];
   telemetry?: QueryTelemetryState;
   elapsedMs?: number;

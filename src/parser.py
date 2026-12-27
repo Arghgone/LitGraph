@@ -1081,6 +1081,279 @@ def _build_row_index_text(md_text: str) -> str:
     return "\n".join(row_lines)
 
 
+def _build_table_row_groups(table: dict, *, max_rows: int = 5) -> list[dict]:
+    """Split a Markdown table into standalone row-group units repeating caption & header row."""
+    md_text = (table.get("markdown") or "").strip()
+    if not md_text:
+        return []
+    lines = [ln.strip() for ln in md_text.splitlines() if ln.strip()]
+    pipe_lines = [ln for ln in lines if "|" in ln]
+    if len(pipe_lines) < 3:
+        return []
+    sep_idx = -1
+    for idx in range(1, min(3, len(pipe_lines))):
+        if re.match(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$", pipe_lines[idx]):
+            sep_idx = idx
+            break
+    if sep_idx == -1:
+        header_lines = [pipe_lines[0]]
+        body_lines = pipe_lines[1:]
+    else:
+        header_lines = pipe_lines[: sep_idx + 1]
+        body_lines = pipe_lines[sep_idx + 1 :]
+    if not body_lines:
+        return []
+
+    cap = (table.get("caption") or "").strip()
+    sec = (table.get("section") or "").strip()
+    pno = int(table.get("page_no") or 1)
+    bbox = table.get("bbox")
+    groups: list[dict] = []
+    for start in range(0, len(body_lines), max_rows):
+        slice_rows = body_lines[start : start + max_rows]
+        parts = []
+        if cap:
+            parts.append(cap)
+        parts.extend(header_lines)
+        parts.extend(slice_rows)
+        group_md = "\n".join(parts)
+        groups.append(
+            {
+                "page_no": pno,
+                "section": sec,
+                "caption": cap,
+                "bbox": bbox,
+                "markdown": group_md,
+                "search_text": _build_row_index_text("\n".join([*header_lines, *slice_rows])) or group_md,
+                "row_start": start,
+                "row_end": start + len(slice_rows) - 1,
+            }
+        )
+    return groups
+
+
+def _split_oversized_chunk_with_line_boxes(
+    chunk: dict,
+    page_lines: list[tuple[str, list[float]]],
+    *,
+    max_chars: int = 1800,
+    target_chars: int = 1000,
+) -> list[dict]:
+    """Split single chunks > ~450 tokens by sentence and map each slice to PyMuPDF line boxes."""
+    text = (chunk.get("text") or "").strip()
+    if len(text) <= max_chars:
+        bb = chunk.get("bbox")
+        out_c = dict(chunk)
+        if not out_c.get("bboxes") and isinstance(bb, list) and len(bb) == 4:
+            out_c["bboxes"] = [bb]
+        return [out_c]
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    if len(sentences) <= 1:
+        sentences = [text[i : i + target_chars] for i in range(0, len(text), target_chars)]
+
+    buckets: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for sent in sentences:
+        if cur and cur_len + len(sent) + 1 > target_chars:
+            buckets.append(" ".join(cur))
+            cur = [sent]
+            cur_len = len(sent)
+        else:
+            cur.append(sent)
+            cur_len += len(sent) + 1
+    if cur:
+        buckets.append(" ".join(cur))
+
+    norm_lines = [
+        (re.sub(r"\s+", " ", lt.lower()).strip(), lb)
+        for lt, lb in page_lines
+        if lt and len(lb) == 4
+    ]
+    out: list[dict] = []
+    fallback_bb = chunk.get("bbox")
+    for b_txt in buckets:
+        matched_boxes: list[list[float]] = []
+        b_low = re.sub(r"\s+", " ", b_txt.lower()).strip()
+        for lt, lb in norm_lines:
+            if len(lt) >= 12 and lt[:28] in b_low:
+                matched_boxes.append(lb)
+        if matched_boxes:
+            union = [
+                round(min(b[0] for b in matched_boxes), 1),
+                round(min(b[1] for b in matched_boxes), 1),
+                round(max(b[2] for b in matched_boxes), 1),
+                round(max(b[3] for b in matched_boxes), 1),
+            ]
+            bboxes = matched_boxes
+        elif isinstance(fallback_bb, list) and len(fallback_bb) == 4:
+            union = fallback_bb
+            bboxes = [fallback_bb]
+        else:
+            union = []
+            bboxes = []
+        nc = dict(chunk)
+        nc["text"] = b_txt
+        nc["bbox"] = union
+        nc["bboxes"] = bboxes
+        out.append(nc)
+    return out
+
+
+def _merge_orphan_short_chunks(chunks: list[dict], min_chars: int = 160, max_merged_chars: int = 1350) -> list[dict]:
+    if len(chunks) <= 1:
+        return chunks
+    out: list[dict] = []
+    i = 0
+    while i < len(chunks):
+        cur = dict(chunks[i])
+        cur_txt = (cur.get("text") or "").strip()
+        is_short = len(cur_txt) < min_chars or len(cur_txt.split()) < 22
+        if is_short and i + 1 < len(chunks) and chunks[i + 1].get("page_no") == cur.get("page_no"):
+            nxt = dict(chunks[i + 1])
+            nxt_txt = (nxt.get("text") or "").strip()
+            if len(cur_txt) + len(nxt_txt) + 1 <= max_merged_chars:
+                nxt["text"] = f"{cur_txt}\n{nxt_txt}" if cur_txt else nxt_txt
+                cur_boxes = list(cur.get("bboxes") or ([cur["bbox"]] if cur.get("bbox") else []))
+                nxt_boxes = list(nxt.get("bboxes") or ([nxt["bbox"]] if nxt.get("bbox") else []))
+                merged_boxes = cur_boxes + nxt_boxes
+                if merged_boxes:
+                    nxt["bboxes"] = merged_boxes
+                    nxt["bbox"] = [
+                        min(b[0] for b in merged_boxes),
+                        min(b[1] for b in merged_boxes),
+                        max(b[2] for b in merged_boxes),
+                        max(b[3] for b in merged_boxes),
+                    ]
+                chunks[i + 1] = nxt
+                i += 1
+                continue
+        if is_short and out and out[-1].get("page_no") == cur.get("page_no"):
+            prev = out[-1]
+            prev_txt = (prev.get("text") or "").strip()
+            if len(prev_txt) + len(cur_txt) + 1 <= max_merged_chars:
+                prev["text"] = f"{prev_txt}\n{cur_txt}" if cur_txt else prev_txt
+                prev_boxes = list(prev.get("bboxes") or ([prev["bbox"]] if prev.get("bbox") else []))
+                cur_boxes = list(cur.get("bboxes") or ([cur["bbox"]] if cur.get("bbox") else []))
+                merged_boxes = prev_boxes + cur_boxes
+                if merged_boxes:
+                    prev["bboxes"] = merged_boxes
+                    prev["bbox"] = [
+                        min(b[0] for b in merged_boxes),
+                        min(b[1] for b in merged_boxes),
+                        max(b[2] for b in merged_boxes),
+                        max(b[3] for b in merged_boxes),
+                    ]
+                i += 1
+                continue
+        out.append(cur)
+        i += 1
+    for idx, c in enumerate(out):
+        c["chunk_index"] = idx
+    return out
+
+
+def _build_parent_and_row_groups(ast_data: dict, pdf_file: Path) -> None:
+    """Build parent windows (~2400-3400 chars), split oversized child chunks, and emit table row groups."""
+    raw_chunks = ast_data.get("text_chunks") or []
+    tables = ast_data.get("tables") or []
+
+    # Extract per-page PyMuPDF line boxes only when at least one chunk is oversized (> 1800 chars)
+    lines_by_page: dict[int, list[tuple[str, list[float]]]] = {}
+    if any(len((c.get("text") or "")) > 1800 for c in raw_chunks):
+        try:
+            with pymupdf.open(str(pdf_file)) as doc:
+                for pno, page in enumerate(doc, start=1):
+                    p_lines: list[tuple[str, list[float]]] = []
+                    for blk in (page.get_text("dict") or {}).get("blocks", []):
+                        for ln in blk.get("lines", []):
+                            txt = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
+                            bb = ln.get("bbox")
+                            if txt and bb and len(bb) == 4:
+                                p_lines.append((txt, [round(float(x), 1) for x in bb]))
+                    lines_by_page[pno] = p_lines
+        except Exception:
+            lines_by_page = {}
+
+    children: list[dict] = []
+    for c in raw_chunks:
+        pno = int(c.get("page_no") or 1)
+        for piece in _split_oversized_chunk_with_line_boxes(c, lines_by_page.get(pno, [])):
+            piece["chunk_index"] = len(children)
+            children.append(piece)
+
+    children = _merge_orphan_short_chunks(children)
+
+    # Group contiguous children on the same (page_no, section) into 600-900 token parent windows (~3000 chars)
+    parents: list[dict] = []
+    cur_group: list[dict] = []
+    cur_len = 0
+    cur_key: tuple[int, str] | None = None
+
+    def _flush_parent() -> None:
+        nonlocal cur_group, cur_len, cur_key
+        if not cur_group:
+            return
+        p_idx = len(parents)
+        pno, sec = cur_key if cur_key else (1, "")
+        p_text = "\n\n".join((ch.get("text") or "").strip() for ch in cur_group if (ch.get("text") or "").strip())
+        all_boxes = [
+            b
+            for ch in cur_group
+            for b in (ch.get("bboxes") or ([ch["bbox"]] if isinstance(ch.get("bbox"), list) and len(ch["bbox"]) == 4 else []))
+            if isinstance(b, list) and len(b) == 4
+        ]
+        p_bbox = (
+            [
+                round(min(b[0] for b in all_boxes), 1),
+                round(min(b[1] for b in all_boxes), 1),
+                round(max(b[2] for b in all_boxes), 1),
+                round(max(b[3] for b in all_boxes), 1),
+            ]
+            if all_boxes
+            else []
+        )
+        parents.append(
+            {
+                "parent_index": p_idx,
+                "page_no": pno,
+                "section": sec,
+                "text": p_text,
+                "bbox": p_bbox,
+                "bboxes": all_boxes,
+            }
+        )
+        for ch in cur_group:
+            ch["parent_index"] = p_idx
+        cur_group = []
+        cur_len = 0
+        cur_key = None
+
+    for ch in children:
+        key = (int(ch.get("page_no") or 1), str(ch.get("section") or ""))
+        tlen = len(ch.get("text") or "")
+        if cur_group and (key != cur_key or (cur_len + tlen > 3200 and cur_len >= 1200)):
+            _flush_parent()
+        cur_key = key
+        cur_group.append(ch)
+        cur_len += tlen
+    _flush_parent()
+
+    all_row_groups: list[dict] = []
+    for t_idx, tbl in enumerate(tables):
+        rgs = _build_table_row_groups(tbl, max_rows=5)
+        for rg in rgs:
+            rg["table_index"] = t_idx
+        tbl["row_groups"] = rgs
+        all_row_groups.extend(rgs)
+
+    ast_data["text_chunks"] = children
+    ast_data["parent_chunks"] = parents
+    ast_data["table_row_groups"] = all_row_groups
+    ast_data["chunker_version"] = "pc-2"
+
+
 def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
     """Recover missed blocks (IoU+Jaccard deduped), reconcile tables, inherit captions, and extract URIs."""
     links_by_page, blocks_by_page, structured_urls = _extract_page_links_and_blocks(pdf_file)
@@ -1350,6 +1623,7 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
     if links_by_page:
         ast_data["embedded_links_count"] = sum(len(v) for v in links_by_page.values())
     ast_data["urls"] = structured_urls
+    _build_parent_and_row_groups(ast_data, pdf_file)
     return ast_data
 
 

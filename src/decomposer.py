@@ -7,6 +7,7 @@ from typing import Iterable
 
 from src.config import get_settings
 from src.graph import STOPWORDS, tokenize
+from src.server_manager import get_active_model_id
 
 CLAUSE_CONJ_RE = re.compile(
     r",\s+and\s+(?=(?:what|how|why|which|where|when|who|list|explain|describe|compare|contrast|summarize|whether|do|does|did|is|are|can)\b)",
@@ -198,7 +199,7 @@ def _decompose_llm(query: str, *, max_subqueries: int = 3) -> list[str]:
 
         client = OpenAI(base_url=s.llm_base_url, api_key="llama-server", timeout=15.0)
         resp = client.chat.completions.create(
-            model=s.llm_model_name,
+            model=get_active_model_id(),
             temperature=0.0,
             max_tokens=140,
             messages=[
@@ -228,12 +229,25 @@ def decompose_query(
     use_llm: bool | None = None,
     max_subqueries: int = 3,
 ) -> list[str]:
-    """Return 1..max_subqueries self-contained search queries."""
+    """Return 1..max_subqueries self-contained search queries (zero-LLM by default)."""
+    import os
+
     s = get_settings()
+    q_clean = (query or "").strip()
     is_enabled = s.decompose_enabled if enabled is None else enabled
     if not is_enabled:
-        return [query.strip()]
-    want_llm = s.decompose_use_llm if use_llm is None else use_llm
+        return [q_clean] if q_clean else []
+    env_llm = os.getenv("LITGRAPH_LLM_DECOMPOSE", "").strip().lower() in {"1", "true", "yes"}
+    want_llm = (env_llm or s.decompose_use_llm) if use_llm is None else use_llm
     if want_llm:
-        return _decompose_llm(query, max_subqueries=max_subqueries)
-    return _decompose_rules(query, max_subqueries=max_subqueries)
+        return _decompose_llm(q_clean, max_subqueries=max_subqueries)
+    if len(q_clean.split()) < 14 and not any(sep in q_clean.lower() for sep in (";", " versus ", " vs ")):
+        return [q_clean] if q_clean else []
+    parts = _decompose_rules(q_clean, max_subqueries=max_subqueries)
+    if not parts:
+        return [q_clean] if q_clean else []
+    out = [q_clean]
+    for p in parts:
+        if p.lower() != q_clean.lower() and len(out) < max_subqueries:
+            out.append(p)
+    return out

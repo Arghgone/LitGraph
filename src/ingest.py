@@ -9,36 +9,10 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from src.indexer import Neo4jIndexer
+from src.indexer import CorpusIndexer
 from src.parser import parse_pdfs
 from src.server_manager import disable_ecoqos_and_set_normal_priority
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
-from src.workspaces import get_workspace_paths
-
-
-def _manifest_path() -> Path:
-    return get_workspace_paths()["local_graph"] / "indexed_manifest.json"
-
-
-def _load_indexed_manifest() -> dict[str, str]:
-    try:
-        mp = _manifest_path()
-        if mp.exists():
-            data = json.loads(mp.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return {str(k): str(v) for k, v in data.items() if v}
-    except Exception:
-        pass
-    return {}
-
-
-def _save_indexed_manifest(manifest: dict[str, str]) -> None:
-    try:
-        mp = _manifest_path()
-        mp.parent.mkdir(parents=True, exist_ok=True)
-        mp.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-    except Exception:
-        pass
 
 
 class _LineStreamRedirect(io.TextIOBase):
@@ -152,7 +126,7 @@ def run_ingest_pipeline(
                 reused_store=not owns_store,
                 provider_mode=provider_mode,
             ) as init_meta:
-                indexer = Neo4jIndexer(
+                indexer = CorpusIndexer(
                     backend=store,
                     embedder=embedder,
                     provider_mode=provider_mode,
@@ -165,16 +139,9 @@ def run_ingest_pipeline(
                 with timed_span("ingest.init_schema", backend=indexer.backend.name):
                     indexer.init_schema()
 
-                indexed_ids = indexer.indexed_paper_ids() if not force else set()
-                manifest = _load_indexed_manifest()
-                papers_meta = (
-                    getattr(indexer.backend, "data", {}).get("papers")
-                    if getattr(indexer.backend, "name", "") == "local"
-                    else None
-                )
+                indexed_shas = indexer.backend.indexed_paper_shas() if not force else {}
 
                 pending_json_paths: list[str] = []
-                pending_shas: list[tuple[str, str]] = []
                 pending_stats: list[tuple[str, dict]] = []
                 skipped_delta = 0
 
@@ -192,13 +159,9 @@ def run_ingest_pipeline(
                         "figures": len(ast_meta.get("figures") or []),
                         "formulas": int(ast_meta.get("formulas_count", 0)),
                     }
-                    stored_sha = ""
-                    if isinstance(papers_meta, dict) and isinstance(papers_meta.get(fname), dict):
-                        stored_sha = str(papers_meta[fname].get("source_sha256") or "")
-                    if not stored_sha:
-                        stored_sha = manifest.get(fname, "")
+                    stored_sha = indexed_shas.get(fname, "")
 
-                    if not force and src_sha and fname in indexed_ids and stored_sha == src_sha:
+                    if not force and src_sha and fname in indexed_shas and stored_sha == src_sha:
                         _emit(f"[Delta] Already indexed (unchanged): {fname}", log_cb)
                         log_event(
                             "ingest.delta_skip_indexed",
@@ -222,8 +185,6 @@ def run_ingest_pipeline(
 
                     pending_json_paths.append(str(jp))
                     pending_stats.append((fname, stats))
-                    if src_sha:
-                        pending_shas.append((fname, src_sha))
 
                 if pending_json_paths:
                     _emit(
@@ -244,17 +205,6 @@ def run_ingest_pipeline(
                                 "stats": stats,
                             },
                         )
-                    if pending_shas:
-                        for fname, src_sha in pending_shas:
-                            manifest[fname] = src_sha
-                            if isinstance(papers_meta, dict) and isinstance(papers_meta.get(fname), dict):
-                                papers_meta[fname]["source_sha256"] = src_sha
-                        _save_indexed_manifest(manifest)
-                        if getattr(indexer.backend, "name", "") == "local" and hasattr(indexer.backend, "_save"):
-                            try:
-                                indexer.backend._save()
-                            except Exception:
-                                pass
                 else:
                     _emit(
                         f"[Delta] All {len(json_paths)} file(s) unchanged; skipped re-embedding & re-indexing.",

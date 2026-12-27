@@ -63,6 +63,22 @@ export interface EvidenceRecord {
   mode?: string;
 }
 
+export interface EvidenceMapEntry {
+  id: string;
+  paper_id: string;
+  page_no: number;
+  bbox?: number[];
+  bboxes?: number[][];
+  quote?: string;
+}
+
+export interface CitationWarning {
+  citation: string;
+  paper_id?: string;
+  page_no?: number;
+  reason: string;
+}
+
 export interface ChatMetaEvent {
   run_id: string;
   store: string;
@@ -72,12 +88,15 @@ export interface ChatMetaEvent {
   sub_queries: string[];
   retrieval_ms: number;
   records: EvidenceRecord[];
+  evidence_map?: Record<string, EvidenceMapEntry>;
 }
 
 export interface ChatDoneEvent {
   run_id: string;
   elapsed_ms: number;
   total_chars: number;
+  validated_text?: string;
+  citation_warnings?: CitationWarning[];
 }
 
 export interface ChatRequest {

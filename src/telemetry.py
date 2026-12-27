@@ -10,8 +10,10 @@ import os
 import platform
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -21,13 +23,14 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
-from src.paths import DOCLING_CACHE, LOCAL_GRAPH_DIR, LOGS_DIR, RAW_PDFS, ensure_dirs
+from src.paths import LOGS_DIR, ensure_dirs
 
 EVENTS_FILE = LOGS_DIR / "diagnostics.jsonl"
 PROBE_FILE = LOGS_DIR / "latest_probe.json"
 REPORT_FILE = LOGS_DIR / "latest_report.md"
+_LOG_LOCK = threading.RLock()
+_MAX_EVENTS_BYTES = 5 * 1024 * 1024
 
 
 def _now_iso() -> str:
@@ -152,31 +155,25 @@ def snapshot_hw(*, include_gpu: bool = True) -> dict[str, Any]:
             pass
 
     if include_gpu:
-        smi = shutil.which("nvidia-smi")
-        if smi:
-            try:
-                out = subprocess.check_output(
-                    [
-                        smi,
-                        "--query-gpu=name,memory.used,memory.free,memory.total,utilization.gpu,temperature.gpu",
-                        "--format=csv,noheader,nounits",
-                    ],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=2.5,
-                    **_hidden_win_kwargs(),
-                ).strip()
-                if out:
-                    parts = [p.strip() for p in out.splitlines()[0].split(",")]
-                    if len(parts) >= 6:
-                        snap["gpu_name"] = parts[0]
-                        snap["vram_used_mb"] = int(parts[1]) if parts[1].isdigit() else parts[1]
-                        snap["vram_free_mb"] = int(parts[2]) if parts[2].isdigit() else parts[2]
-                        snap["vram_total_mb"] = int(parts[3]) if parts[3].isdigit() else parts[3]
-                        snap["gpu_util_pct"] = int(parts[4]) if parts[4].isdigit() else parts[4]
-                        snap["gpu_temp_c"] = int(parts[5]) if parts[5].isdigit() else parts[5]
-            except Exception as exc:
-                snap["gpu_probe_err"] = str(exc)
+        try:
+            from src.server_manager import get_gpu_vram_info
+
+            vinfo = get_gpu_vram_info()
+            if vinfo:
+                if vinfo.get("name"):
+                    snap["gpu_name"] = vinfo["name"]
+                if "used_mb" in vinfo:
+                    snap["vram_used_mb"] = vinfo["used_mb"]
+                if "free_mb" in vinfo:
+                    snap["vram_free_mb"] = vinfo["free_mb"]
+                if "total_mb" in vinfo:
+                    snap["vram_total_mb"] = vinfo["total_mb"]
+                if "util_pct" in vinfo:
+                    snap["gpu_util_pct"] = vinfo["util_pct"]
+                if "temp_c" in vinfo:
+                    snap["gpu_temp_c"] = vinfo["temp_c"]
+        except Exception as exc:
+            snap["gpu_probe_err"] = str(exc)
     return snap
 
 
@@ -209,9 +206,16 @@ def log_event(
         record["hw"] = snapshot_hw(include_gpu=True)
 
     try:
-        with EVENTS_FILE.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-            fh.flush()
+        with _LOG_LOCK:
+            if EVENTS_FILE.exists() and EVENTS_FILE.stat().st_size > _MAX_EVENTS_BYTES:
+                rotated = EVENTS_FILE.with_name("diagnostics.jsonl.1")
+                try:
+                    os.replace(EVENTS_FILE, rotated)
+                except OSError:
+                    pass
+            with EVENTS_FILE.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+                fh.flush()
     except Exception:
         pass
     return record
@@ -289,11 +293,13 @@ def tcp_probe(host: str, port: int, timeout: float = 1.0) -> dict[str, Any]:
 
 
 def run_probe(*, save: bool = True) -> dict[str, Any]:
-    """Run a non-destructive diagnostic probe across runtimes, DB, LLM, and corpus."""
+    """Run a non-destructive diagnostic probe across runtimes, SQLite DB, LLM, and corpus."""
     from src.config import get_settings
+    from src.workspaces import get_workspace_paths
 
     ensure_dirs()
     s = get_settings()
+    ws_paths = get_workspace_paths()
     t0 = time.perf_counter()
     probe: dict[str, Any] = {
         "ts": _now_iso(),
@@ -322,14 +328,9 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
             "embedding_model": s.embedding_model,
             "top_k": s.top_k,
             "max_context_chars": s.max_context_chars,
-            "neo4j_uri": s.neo4j_uri or "(unset)",
-            "neo4j_user_set": bool(s.neo4j_user),
-            "neo4j_password_set": bool(s.neo4j_password),
-            "neo4j_bin": str(s.neo4j_bin) if s.neo4j_bin else None,
-            "neo4j_bin_on_path": shutil.which("neo4j.bat") or shutil.which("neo4j"),
         },
         "runtimes": {},
-        "neo4j": {},
+        "sqlite_store": {},
         "llm_server": {},
         "corpus": {},
     }
@@ -347,7 +348,7 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
         probe["runtimes"]["java"] = {"path": None, "error": "java not on PATH"}
 
     # Package versions
-    for pkg in ("opendataloader_pdf", "pymupdf", "fastembed", "neo4j", "streamlit", "torch", "docling"):
+    for pkg in ("opendataloader_pdf", "pymupdf", "fastembed", "torch", "docling"):
         try:
             t_imp = time.perf_counter()
             mod = __import__(pkg)
@@ -365,77 +366,9 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
         except Exception as exc:
             probe["runtimes"][pkg] = {"error": f"{type(exc).__name__}: {exc}"}
 
-    # Neo4j check
-    if not (s.neo4j_uri and s.neo4j_user and s.neo4j_password):
-        probe["neo4j"] = {"configured": False, "reason": "NEO4J_URI/USER/PASSWORD incomplete"}
-    else:
-        parsed = urlparse(s.neo4j_uri)
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 7687
-        tcp_primary = tcp_probe(host, port, timeout=1.0)
-        tcp_ipv4 = tcp_probe("127.0.0.1", port, timeout=0.5) if (not tcp_primary["open"] and host == "localhost") else None
-        probe["neo4j"] = {
-            "configured": True,
-            "uri": s.neo4j_uri,
-            "tcp_primary": tcp_primary,
-            "tcp_ipv4_fallback": tcp_ipv4,
-        }
-        if tcp_primary["open"] or (tcp_ipv4 and tcp_ipv4["open"]):
-            t_auth = time.perf_counter()
-            try:
-                from neo4j import GraphDatabase
-
-                driver = GraphDatabase.driver(
-                    s.neo4j_uri,
-                    auth=(s.neo4j_user, s.neo4j_password),
-                    connection_timeout=3.0,
-                    connection_acquisition_timeout=5.0,
-                )
-                driver.verify_connectivity()
-                with driver.session() as sess:
-                    papers = [r["id"] for r in sess.run("MATCH (p:Paper) RETURN p.id AS id")]
-                    c_cnt = sess.run("MATCH (c:Chunk) RETURN count(c) AS n").single()["n"]
-                    t_cnt = sess.run("MATCH (t:Table) RETURN count(t) AS n").single()["n"]
-                driver.close()
-                probe["neo4j"]["auth_ok"] = True
-                probe["neo4j"]["auth_ms"] = round((time.perf_counter() - t_auth) * 1000, 1)
-                probe["neo4j"]["papers"] = sorted(papers)
-                probe["neo4j"]["chunk_count"] = c_cnt
-                probe["neo4j"]["table_count"] = t_cnt
-            except Exception as exc:
-                probe["neo4j"]["auth_ok"] = False
-                probe["neo4j"]["auth_ms"] = round((time.perf_counter() - t_auth) * 1000, 1)
-                probe["neo4j"]["error"] = f"{type(exc).__name__}: {exc}"
-
-    # LLM server check
-    tcp_llm = tcp_probe(s.llm_host, s.llm_port, timeout=1.0)
-    probe["llm_server"]["tcp"] = tcp_llm
-    if tcp_llm["open"]:
-        for path in ("/health", "/v1/models"):
-            t_req = time.perf_counter()
-            try:
-                with urllib.request.urlopen(f"http://{s.llm_host}:{s.llm_port}{path}", timeout=3) as resp:
-                    body = resp.read().decode("utf-8", errors="replace")[:400]
-                    probe["llm_server"][path] = {
-                        "status": resp.status,
-                        "ms": round((time.perf_counter() - t_req) * 1000, 1),
-                        "body": body,
-                    }
-            except urllib.error.HTTPError as exc:
-                probe["llm_server"][path] = {
-                    "status": exc.code,
-                    "ms": round((time.perf_counter() - t_req) * 1000, 1),
-                    "error": str(exc),
-                }
-            except Exception as exc:
-                probe["llm_server"][path] = {
-                    "ms": round((time.perf_counter() - t_req) * 1000, 1),
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-
-    # Corpus & BBox Audit
-    raw_pdfs = sorted(RAW_PDFS.glob("*.pdf"))
-    caches = sorted(DOCLING_CACHE.glob("*.json"))
+    # Corpus & BBox Audit (active workspace)
+    raw_pdfs = sorted(ws_paths["raw_pdfs"].glob("*.pdf"))
+    caches = sorted(ws_paths["docling_cache"].glob("*.json"))
     cache_audit: list[dict[str, Any]] = []
     for cf in caches:
         try:
@@ -460,30 +393,38 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
         except Exception as exc:
             cache_audit.append({"file": cf.name, "error": str(exc)})
 
-    local_store_path = LOCAL_GRAPH_DIR / "store.json"
-    local_info: dict[str, Any] = {"exists": local_store_path.exists()}
-    if local_store_path.exists():
-        local_info["size_mb"] = round(local_store_path.stat().st_size / (1024 ** 2), 2)
+    corpus_db_path = ws_paths["corpus_db"]
+    sqlite_info: dict[str, Any] = {"exists": corpus_db_path.exists(), "path": str(corpus_db_path)}
+    if corpus_db_path.exists():
+        sqlite_info["size_mb"] = round(corpus_db_path.stat().st_size / (1024 ** 2), 2)
         try:
-            ld = json.loads(local_store_path.read_text(encoding="utf-8"))
-            local_info["papers"] = sorted((ld.get("papers") or {}).keys())
-            local_info["chunks"] = len(ld.get("chunks") or [])
-            local_info["tables"] = len(ld.get("tables") or [])
-            local_info["figures"] = len(ld.get("figures") or [])
+            with sqlite3.connect(str(corpus_db_path), timeout=2.0) as conn:
+                papers = [r[0] for r in conn.execute("SELECT filename FROM documents ORDER BY filename ASC")]
+                c_cnt = conn.execute("SELECT COUNT(*) FROM units WHERE kind = 'child'").fetchone()[0]
+                t_cnt = conn.execute("SELECT COUNT(*) FROM doc_tables").fetchone()[0]
+                f_cnt = conn.execute("SELECT COUNT(*) FROM units WHERE kind = 'figure'").fetchone()[0]
+                sqlite_info["papers"] = papers
+                sqlite_info["chunks"] = int(c_cnt)
+                sqlite_info["tables"] = int(t_cnt)
+                sqlite_info["figures"] = int(f_cnt)
         except Exception as exc:
-            local_info["error"] = str(exc)
+            sqlite_info["error"] = str(exc)
 
+    probe["sqlite_store"] = sqlite_info
     probe["corpus"] = {
         "raw_pdfs": [{"name": p.name, "size_mb": round(p.stat().st_size / (1024 ** 2), 2)} for p in raw_pdfs],
         "cache_audit": cache_audit,
-        "local_store": local_info,
+        "sqlite_store": sqlite_info,
     }
     probe["probe_elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
 
     if save:
-        PROBE_FILE.write_text(json.dumps(probe, indent=2, ensure_ascii=False), encoding="utf-8")
+        with _LOG_LOCK:
+            tmp_probe = PROBE_FILE.with_suffix(".json.tmp")
+            tmp_probe.write_text(json.dumps(probe, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_probe, PROBE_FILE)
         log_event("probe", "complete", run_id=new_run_id("probe"), probe_elapsed_ms=probe["probe_elapsed_ms"])
-        REPORT_FILE.write_text(build_markdown_report(), encoding="utf-8")
+        save_report()
     return probe
 
 
@@ -551,7 +492,7 @@ def build_markdown_report(
                 f"- **Java:** `{json.dumps(p.get('runtimes', {}).get('java'))}`",
                 f"- **OpenDataLoader:** `{json.dumps(p.get('runtimes', {}).get('opendataloader_pdf'))}`",
                 f"- **PyTorch:** `{json.dumps(p.get('runtimes', {}).get('torch'))}`",
-                f"- **Neo4j:** `{json.dumps(p.get('neo4j'))}`",
+                f"- **SQLite Store:** `{json.dumps(p.get('sqlite_store'))}`",
                 f"- **LLM Server:** `{json.dumps(p.get('llm_server'))}`",
                 "",
                 "### Corpus & BBox Audit",
@@ -566,9 +507,9 @@ def build_markdown_report(
                         f"| `{c['file']}` | `{c['parser_mode']}` | {c['chunks']} ({c['chunks_with_bbox']}) | "
                         f"{c['tables']} ({c['tables_with_bbox']}) | {c['figures']} | `{c['sample_bbox']}` |"
                     )
-            ls = p.get("corpus", {}).get("local_store", {})
+            ls = p.get("corpus", {}).get("sqlite_store", {})
             lines.append(
-                f"\nLocal Store: exists=`{ls.get('exists')}`, size=`{ls.get('size_mb')} MB`, "
+                f"\nSQLite Store: exists=`{ls.get('exists')}`, size=`{ls.get('size_mb')} MB`, "
                 f"papers=`{ls.get('papers')}`, chunks=`{ls.get('chunks')}`, tables=`{ls.get('tables')}`, figs=`{ls.get('figures')}`"
             )
             lines.append("")
@@ -646,17 +587,23 @@ def build_markdown_report(
 
 def save_report() -> Path:
     ensure_dirs()
-    REPORT_FILE.write_text(build_markdown_report(), encoding="utf-8")
+    with _LOG_LOCK:
+        tmp_rep = REPORT_FILE.with_suffix(".md.tmp")
+        tmp_rep.write_text(build_markdown_report(), encoding="utf-8")
+        os.replace(tmp_rep, REPORT_FILE)
     return REPORT_FILE
 
 
 def clear_logs() -> int:
     ensure_dirs()
     removed = 0
-    for p in LOGS_DIR.glob("*"):
-        if p.is_file():
-            p.unlink(missing_ok=True)
-            removed += 1
+    with _LOG_LOCK:
+        for p in LOGS_DIR.glob("*"):
+            if p.is_file():
+                if p.name == "hybrid_server.json":
+                    continue
+                p.unlink(missing_ok=True)
+                removed += 1
     return removed
 
 

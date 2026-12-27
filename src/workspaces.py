@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -20,9 +22,10 @@ _LOCK = threading.RLock()
 
 
 def _slugify(name: str) -> str:
-    s = re.sub(r"[^a-z0-9_-]+", "-", (name or "").strip().lower()).strip("-_")
+    raw = (name or "").strip()
+    s = re.sub(r"[^a-z0-9_-]+", "-", raw.lower()).strip("-_")
     if not s:
-        s = "workspace"
+        s = f"ws-{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:8]}" if raw else "workspace"
     return s[:48]
 
 
@@ -53,8 +56,25 @@ def _load_registry_unlocked() -> dict[str, Any]:
                     data["active"] = DEFAULT_WORKSPACE_ID
                 return data
         except Exception:
-            pass
+            backup = REGISTRY_PATH.with_name(f"workspaces.json.corrupt.{int(time.time())}")
+            try:
+                shutil.copy2(REGISTRY_PATH, backup)
+            except Exception:
+                pass
+
     reg = _default_registry()
+    # Recover any existing workspace folders on disk so corruption never hides real workspaces
+    if WORKSPACES_ROOT.exists():
+        for child in sorted(WORKSPACES_ROOT.iterdir()):
+            if child.is_dir():
+                slug = child.name.strip().lower()
+                if slug != DEFAULT_WORKSPACE_ID and _SLUG_RE.match(slug) and slug not in reg["workspaces"]:
+                    reg["workspaces"][slug] = {
+                        "id": slug,
+                        "name": slug.replace("-", " ").replace("_", " ").title(),
+                        "description": "Recovered workspace",
+                        "created_at": child.stat().st_mtime,
+                    }
     _save_registry_unlocked(reg)
     return reg
 
@@ -74,7 +94,8 @@ def _paths_for_id(workspace_id: str) -> dict[str, Path]:
             "raw_pdfs": RAW_PDFS,
             "docling_cache": DOCLING_CACHE,
             "local_graph": LOCAL_GRAPH_DIR,
-            "chats_file": DATA_DIR / "chats.json",
+            "corpus_db": DATA_DIR / "corpus.db",
+            "user_db": DATA_DIR / "user.db",
         }
     ws_root = WORKSPACES_ROOT / wid
     return {
@@ -82,7 +103,8 @@ def _paths_for_id(workspace_id: str) -> dict[str, Path]:
         "raw_pdfs": ws_root / "raw_pdfs",
         "docling_cache": ws_root / "docling_cache",
         "local_graph": ws_root / "local_graph",
-        "chats_file": ws_root / "chats.json",
+        "corpus_db": ws_root / "corpus.db",
+        "user_db": ws_root / "user.db",
     }
 
 
@@ -103,6 +125,21 @@ def get_workspace_paths(workspace_id: str | None = None) -> dict[str, Path]:
     return paths
 
 
+def _count_papers(paths: dict[str, Path]) -> int:
+    cdb = paths.get("corpus_db")
+    if cdb is not None and cdb.exists():
+        try:
+            conn = sqlite3.connect(str(cdb), timeout=2.0)
+            try:
+                row = conn.execute("SELECT COUNT(*) FROM documents").fetchone()
+                return int(row[0]) if row else 0
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    return len(list(paths["raw_pdfs"].glob("*.pdf"))) if paths["raw_pdfs"].exists() else 0
+
+
 def list_workspaces() -> list[dict[str, Any]]:
     with _LOCK:
         reg = _load_registry_unlocked()
@@ -110,7 +147,7 @@ def list_workspaces() -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for wid, meta in reg["workspaces"].items():
             paths = _paths_for_id(wid)
-            paper_count = len(list(paths["raw_pdfs"].glob("*.pdf"))) if paths["raw_pdfs"].exists() else 0
+            paper_count = _count_papers(paths)
             items.append({
                 "id": wid,
                 "name": str(meta.get("name") or wid),
@@ -150,8 +187,6 @@ def create_workspace(name: str, description: str = "") -> dict[str, Any]:
 
     for key in ("root", "raw_pdfs", "docling_cache", "local_graph"):
         paths[key].mkdir(parents=True, exist_ok=True)
-    if not paths["chats_file"].exists():
-        paths["chats_file"].write_text("[]", encoding="utf-8")
 
     return {
         **meta,
@@ -174,7 +209,7 @@ def switch_workspace(workspace_id: str) -> dict[str, Any]:
 
     for key in ("root", "raw_pdfs", "docling_cache", "local_graph"):
         paths[key].mkdir(parents=True, exist_ok=True)
-    paper_count = len(list(paths["raw_pdfs"].glob("*.pdf"))) if paths["raw_pdfs"].exists() else 0
+    paper_count = _count_papers(paths)
     return {
         **meta,
         "active": True,
@@ -187,10 +222,22 @@ def delete_workspace(workspace_id: str) -> dict[str, Any]:
     wid = (workspace_id or "").strip().lower()
     if wid == DEFAULT_WORKSPACE_ID:
         raise ValueError("Cannot delete the 'default' workspace.")
+    ws_dir = WORKSPACES_ROOT / wid
     with _LOCK:
         reg = _load_registry_unlocked()
         if wid not in reg["workspaces"]:
             raise ValueError(f"Workspace '{wid}' does not exist.")
+        if ws_dir.exists() and ws_dir.resolve().parent == WORKSPACES_ROOT.resolve():
+            try:
+                shutil.rmtree(ws_dir)
+            except Exception:
+                time.sleep(0.2)
+                try:
+                    shutil.rmtree(ws_dir)
+                except Exception as exc:
+                    raise ValueError(
+                        "Workspace folder has locked files; close open PDFs and retry."
+                    ) from exc
         del reg["workspaces"][wid]
         switched_to_default = False
         if reg.get("active") == wid:
@@ -198,9 +245,6 @@ def delete_workspace(workspace_id: str) -> dict[str, Any]:
             switched_to_default = True
         _save_registry_unlocked(reg)
         active = str(reg["active"])
-    ws_dir = WORKSPACES_ROOT / wid
-    if ws_dir.exists() and ws_dir.resolve().parent == WORKSPACES_ROOT.resolve():
-        shutil.rmtree(ws_dir, ignore_errors=True)
     return {
         "deleted": wid,
         "active": active,

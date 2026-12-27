@@ -1,0 +1,738 @@
+[
+ {
+  "id": "Q1",
+  "type": "factual",
+  "papers": [
+   "1412.6980.pdf"
+  ],
+  "question": "In the Adam paper, what are the default hyperparameter settings for alpha, beta1, beta2, and epsilon in Algorithm 1, and how was the author ordering between Kingma and Ba determined?",
+  "facts": [
+   [
+    "0.001"
+   ],
+   [
+    "0.9"
+   ],
+   [
+    "0.999"
+   ],
+   [
+    "10^-8",
+    "1e-8",
+    "10^{-8}",
+    "10−8"
+   ],
+   [
+    "coin",
+    "flip"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   2
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q2",
+  "type": "factual",
+  "papers": [
+   "1512.03385.pdf"
+  ],
+  "question": "In the Deep Residual Learning paper, how many FLOPs do the 34-layer baseline and 152-layer ResNet use compared to VGG-19, and what top-5 test error did the ILSVRC 2015 ResNet ensemble achieve?",
+  "facts": [
+   [
+    "3.6"
+   ],
+   [
+    "11.3"
+   ],
+   [
+    "19.6"
+   ],
+   [
+    "3.57"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   3,
+   5,
+   6,
+   7
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q3",
+  "type": "factual",
+  "papers": [
+   "1706.03762.pdf"
+  ],
+  "question": "In Attention Is All You Need, what WMT 2014 EN-DE and EN-FR BLEU scores does the Transformer (big) model achieve, what hardware and training time were used, and what Adam beta2 and epsilon values did they set?",
+  "facts": [
+   [
+    "28.4"
+   ],
+   [
+    "41.8",
+    "41.0"
+   ],
+   [
+    "p100"
+   ],
+   [
+    "3.5"
+   ],
+   [
+    "0.98"
+   ],
+   [
+    "10^-9",
+    "1e-9",
+    "10^{-9}",
+    "10−9"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   7,
+   8
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q4",
+  "type": "factual",
+  "papers": [
+   "1810.04805.pdf"
+  ],
+  "question": "What are the layer count (L), hidden size (H), attention heads (A), and total parameters for BERT_BASE versus BERT_LARGE, and what two corpora make up the 3.3 billion word pre-training data?",
+  "facts": [
+   [
+    "768"
+   ],
+   [
+    "1024"
+   ],
+   [
+    "110"
+   ],
+   [
+    "340"
+   ],
+   [
+    "bookscorpus",
+    "books corpus"
+   ],
+   [
+    "wikipedia"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   3,
+   5
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q5",
+  "type": "factual",
+  "papers": [
+   "2005.11401.pdf"
+  ],
+  "question": "In the Retrieval-Augmented Generation paper, what models serve as the retriever and generator, how many Wikipedia passages are in the FAISS index, and what exact CPU memory is required before and after FAISS compression?",
+  "facts": [
+   [
+    "dpr"
+   ],
+   [
+    "bart"
+   ],
+   [
+    "21m",
+    "21 million",
+    "21,000,000"
+   ],
+   [
+    "100"
+   ],
+   [
+    "36"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   2,
+   3,
+   4,
+   17
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q6",
+  "type": "factual",
+  "papers": [
+   "2010.11929.pdf"
+  ],
+  "question": "In the Vision Transformer paper (2010.11929.pdf), what are the layer count, hidden size D, MLP size, heads, and parameter count of ViT-Huge, and what top-1 accuracy did ViT-H/14 reach on ImageNet, CIFAR-100, and VTAB?",
+  "facts": [
+   [
+    "32"
+   ],
+   [
+    "1280"
+   ],
+   [
+    "5120"
+   ],
+   [
+    "632"
+   ],
+   [
+    "88.55"
+   ],
+   [
+    "94.55"
+   ],
+   [
+    "77.63"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   2,
+   5,
+   6
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q7",
+  "type": "factual",
+  "papers": [
+   "2106.09685.pdf"
+  ],
+  "question": "In the LoRA paper, how much does LoRA reduce trainable parameters, training VRAM, and checkpoint size on GPT-3 175B, and how are matrices A and B initialized?",
+  "facts": [
+   [
+    "10,000",
+    "10000"
+   ],
+   [
+    "3×",
+    "3x",
+    "350"
+   ],
+   [
+    "35 mb",
+    "35mb"
+   ],
+   [
+    "gaussian",
+    "normal",
+    "n(0"
+   ],
+   [
+    "zero",
+    "0"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   4,
+   5
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q8",
+  "type": "factual",
+  "papers": [
+   "2201.11903.pdf"
+  ],
+  "question": "In the Chain-of-Thought prompting paper, what GSM8K solve rate does PaLM 540B achieve with standard prompting versus chain-of-thought prompting, and at roughly what model scale do chain-of-thought gains emerge?",
+  "facts": [
+   [
+    "17.9",
+    "18%"
+   ],
+   [
+    "56.9",
+    "57%"
+   ],
+   [
+    "100b",
+    "100 billion"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   2,
+   4,
+   20
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q9",
+  "type": "factual",
+  "papers": [
+   "2205.14135.pdf"
+  ],
+  "question": "In the FlashAttention paper, what are the HBM IO complexities of standard attention versus FlashAttention (Theorem 2), and what accuracies did FlashAttention and Block-Sparse FlashAttention achieve on Path-X (16K) and Path-256 (64K)?",
+  "facts": [
+   [
+    "n^2",
+    "n2"
+   ],
+   [
+    "61.4",
+    "56.0"
+   ],
+   [
+    "63.1"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   6,
+   9
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q10",
+  "type": "factual",
+  "papers": [
+   "2305.14314.pdf"
+  ],
+  "question": "In the QLoRA paper, what three innovations cut 65B finetuning memory from >780 GB to <48 GB, how many bits per parameter does Double Quantization save, and what percentage of ChatGPT performance did Guanaco 65B reach on the Vicuna benchmark?",
+  "facts": [
+   [
+    "nf4",
+    "normalfloat"
+   ],
+   [
+    "double quantization"
+   ],
+   [
+    "paged"
+   ],
+   [
+    "0.37"
+   ],
+   [
+    "99.3"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   1,
+   2,
+   5,
+   10
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q11",
+  "type": "table",
+  "papers": [
+   "1512.03385.pdf"
+  ],
+  "question": "In the Deep Residual Learning paper, from Tables 3 and 6, what are the ImageNet validation top-1 and top-5 errors (10-crop) of ResNet-152, and what is the best CIFAR-10 test error of ResNet-110?",
+  "facts": [
+   [
+    "19.38"
+   ],
+   [
+    "4.49"
+   ],
+   [
+    "6.43"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   6,
+   7
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q12",
+  "type": "table",
+  "papers": [
+   "1706.03762.pdf"
+  ],
+  "question": "In Attention Is All You Need, from Table 3 (Transformer architecture variations), what is the EN-DE dev BLEU for the base model, for the (A) 1-head attention row, and for the (D) 0.0 dropout row?",
+  "facts": [
+   [
+    "25.8"
+   ],
+   [
+    "24.9"
+   ],
+   [
+    "24.6"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   8,
+   9
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q13",
+  "type": "table",
+  "papers": [
+   "1810.04805.pdf"
+  ],
+  "question": "In the BERT paper, from Table 1 (GLUE test results), what scores does BERT_LARGE achieve on MNLI-m, MNLI-mm, QNLI, SST-2, and Average?",
+  "facts": [
+   [
+    "86.7"
+   ],
+   [
+    "85.9"
+   ],
+   [
+    "92.7"
+   ],
+   [
+    "94.9"
+   ],
+   [
+    "80.5"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   6
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q14",
+  "type": "table",
+  "papers": [
+   "1810.04805.pdf"
+  ],
+  "question": "In the BERT paper, from Table 5 (ablation over pre-training tasks), what dev scores does BERT_BASE get on MNLI-m and SQuAD v1.1 F1 compared to the 'No NSP' ablation?",
+  "facts": [
+   [
+    "84.4"
+   ],
+   [
+    "83.9"
+   ],
+   [
+    "88.4",
+    "88.5"
+   ],
+   [
+    "87.9"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   8
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q15",
+  "type": "table",
+  "papers": [
+   "2005.11401.pdf"
+  ],
+  "question": "In the Retrieval-Augmented Generation paper, from Table 1 (Open-Domain QA test scores), what Exact Match scores do RAG-Token and RAG-Sequence achieve on Natural Questions (NQ), TriviaQA (TQA), WebQuestions (WQ), and CuratedTrec (CT)?",
+  "facts": [
+   [
+    "44.1"
+   ],
+   [
+    "44.5"
+   ],
+   [
+    "55.2"
+   ],
+   [
+    "56.8"
+   ],
+   [
+    "45.5",
+    "45.2"
+   ],
+   [
+    "50.0",
+    "52.2"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   6
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q16",
+  "type": "table",
+  "papers": [
+   "2010.11929.pdf"
+  ],
+  "question": "In the Vision Transformer paper, from Table 2, what ImageNet top-1, CIFAR-100, and VTAB accuracies does ViT-H/14 (Ours-JFT) achieve compared to ViT-L/16 (Ours-I21k)?",
+  "facts": [
+   [
+    "88.55"
+   ],
+   [
+    "94.55"
+   ],
+   [
+    "77.63"
+   ],
+   [
+    "85.15"
+   ],
+   [
+    "91.74"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   6
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q17",
+  "type": "table",
+  "papers": [
+   "2106.09685.pdf"
+  ],
+  "question": "In the LoRA paper, from Table 4 (GPT-3 175B), how many trainable parameters does LoRA use, and what accuracies does it achieve on WikiSQL and MNLI-m compared to full fine-tuning (FT)?",
+  "facts": [
+   [
+    "4.7m",
+    "4.7"
+   ],
+   [
+    "74.0"
+   ],
+   [
+    "91.7"
+   ],
+   [
+    "73.8"
+   ],
+   [
+    "89.5"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   8
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q18",
+  "type": "table",
+  "papers": [
+   "2205.14135.pdf"
+  ],
+  "question": "In the FlashAttention paper, from Table 4 (GPT-2 small training time on 8xA100), what training times and perplexities do Megatron-LM, FlashAttention (1K), and FlashAttention (4K) achieve?",
+  "facts": [
+   [
+    "2.7"
+   ],
+   [
+    "1.7"
+   ],
+   [
+    "4.6",
+    "6.2"
+   ],
+   [
+    "27.4",
+    "27.1",
+    "26.4"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   7,
+   8
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q19",
+  "type": "table",
+  "papers": [
+   "2205.14135.pdf"
+  ],
+  "question": "In the FlashAttention paper, from Table 5 (Long Document micro F1), what scores does FlashAttention achieve on MIMIC-III at sequence lengths 512 and 16384, and on ECtHR at 4096 and 8192?",
+  "facts": [
+   [
+    "52.8"
+   ],
+   [
+    "57.1"
+   ],
+   [
+    "78.6"
+   ],
+   [
+    "80.7"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   9
+  ],
+  "evidence": []
+ },
+ {
+  "id": "Q20",
+  "type": "table",
+  "papers": [
+   "2305.14314.pdf"
+  ],
+  "question": "In the QLoRA paper, from Table 6 (Vicuna benchmark vs ChatGPT), what percentage of ChatGPT performance do Guanaco 65B, Guanaco 33B, and Vicuna 13B achieve?",
+  "facts": [
+   [
+    "99.3"
+   ],
+   [
+    "97.8"
+   ],
+   [
+    "90.9",
+    "88.0",
+    "92.0"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [
+   8,
+   10
+  ],
+  "evidence": []
+ },
+ {
+  "id": "M1",
+  "type": "multi_paper",
+  "papers": [
+   "1706.03762.pdf",
+   "1412.6980.pdf"
+  ],
+  "question": "How does the Adam beta2 used to train the Transformer differ from the default in the Adam paper?",
+  "facts": [
+   [
+    "0.98"
+   ],
+   [
+    "0.999"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [],
+  "evidence": []
+ },
+ {
+  "id": "E1",
+  "type": "equation",
+  "papers": [
+   "1412.6980.pdf"
+  ],
+  "question": "Write the bias-corrected first and second moment estimates from Algorithm 1 of Adam.",
+  "facts": [
+   [
+    "beta_1",
+    "β1",
+    "β_1"
+   ],
+   [
+    "beta_2",
+    "β2",
+    "β_2"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [],
+  "evidence": []
+ },
+ {
+  "id": "E2",
+  "type": "equation",
+  "papers": [
+   "1706.03762.pdf"
+  ],
+  "question": "What is the formula for scaled dot-product attention?",
+  "facts": [
+   [
+    "softmax"
+   ],
+   [
+    "d_k",
+    "dk",
+    "d_{k}"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [],
+  "evidence": []
+ },
+ {
+  "id": "E3",
+  "type": "equation",
+  "papers": [
+   "2106.09685.pdf"
+  ],
+  "question": "How is the LoRA update scaled in the forward pass?",
+  "facts": [
+   [
+    "alpha",
+    "α"
+   ],
+   [
+    "r"
+   ]
+  ],
+  "answerable": true,
+  "page_hints": [],
+  "evidence": []
+ },
+ {
+  "id": "U1",
+  "type": "unanswerable",
+  "papers": [],
+  "question": "What BLEU score does the Mamba state-space model achieve on WMT 2014 EN-DE?",
+  "facts": [],
+  "answerable": false,
+  "page_hints": [],
+  "evidence": []
+ },
+ {
+  "id": "U2",
+  "type": "unanswerable",
+  "papers": [],
+  "question": "What GSM8K solve rate does LLaMA 3 70B achieve?",
+  "facts": [],
+  "answerable": false,
+  "page_hints": [],
+  "evidence": []
+ }
+]

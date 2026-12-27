@@ -41,7 +41,12 @@ QUESTIONS: list[tuple[str, str, str]] = [
 ]
 
 
-def _wipe_corpus(retriever: LitGraphRetriever | None = None) -> None:
+def _wipe_corpus(retriever: LitGraphRetriever | None = None, *, allow_wipe: bool = False) -> None:
+    default_data = (Path(__file__).resolve().parents[1] / "data").resolve()
+    if RAW_PDFS.resolve().is_relative_to(default_data) and not allow_wipe:
+        raise SystemExit(
+            "ABORT: refusing to wipe default data/ without --allow-wipe or LITGRAPH_DATA_DIR isolation."
+        )
     for folder in (RAW_PDFS, DOCLING_CACHE):
         for fp in folder.glob("*"):
             if fp.is_file():
@@ -79,7 +84,7 @@ def _audit_cache() -> list[dict]:
     return rows
 
 
-def run_mode(mode: str, pdfs: list[Path], *, skip_llm: bool = False) -> dict:
+def run_mode(mode: str, pdfs: list[Path], *, skip_llm: bool = False, allow_wipe: bool = False) -> dict:
     run_id = new_run_id(f"eval_{mode}")
     set_run_id(run_id)
     settings = get_settings()
@@ -91,7 +96,7 @@ def run_mode(mode: str, pdfs: list[Path], *, skip_llm: bool = False) -> dict:
         stop_llm_server()
 
     # 2. Clean corpus wipe so prior mode never intervenes
-    _wipe_corpus()
+    _wipe_corpus(allow_wipe=allow_wipe)
 
     # 3. Single batched parse + index
     t_ing = time.perf_counter()
@@ -227,36 +232,20 @@ def _port_open(host: str, port: int, timeout: float = 0.5) -> bool:
         return False
 
 
-def _ensure_neo4j(timeout: int = 35):
-    settings = get_settings()
-    if not (settings.neo4j_uri and settings.neo4j_user and settings.neo4j_password):
-        return None
-    if _port_open("127.0.0.1", 7687):
-        print("[Eval] Neo4j is already online on port 7687.", flush=True)
-        return None
-    if settings.neo4j_bin and settings.neo4j_bin.exists():
-        print(f"[Eval] Starting Neo4j ({settings.neo4j_bin})...", flush=True)
-        flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
-        proc = subprocess.Popen([str(settings.neo4j_bin), "console"], creationflags=flags)
-        start = time.time()
-        while time.time() - start < timeout:
-            if _port_open("127.0.0.1", 7687):
-                print(f"[Eval] Neo4j online in {round(time.time() - start, 1)}s.", flush=True)
-                return proc
-            time.sleep(1)
-        print("[Eval] Neo4j boot timed out; continuing with local offline store.", flush=True)
-        return proc
-    print("[Eval] NEO4J_URI set but NEO4J_BAT not found; using local offline store.", flush=True)
-    return None
-
-
 def main() -> int:
     ensure_dirs()
     parser = argparse.ArgumentParser(description="Run clean dual-mode (local vs hybrid) LitGraph eval")
     parser.add_argument("--pdf-dir", required=True, help="Folder containing the 9 benchmark PDFs")
     parser.add_argument("--modes", nargs="+", choices=["local", "hybrid"], default=["local", "hybrid"])
     parser.add_argument("--skip-llm", action="store_true", help="Benchmark parse + retrieval only")
+    parser.add_argument("--allow-wipe", action="store_true", help="Allow wiping default data/ corpus")
     args = parser.parse_args()
+
+    default_data = (Path(__file__).resolve().parents[1] / "data").resolve()
+    if RAW_PDFS.resolve().is_relative_to(default_data) and not args.allow_wipe:
+        raise SystemExit(
+            "ABORT: refusing to wipe default data/ without --allow-wipe or LITGRAPH_DATA_DIR isolation."
+        )
 
     src_dir = Path(args.pdf_dir).resolve()
     found = sorted(src_dir.glob("*.pdf"))
@@ -264,29 +253,16 @@ def main() -> int:
         raise SystemExit(f"No PDFs found in {src_dir}")
 
     # Copy PDFs to a safe temp staging folder so wiping data/raw_pdfs/ never deletes source files
-    neo4j_proc = _ensure_neo4j()
-    try:
-        with tempfile.TemporaryDirectory(prefix="litgraph_eval_src_") as tmp:
-            staged_src = []
-            for p in found:
-                dst = Path(tmp) / p.name
-                shutil.copy2(p, dst)
-                staged_src.append(dst)
+    with tempfile.TemporaryDirectory(prefix="litgraph_eval_src_") as tmp:
+        staged_src = []
+        for p in found:
+            dst = Path(tmp) / p.name
+            shutil.copy2(p, dst)
+            staged_src.append(dst)
 
-            all_results = []
-            for mode in args.modes:
-                all_results.append(run_mode(mode, staged_src, skip_llm=args.skip_llm))
-    finally:
-        if neo4j_proc is not None:
-            print("[Eval] Stopping Neo4j process started for eval...", flush=True)
-            if os.name == "nt":
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(neo4j_proc.pid)],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            else:
-                neo4j_proc.terminate()
+        all_results = []
+        for mode in args.modes:
+            all_results.append(run_mode(mode, staged_src, skip_llm=args.skip_llm, allow_wipe=args.allow_wipe))
 
     report = render_report(all_results)
     out_path = LOGS_DIR / "dual_mode_eval_report.md"

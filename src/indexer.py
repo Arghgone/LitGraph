@@ -13,8 +13,9 @@ from fastembed import TextEmbedding
 
 from src.config import FASTEMBED_CACHE_DIR, get_settings
 from src.graph import GraphBackend, connect_backend, embed_texts
-from src.paths import DOCLING_CACHE, ensure_dirs
+from src.paths import ensure_dirs
 from src.telemetry import log_event, timed_span
+from src.workspaces import get_workspace_paths
 
 _PAREN_ABBREV_RE = re.compile(r"\(([A-Z][A-Za-z0-9\-]{1,10})\)")
 _EMBEDDER_LOCK = threading.RLock()
@@ -218,7 +219,7 @@ def _encode_ram_aware(
     return out
 
 
-class Neo4jIndexer:
+class CorpusIndexer:
     def __init__(
         self,
         backend: GraphBackend | None = None,
@@ -288,10 +289,11 @@ class Neo4jIndexer:
             meta["tables"] = len(data.get("tables") or [])
 
             stored_model = getattr(self.backend, "embed_model", None)
-            if stored_model and stored_model != self.embed_model and getattr(self.backend, "data", {}).get("chunks"):
-                existing_map = {}
-            else:
-                existing_map = self.backend.existing_embeddings_by_hash()
+            existing_map = (
+                {}
+                if (stored_model and stored_model != self.embed_model)
+                else self.backend.existing_embeddings_by_hash(self.embed_model)
+            )
             embed_inputs: list[str] = []
             missing_indices: list[int] = []
             resolved_embeddings: list[list[float] | None] = [None] * len(chunks)
@@ -299,15 +301,16 @@ class Neo4jIndexer:
 
             for idx, c in enumerate(chunks):
                 txt = c.get("text") or ""
-                h = hashlib.sha1(txt.encode("utf-8")).hexdigest()
+                sec = (c.get("section") or "").strip()
+                search_text = f"{title} | {sec}\n{txt}" if sec else f"{title}\n{txt}"
+                c["search_text"] = search_text
+                h = hashlib.sha256(search_text.encode("utf-8")).hexdigest()
                 cached_vec = existing_map.get(h)
                 if cached_vec is not None:
                     resolved_embeddings[idx] = cached_vec
                     reused_count += 1
                 else:
-                    sec = (c.get("section") or "").strip()
-                    prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
-                    embed_inputs.append(f"{prefix}{txt}")
+                    embed_inputs.append(search_text)
                     missing_indices.append(idx)
 
             if embed_inputs:
@@ -318,6 +321,25 @@ class Neo4jIndexer:
 
             for chunk, emb in zip(chunks, resolved_embeddings):
                 chunk["embedding"] = emb
+
+            rg_inputs: list[str] = []
+            rg_refs: list[dict] = []
+            for t in (data.get("tables") or []):
+                for rg in (t.get("row_groups") or []):
+                    rg_st = f"{title} | {rg.get('caption') or ''} | {rg.get('section') or ''}\n{rg.get('search_text') or rg.get('markdown') or ''}"[:1500]
+                    rg["search_text"] = rg_st
+                    h = hashlib.sha256(rg_st.encode("utf-8")).hexdigest()
+                    cached_vec = existing_map.get(h)
+                    if cached_vec is not None:
+                        rg["embedding"] = cached_vec
+                        reused_count += 1
+                    else:
+                        rg_inputs.append(rg_st)
+                        rg_refs.append(rg)
+            if rg_inputs:
+                base_bs = get_settings().embed_batch_size
+                for rg_obj, vec in zip(rg_refs, self._encode_with_fallback(rg_inputs, base_bs)):
+                    rg_obj["embedding"] = vec
 
             data["aliases"] = _extract_structural_aliases(data)
             data["urls"] = list(data.get("urls") or [])
@@ -341,10 +363,11 @@ class Neo4jIndexer:
         if not json_paths:
             return 0
         stored_model = getattr(self.backend, "embed_model", None)
-        if stored_model and stored_model != self.embed_model and getattr(self.backend, "data", {}).get("chunks"):
-            existing_map = {}
-        else:
-            existing_map = self.backend.existing_embeddings_by_hash()
+        existing_map = (
+            {}
+            if (stored_model and stored_model != self.embed_model)
+            else self.backend.existing_embeddings_by_hash(self.embed_model)
+        )
         docs: list[dict] = []
         pending_texts: list[str] = []
         pending_refs: list[tuple[int, int]] = []  # (doc_idx, chunk_idx)
@@ -356,16 +379,29 @@ class Neo4jIndexer:
             chunks = data.get("text_chunks") or []
             for c_idx, c in enumerate(chunks):
                 txt = c.get("text") or ""
-                h = hashlib.sha1(txt.encode("utf-8")).hexdigest()
+                sec = (c.get("section") or "").strip()
+                search_text = f"{title} | {sec}\n{txt}" if sec else f"{title}\n{txt}"
+                c["search_text"] = search_text
+                h = hashlib.sha256(search_text.encode("utf-8")).hexdigest()
                 cached_vec = existing_map.get(h)
                 if cached_vec is not None:
                     c["embedding"] = cached_vec
                     reused_total += 1
                 else:
-                    sec = (c.get("section") or "").strip()
-                    prefix = f"{title} | {sec}\n" if sec else f"{title}\n"
-                    pending_texts.append(f"{prefix}{txt}")
-                    pending_refs.append((d_idx, c_idx))
+                    pending_texts.append(search_text)
+                    pending_refs.append(("c", d_idx, c_idx))
+            for t_idx, t in enumerate(data.get("tables") or []):
+                for rg_idx, rg in enumerate(t.get("row_groups") or []):
+                    rg_st = f"{title} | {rg.get('caption') or ''} | {rg.get('section') or ''}\n{rg.get('search_text') or rg.get('markdown') or ''}"[:1500]
+                    rg["search_text"] = rg_st
+                    h = hashlib.sha256(rg_st.encode("utf-8")).hexdigest()
+                    cached_vec = existing_map.get(h)
+                    if cached_vec is not None:
+                        rg["embedding"] = cached_vec
+                        reused_total += 1
+                    else:
+                        pending_texts.append(rg_st)
+                        pending_refs.append(("rg", d_idx, (t_idx, rg_idx)))
             data["aliases"] = _extract_structural_aliases(data)
             data["urls"] = list(data.get("urls") or [])
             data["embed_model"] = self.embed_model
@@ -374,8 +410,13 @@ class Neo4jIndexer:
         if pending_texts:
             base_bs = get_settings().embed_batch_size
             new_vecs = self._encode_with_fallback(pending_texts, base_bs)
-            for (d_idx, c_idx), vec in zip(pending_refs, new_vecs):
-                docs[d_idx]["text_chunks"][c_idx]["embedding"] = vec
+            for ref, vec in zip(pending_refs, new_vecs):
+                kind, d_idx, loc = ref
+                if kind == "c":
+                    docs[d_idx]["text_chunks"][loc]["embedding"] = vec
+                else:
+                    t_i, rg_i = loc
+                    docs[d_idx]["tables"][t_i]["row_groups"][rg_i]["embedding"] = vec
 
         log_event(
             "indexer.batch_embeddings",
@@ -385,26 +426,36 @@ class Neo4jIndexer:
             encoded_embeddings=len(pending_texts),
         )
 
-        is_local = self.backend.name == "local"
         for data in docs:
-            if is_local:
-                self.backend.index_json(data, save=False)
-            else:
-                self.backend.index_json(data)
+            self.backend.index_json(data, save=False)
 
-        if is_local and docs:
-            self.backend._save()
-            self.backend._rebuild_search_caches()
+        if docs:
+            self.backend.refresh_internal_links()
+            self.backend.reload()
         return len(docs)
 
     def sync_cache(self, *, force: bool = False) -> int:
         with timed_span("indexer.sync_cache", force=force, backend=self.backend.name) as meta:
             self.init_schema()
-            files = sorted(DOCLING_CACHE.glob("*.json"))
+            cache_dir = get_workspace_paths()["docling_cache"]
+            files = sorted(cache_dir.glob("*.json"))
             if not files:
-                print("No AST JSON files in data/docling_cache", flush=True)
+                print(f"No AST JSON files in {cache_dir}", flush=True)
                 meta["synced"] = 0
                 return 0
+
+            from src.corpus_db import CHUNKER_VERSION
+
+            if hasattr(self.backend, "get_chunker_version"):
+                cur_cv = self.backend.get_chunker_version()
+                if cur_cv and cur_cv != CHUNKER_VERSION:
+                    print(
+                        f"[Indexer] Chunker version changed ({cur_cv} -> {CHUNKER_VERSION}); rebuilding index.",
+                        flush=True,
+                    )
+                    force = True
+                    if hasattr(self.backend, "set_chunker_version"):
+                        self.backend.set_chunker_version(CHUNKER_VERSION)
 
             existing = set() if force else self.indexed_paper_ids()
             count = 0
@@ -423,8 +474,11 @@ class Neo4jIndexer:
         self.backend.close()
 
 
+Neo4jIndexer = CorpusIndexer
+
+
 def index_cache(*, force: bool = True) -> None:
-    indexer = Neo4jIndexer()
+    indexer = CorpusIndexer()
     try:
         indexer.sync_cache(force=force)
     finally:

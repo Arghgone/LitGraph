@@ -15,11 +15,13 @@ from pathlib import Path
 
 from src.config import get_settings
 from src.hybrid_manager import stop_hybrid_server
-from src.paths import DOCLING_CACHE, RAW_PDFS, ROOT, ensure_dirs
+from src.paths import ROOT, ensure_dirs
+from src.workspaces import get_workspace_paths
 from src.server_manager import (
     disable_ecoqos_and_set_normal_priority,
     hidden_subprocess_kwargs,
     stop_llm_server,
+    stop_scientific_hybrid_worker,
 )
 from src.telemetry import log_event, new_run_id, set_run_id, timed_span
 
@@ -200,9 +202,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="LitGraph v3.0 offline launcher")
     parser.add_argument(
         "--ui",
-        choices=["auto", "next", "streamlit"],
+        choices=["auto", "next"],
         default="auto",
-        help="UI mode: auto (FastAPI + Next.js static export if built, else Streamlit), next, or streamlit.",
+        help="UI mode: FastAPI + Next.js static export.",
     )
     parser.add_argument(
         "--no-browser",
@@ -226,32 +228,18 @@ def main() -> int:
         include_hw=True,
         profile=settings.profile,
         parser_mode=settings.parser_mode,
-        use_neo4j=settings.use_neo4j,
         llm_idle_timeout_s=settings.llm_idle_timeout_s,
     )
 
-    neo4j_process: subprocess.Popen | None = None
     server_process: subprocess.Popen | None = None
     job_handle = _create_kill_on_close_job()
     win_kw = hidden_subprocess_kwargs()
 
     try:
-        # 1. Optional Neo4j (only when explicitly enabled via USE_NEO4J=true)
-        if settings.use_neo4j and settings.neo4j_bin and not _port_open(7687):
-            with timed_span("startup.neo4j_boot"):
-                neo4j_process = subprocess.Popen(
-                    [str(settings.neo4j_bin), "console"],
-                    cwd=str(ROOT),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    **win_kw,
-                )
-                _assign_to_job(job_handle, neo4j_process)
-                _wait_for_port(7687, timeout=25)
-
-        # 2. Ingest any uncached PDFs dropped directly into data/raw_pdfs/
-        existing_pdfs = sorted(RAW_PDFS.glob("*.pdf"))
-        new_pdfs = [p for p in existing_pdfs if not (DOCLING_CACHE / f"{p.stem}.json").exists()]
+        # 1. Ingest any uncached PDFs dropped directly into active workspace raw_pdfs/
+        ws_paths = get_workspace_paths()
+        existing_pdfs = sorted(ws_paths["raw_pdfs"].glob("*.pdf"))
+        new_pdfs = [p for p in existing_pdfs if not (ws_paths["docling_cache"] / f"{p.stem}.json").exists()]
         if new_pdfs:
             with timed_span("startup.batch_ingest", count=len(new_pdfs)):
                 subprocess.run(
@@ -260,59 +248,66 @@ def main() -> int:
                     **win_kw,
                 )
 
-        # 3. Choose UI mode (Next.js static export served by FastAPI is default)
+        # 2. Launch FastAPI serving the Next.js static export
         frontend_index = ROOT / "frontend" / "out" / "index.html"
-        use_next = args.ui == "next" or (args.ui == "auto" and frontend_index.exists())
-
-        if use_next:
-            app_url = "http://127.0.0.1:8000"
-            server_process = subprocess.Popen(
-                [py, "-m", "uvicorn", "api.server:app", "--host", "127.0.0.1", "--port", "8000"],
-                cwd=str(ROOT),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                **win_kw,
-            )
-            _assign_to_job(job_handle, server_process)
-            disable_ecoqos_and_set_normal_priority(handle=int(getattr(server_process, "_handle", 0)) or None)
-            _wait_for_health(f"{app_url}/api/health", timeout=30)
-
+        if not frontend_index.exists():
             log_event(
-                "startup.ready",
-                "ok",
-                ui="next",
-                url=app_url,
-                elapsed_ms=round((time.perf_counter() - t_boot) * 1000, 1),
+                "startup.frontend_missing",
+                "warn",
+                path=str(frontend_index),
+                message="frontend/out/index.html is missing; run `npm run build` in frontend/ to build the UI.",
+            )
+            print(
+                f"[LitGraph] Warning: {frontend_index} not found. Run `npm run build` inside frontend/ first.",
+                flush=True,
             )
 
-            if args.no_browser:
-                server_process.wait()
-            else:
-                browser = _find_app_browser()
-                if browser is not None:
-                    local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".litgraph")
-                    profile_dir = Path(local_app_data) / "LitGraph" / "app_profile"
-                    profile_dir.mkdir(parents=True, exist_ok=True)
-                    app_proc = subprocess.Popen(
-                        [
-                            str(browser),
-                            f"--app={app_url}",
-                            "--window-size=1320,840",
-                            f"--user-data-dir={profile_dir}",
-                            "--no-first-run",
-                            "--no-default-browser-check",
-                        ],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        **win_kw,
-                    )
-                    _assign_to_job(job_handle, app_proc)
-                    app_proc.wait()
-                else:
-                    webbrowser.open(app_url)
-                    server_process.wait()
+        app_url = "http://127.0.0.1:8000"
+        server_process = subprocess.Popen(
+            [py, "-m", "uvicorn", "api.server:app", "--host", "127.0.0.1", "--port", "8000"],
+            cwd=str(ROOT),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **win_kw,
+        )
+        _assign_to_job(job_handle, server_process)
+        disable_ecoqos_and_set_normal_priority(handle=int(getattr(server_process, "_handle", 0)) or None)
+        _wait_for_health(f"{app_url}/api/health", timeout=30)
+
+        log_event(
+            "startup.ready",
+            "ok",
+            ui="next",
+            url=app_url,
+            elapsed_ms=round((time.perf_counter() - t_boot) * 1000, 1),
+        )
+
+        if args.no_browser:
+            server_process.wait()
         else:
-            subprocess.run([py, "-m", "streamlit", "run", "ui/app.py"], cwd=str(ROOT), **win_kw)
+            browser = _find_app_browser()
+            if browser is not None:
+                local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".litgraph")
+                profile_dir = Path(local_app_data) / "LitGraph" / "app_profile"
+                profile_dir.mkdir(parents=True, exist_ok=True)
+                app_proc = subprocess.Popen(
+                    [
+                        str(browser),
+                        f"--app={app_url}",
+                        "--window-size=1320,840",
+                        f"--user-data-dir={profile_dir}",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    **win_kw,
+                )
+                _assign_to_job(job_handle, app_proc)
+                app_proc.wait()
+            else:
+                webbrowser.open(app_url)
+                server_process.wait()
     except KeyboardInterrupt:
         pass
     finally:
@@ -320,8 +315,8 @@ def main() -> int:
         _kill_proc_tree(server_process, has_job=has_job)
         if not has_job:
             stop_hybrid_server()
+            stop_scientific_hybrid_worker()
             stop_llm_server()
-        _kill_proc_tree(neo4j_process, has_job=has_job)
         _close_job(job_handle)
     return 0
 

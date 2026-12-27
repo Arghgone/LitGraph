@@ -1,0 +1,1305 @@
+"""Per-workspace embedded SQLite tri-index & graph backend (corpus.db)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from src.config import get_settings
+from src.paths import ensure_dirs
+from src.telemetry import log_event, timed_span
+from src.workspaces import get_workspace_paths
+
+EMBED_DIM = 384
+SCHEMA_VERSION = "1"
+CHUNKER_VERSION = "pc-2"  # Heading-orphan merge + embedded row_groups + Child->Parent
+
+STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "did", "do",
+    "does", "for", "from", "had", "has", "have", "how", "i", "in", "is", "it", "me", "my",
+    "of", "on", "or", "tell", "that", "the", "their", "them", "these", "this", "to", "was",
+    "we", "what", "when", "where", "which", "who", "why", "will", "with", "would", "you",
+}
+TOKEN_RE = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*")
+UNICODE_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+_CORPUS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT OR IGNORE INTO meta VALUES ('schema_version', '1');
+INSERT OR IGNORE INTO meta VALUES ('chunker_version', 'pc-2');
+INSERT OR IGNORE INTO meta VALUES ('embed_model', '');
+INSERT OR IGNORE INTO meta VALUES ('corpus_revision', '0');
+
+CREATE TABLE IF NOT EXISTS documents(
+  id INTEGER PRIMARY KEY,
+  filename TEXT NOT NULL UNIQUE,
+  sha256 TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  authors_json TEXT NOT NULL DEFAULT '[]',
+  year INTEGER,
+  doi TEXT DEFAULT '',
+  arxiv_id TEXT DEFAULT '',
+  parser_mode TEXT DEFAULT 'unknown',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  urls_json TEXT NOT NULL DEFAULT '[]',
+  aliases_json TEXT NOT NULL DEFAULT '[]',
+  indexed_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS documents_sha ON documents(sha256);
+
+CREATE TABLE IF NOT EXISTS doc_tables(
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  page_no INTEGER NOT NULL,
+  caption TEXT NOT NULL DEFAULT '',
+  section TEXT NOT NULL DEFAULT '',
+  markdown TEXT NOT NULL,
+  bbox_json TEXT,
+  needs_hybrid INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS doc_tables_doc_page ON doc_tables(doc_id, page_no);
+
+CREATE TABLE IF NOT EXISTS units(
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  parent_id INTEGER REFERENCES units(id) ON DELETE CASCADE,
+  table_id INTEGER REFERENCES doc_tables(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('parent','child','row_group','figure','links')),
+  ordinal INTEGER NOT NULL,
+  page_no INTEGER NOT NULL,
+  section TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  search_text TEXT NOT NULL,
+  token_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS units_doc ON units(doc_id, ordinal);
+CREATE INDEX IF NOT EXISTS units_doc_kind_page ON units(doc_id, kind, page_no);
+CREATE INDEX IF NOT EXISTS units_parent ON units(parent_id, ordinal);
+CREATE INDEX IF NOT EXISTS units_table ON units(table_id);
+
+CREATE TABLE IF NOT EXISTS unit_boxes(
+  unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  page_no INTEGER NOT NULL,
+  x0 REAL, y0 REAL, x1 REAL, y1 REAL,
+  PRIMARY KEY(unit_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS vectors(
+  unit_id INTEGER PRIMARY KEY REFERENCES units(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  text_sha256 TEXT NOT NULL,
+  vec BLOB NOT NULL CHECK(length(vec) = dim * 4)
+);
+CREATE INDEX IF NOT EXISTS vectors_reuse ON vectors(model, text_sha256);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS units_fts USING fts5(
+  search_text, content='units', content_rowid='id', tokenize='porter unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS units_ai AFTER INSERT ON units WHEN new.kind <> 'parent' BEGIN
+  INSERT INTO units_fts(rowid, search_text) VALUES (new.id, new.search_text);
+END;
+CREATE TRIGGER IF NOT EXISTS units_ad AFTER DELETE ON units WHEN old.kind <> 'parent' BEGIN
+  INSERT INTO units_fts(units_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
+END;
+CREATE TRIGGER IF NOT EXISTS units_no_update BEFORE UPDATE OF search_text, kind ON units BEGIN
+  SELECT RAISE(ABORT, 'units are immutable: delete and reinsert');
+END;
+
+CREATE TABLE IF NOT EXISTS entities(
+  id INTEGER PRIMARY KEY,
+  norm TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  UNIQUE(norm, kind)
+);
+CREATE TABLE IF NOT EXISTS entity_aliases(
+  alias_norm TEXT NOT NULL,
+  entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+  PRIMARY KEY(alias_norm, entity_id)
+);
+CREATE TABLE IF NOT EXISTS mentions(
+  doc_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+  count INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(doc_id, entity_id)
+);
+CREATE TABLE IF NOT EXISTS refs(
+  doc_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  ref_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  surname TEXT,
+  year TEXT,
+  doi TEXT,
+  arxiv_id TEXT,
+  PRIMARY KEY(doc_id, ref_key)
+);
+CREATE INDEX IF NOT EXISTS refs_key ON refs(ref_key);
+CREATE TABLE IF NOT EXISTS doc_links(
+  source_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  target_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  via TEXT NOT NULL,
+  PRIMARY KEY(source_id, target_id)
+);
+"""
+
+_TRIGRAM_SCHEMA_SQL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS units_tri USING fts5(
+  search_text, content='units', content_rowid='id', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS units_tri_ai AFTER INSERT ON units WHEN new.kind <> 'parent' BEGIN
+  INSERT INTO units_tri(rowid, search_text) VALUES (new.id, new.search_text);
+END;
+CREATE TRIGGER IF NOT EXISTS units_tri_ad AFTER DELETE ON units WHEN old.kind <> 'parent' BEGIN
+  INSERT INTO units_tri(units_tri, rowid, search_text) VALUES ('delete', old.id, old.search_text);
+END;
+"""
+
+
+def _tokenize(text: str, *, drop_stopwords: bool = False) -> list[str]:
+    cleaned = UNICODE_ESC_RE.sub(lambda m: chr(int(m.group(1), 16)), text or "")
+    tokens = TOKEN_RE.findall(cleaned.lower())
+    if drop_stopwords:
+        filtered = [t for t in tokens if t not in STOPWORDS and len(t) > 1]
+        if filtered:
+            return filtered
+    return tokens
+
+
+def _wrrf(rank: int, weight: float = 1.0, k: int = 60) -> float:
+    return weight / (k + rank)
+
+
+def _fts_or_query(tokens: list[str], max_terms: int = 32) -> str:
+    seen: list[str] = []
+    for t in tokens:
+        clean = re.sub(r'[^a-z0-9._-]', "", t.lower())
+        if clean and clean not in seen:
+            seen.append(clean)
+        if len(seen) >= max_terms:
+            break
+    if not seen:
+        return ""
+    return " OR ".join(f'"{t}"' for t in seen)
+
+
+def _trigram_or_query(query: str, max_grams: int = 48) -> str:
+    """Build an OR-ed 3-char FTS5 trigram query so typos like 'trainnig' match 'training'."""
+    words = [w for w in re.findall(r"[a-z0-9]{3,}", (query or "").lower()) if w not in STOPWORDS]
+    grams: list[str] = []
+    seen: set[str] = set()
+    for w in words:
+        if len(w) <= 3:
+            if w not in seen:
+                seen.add(w)
+                grams.append(w)
+        else:
+            for i in range(len(w) - 2):
+                g = w[i : i + 3]
+                if g not in seen:
+                    seen.add(g)
+                    grams.append(g)
+                    if len(grams) >= max_grams:
+                        break
+        if len(grams) >= max_grams:
+            break
+    if not grams:
+        return ""
+    return " OR ".join(f'"{g}"' for g in grams)
+
+
+def _open_conn(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=10.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=5000")
+    return conn
+
+
+def _vec_to_blob(vec: list[float] | np.ndarray) -> tuple[bytes, int]:
+    arr = np.asarray(vec, dtype=np.float32).reshape(-1)
+    norm = float(np.linalg.norm(arr))
+    if norm > 0.0:
+        arr = arr / norm
+    return arr.tobytes(), int(arr.shape[0])
+
+
+class SQLiteBackend:
+    """Embedded per-workspace SQLite tri-index (exact NumPy cosine + FTS5 Porter + FTS5 Trigram + Graph)."""
+
+    name = "sqlite"
+
+    def __init__(self, workspace_id: str | None = None):
+        ensure_dirs()
+        self._workspace_id = workspace_id
+        self._lock = threading.RLock()
+        self.db_path = get_workspace_paths(workspace_id)["corpus_db"]
+        self.embed_model: str = get_settings().embed_model
+        self._has_trigram: bool = False
+        self._cached_revision: str = ""
+        self._vec_unit_ids: list[int] = []
+        self._vec_doc_names: list[str] = []
+        self._vec_norm = np.empty((0, EMBED_DIM), dtype=np.float32)
+        self._init_db()
+
+    @contextmanager
+    def _connect(self):
+        conn = _open_conn(self.db_path)
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _init_db(self) -> None:
+        with self._lock:
+            self.db_path = get_workspace_paths(self._workspace_id)["corpus_db"]
+            with self._connect() as conn:
+                conn.executescript(_CORPUS_SCHEMA_SQL)
+                try:
+                    conn.executescript(_TRIGRAM_SCHEMA_SQL)
+                    self._has_trigram = True
+                except sqlite3.OperationalError:
+                    self._has_trigram = False
+                row = conn.execute("SELECT value FROM meta WHERE key = 'embed_model'").fetchone()
+                stored_model = (row["value"] if row else "").strip()
+                if stored_model:
+                    self.embed_model = stored_model
+                else:
+                    self.embed_model = get_settings().embed_model
+            self._cached_revision = ""
+            self._ensure_vec_cache()
+
+    def init_schema(self) -> None:
+        self._init_db()
+
+    def reload(self) -> None:
+        self._init_db()
+
+    def close(self) -> None:
+        return
+
+    def _bump_revision(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            "UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'corpus_revision'"
+        )
+
+    def _ensure_vec_cache(self) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute("SELECT value FROM meta WHERE key = 'corpus_revision'").fetchone()
+                rev = row["value"] if row else "0"
+                if rev == self._cached_revision and self._cached_revision != "":
+                    return
+                rows = conn.execute(
+                    """
+                    SELECT v.unit_id, d.filename, v.vec, v.dim
+                    FROM vectors v
+                    JOIN units u ON u.id = v.unit_id
+                    JOIN documents d ON d.id = u.doc_id
+                    ORDER BY v.unit_id ASC
+                    """
+                ).fetchall()
+                if not rows:
+                    self._vec_unit_ids = []
+                    self._vec_doc_names = []
+                    self._vec_norm = np.empty((0, EMBED_DIM), dtype=np.float32)
+                else:
+                    dim = int(rows[0]["dim"])
+                    self._vec_unit_ids = [int(r["unit_id"]) for r in rows]
+                    self._vec_doc_names = [str(r["filename"]) for r in rows]
+                    mat = np.vstack([np.frombuffer(r["vec"], dtype=np.float32) for r in rows])
+                    norms = np.linalg.norm(mat, axis=1, keepdims=True)
+                    norms[norms == 0.0] = 1.0
+                    self._vec_norm = (mat / norms).astype(np.float32, copy=False)
+                    if mat.shape[1] != dim:
+                        self._vec_norm = self._vec_norm[:, :dim]
+                self._cached_revision = rev
+
+    def indexed_paper_ids(self) -> set[str]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT filename FROM documents").fetchall()
+            return {str(r["filename"]) for r in rows}
+
+    def indexed_paper_shas(self) -> dict[str, str]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT filename, sha256 FROM documents").fetchall()
+            return {str(r["filename"]): str(r["sha256"] or "") for r in rows}
+
+    def get_chunker_version(self) -> str:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'chunker_version'").fetchone()
+            return str(row["value"]) if row else ""
+
+    def set_chunker_version(self, version: str = CHUNKER_VERSION) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT INTO meta(key, value) VALUES ('chunker_version', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (version,),
+                )
+
+    def existing_embeddings_by_hash(self, embed_model: str | None = None) -> dict[str, list[float]]:
+        target_model = embed_model or self.embed_model
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT text_sha256, vec FROM vectors WHERE model = ?",
+                (target_model,),
+            ).fetchall()
+            out: dict[str, list[float]] = {}
+            for r in rows:
+                h = str(r["text_sha256"])
+                if h not in out:
+                    out[h] = np.frombuffer(r["vec"], dtype=np.float32).tolist()
+            return out
+
+    def paper_catalog(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT filename, title, summary_json, aliases_json, urls_json, doi
+                FROM documents
+                ORDER BY filename ASC
+                """
+            ).fetchall()
+            out: list[dict] = []
+            for r in rows:
+                summary = json.loads(r["summary_json"] or "{}")
+                out.append(
+                    {
+                        "paper_id": str(r["filename"]),
+                        "title": str(r["title"] or r["filename"]),
+                        "findings": str(summary.get("findings") or ""),
+                        "aliases": json.loads(r["aliases_json"] or "[]"),
+                        "urls": json.loads(r["urls_json"] or "[]"),
+                        "doi": str(r["doi"] or ""),
+                    }
+                )
+            return out
+
+    def clear_all(self) -> None:
+        with self._lock:
+            with timed_span("sqlite_store.clear_all"):
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM documents")
+                    conn.execute("DELETE FROM entities")
+                    conn.execute("UPDATE meta SET value = '' WHERE key = 'embed_model'")
+                    self._bump_revision(conn)
+                self._cached_revision = ""
+                self._ensure_vec_cache()
+
+    def delete_paper(self, paper_id: str) -> None:
+        with self._lock:
+            with timed_span("sqlite_store.delete_paper", paper_id=paper_id):
+                with self._connect() as conn:
+                    conn.execute("DELETE FROM documents WHERE filename = ?", (paper_id,))
+                    conn.execute(
+                        "DELETE FROM entities WHERE id NOT IN (SELECT DISTINCT entity_id FROM mentions)"
+                    )
+                    self._bump_revision(conn)
+                self._cached_revision = ""
+                self._ensure_vec_cache()
+
+    def _insert_boxes(self, conn: sqlite3.Connection, unit_id: int, page_no: int, raw_boxes: list | None, fallback_box: list | None) -> None:
+        boxes = [b for b in (raw_boxes or []) if isinstance(b, list) and len(b) == 4]
+        if not boxes and isinstance(fallback_box, list) and len(fallback_box) == 4:
+            boxes = [fallback_box]
+        for seq, b in enumerate(boxes):
+            conn.execute(
+                "INSERT INTO unit_boxes(unit_id, seq, page_no, x0, y0, x1, y1) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (unit_id, seq, page_no, float(b[0]), float(b[1]), float(b[2]), float(b[3])),
+            )
+
+    def index_json(self, data: dict, *, save: bool = True) -> None:
+        from src.kg import ARXIV_ID_RE, detect_internal_paper_citations, extract_citations, extract_concepts
+
+        incoming_model = str(data.get("embed_model") or "").strip() or self.embed_model
+        file_name = str(data["file_name"])
+        title = str(data.get("title") or file_name)
+        chunks = data.get("text_chunks") or []
+        tables = [t for t in (data.get("tables") or []) if (t.get("markdown") or "").strip()]
+        figures = [f for f in (data.get("figures") or []) if (f.get("caption") or "").strip()]
+        card = data.get("summary_card") or {}
+        src_sha = str(data.get("source_sha256") or "")
+        m_arx = ARXIV_ID_RE.search(file_name)
+        arxiv_id = m_arx.group(1) if m_arx else ""
+
+        concepts = extract_concepts(data)
+        citations = extract_citations(data)
+
+        with self._lock:
+            with timed_span(
+                "sqlite_store.index_write",
+                file=file_name,
+                chunks=len(chunks),
+                tables=len(tables),
+                figures=len(figures),
+            ):
+                with self._connect() as conn:
+                    # Guard against mixing different embedding models in one corpus
+                    has_vecs = conn.execute("SELECT 1 FROM vectors LIMIT 1").fetchone() is not None
+                    cur_model_row = conn.execute("SELECT value FROM meta WHERE key = 'embed_model'").fetchone()
+                    cur_model = (cur_model_row["value"] if cur_model_row else "").strip()
+                    if has_vecs and cur_model and incoming_model != cur_model:
+                        raise ValueError(
+                            f"Embedding model mismatch: corpus.db uses '{cur_model}', incoming document uses "
+                            f"'{incoming_model}'. Clear corpus or run a full re-index before switching models."
+                        )
+                    conn.execute("UPDATE meta SET value = ? WHERE key = 'embed_model'", (incoming_model,))
+                    self.embed_model = incoming_model
+
+                    # Cascade-delete old version of this document (cleans units, boxes, vectors, FTS, mentions, refs, links)
+                    conn.execute("DELETE FROM documents WHERE filename = ?", (file_name,))
+
+                    cur = conn.execute(
+                        """
+                        INSERT INTO documents(
+                          filename, sha256, title, authors_json, year, doi, arxiv_id,
+                          parser_mode, summary_json, urls_json, aliases_json, indexed_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            file_name,
+                            src_sha,
+                            title,
+                            json.dumps(data.get("authors") or [], ensure_ascii=False),
+                            data.get("year"),
+                            str(data.get("doi") or ""),
+                            arxiv_id,
+                            str(data.get("parser_mode") or "unknown"),
+                            json.dumps(card, ensure_ascii=False),
+                            json.dumps(data.get("urls") or [], ensure_ascii=False),
+                            json.dumps(data.get("aliases") or [], ensure_ascii=False),
+                            time.time(),
+                        ),
+                    )
+                    doc_id = int(cur.lastrowid)
+
+                    # 0. Insert parent windows (kind='parent') so child units can reference parent_id
+                    parent_chunks = data.get("parent_chunks") or []
+                    parent_id_map: dict[int, int] = {}
+                    next_ord = 0
+                    for p in parent_chunks:
+                        p_idx = int(p.get("parent_index", len(parent_id_map)))
+                        pno = int(p.get("page_no") or 1)
+                        sec = str(p.get("section") or "")
+                        ptxt = str(p.get("text") or "")
+                        if not ptxt.strip():
+                            continue
+                        pu_cur = conn.execute(
+                            """
+                            INSERT INTO units(doc_id, parent_id, table_id, kind, ordinal, page_no, section, text, search_text, token_count)
+                            VALUES (?, NULL, NULL, 'parent', ?, ?, ?, ?, ?, ?)
+                            """,
+                            (doc_id, next_ord, pno, sec, ptxt, ptxt, max(1, len(ptxt) // 4)),
+                        )
+                        p_uid = int(pu_cur.lastrowid)
+                        parent_id_map[p_idx] = p_uid
+                        self._insert_boxes(conn, p_uid, pno, p.get("bboxes"), p.get("bbox"))
+                        next_ord += 1
+
+                    # 1. Insert text chunks (kind='child') + boxes + vectors
+                    for i, c in enumerate(chunks):
+                        pno = int(c.get("page_no") or 1)
+                        sec = str(c.get("section") or "")
+                        txt = str(c.get("text") or "")
+                        search_txt = str(c.get("search_text") or (f"{title} | {sec}\n{txt}" if sec else f"{title}\n{txt}"))
+                        tok_est = max(1, len(txt) // 4)
+                        raw_pidx = c.get("parent_index")
+                        db_parent_id = parent_id_map.get(int(raw_pidx)) if raw_pidx is not None else None
+                        u_cur = conn.execute(
+                            """
+                            INSERT INTO units(doc_id, parent_id, table_id, kind, ordinal, page_no, section, text, search_text, token_count)
+                            VALUES (?, ?, NULL, 'child', ?, ?, ?, ?, ?, ?)
+                            """,
+                            (doc_id, db_parent_id, int(c.get("chunk_index", i)), pno, sec, txt, search_txt, tok_est),
+                        )
+                        uid = int(u_cur.lastrowid)
+                        self._insert_boxes(conn, uid, pno, c.get("bboxes"), c.get("bbox"))
+                        emb = c.get("embedding")
+                        if emb is not None:
+                            blob, dim = _vec_to_blob(emb)
+                            txt_sha = hashlib.sha256(search_txt.encode("utf-8")).hexdigest()
+                            conn.execute(
+                                "INSERT INTO vectors(unit_id, model, dim, text_sha256, vec) VALUES (?, ?, ?, ?, ?)",
+                                (uid, incoming_model, dim, txt_sha, blob),
+                            )
+
+                    # 2. Insert tables + searchable row_group units (sliced when table has row_groups)
+                    base_ord = len(chunks)
+                    rg_ord = base_ord
+                    for j, t in enumerate(tables):
+                        pno = int(t.get("page_no") or 1)
+                        cap = str(t.get("caption") or "")
+                        sec = str(t.get("section") or "")
+                        md = str(t.get("markdown") or "")
+                        row_idx = str(t.get("row_index_text") or "")
+                        t_cur = conn.execute(
+                            """
+                            INSERT INTO doc_tables(doc_id, page_no, caption, section, markdown, bbox_json, needs_hybrid)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                doc_id,
+                                pno,
+                                cap,
+                                sec,
+                                md,
+                                json.dumps(t.get("bbox")) if t.get("bbox") else None,
+                                1 if t.get("needs_hybrid") else 0,
+                            ),
+                        )
+                        tid = int(t_cur.lastrowid)
+                        rgs = t.get("row_groups") or []
+                        if rgs:
+                            for rg in rgs:
+                                rg_md = str(rg.get("markdown") or md)
+                                rg_st = str(rg.get("search_text") or " ".join(x for x in (cap, sec, rg_md) if x)).strip()
+                                u_cur = conn.execute(
+                                    """
+                                    INSERT INTO units(doc_id, parent_id, table_id, kind, ordinal, page_no, section, text, search_text, token_count)
+                                    VALUES (?, NULL, ?, 'row_group', ?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (doc_id, tid, rg_ord, pno, sec, rg_md, rg_st, max(1, len(rg_md) // 4)),
+                                )
+                                rg_uid = int(u_cur.lastrowid)
+                                rg_ord += 1
+                                self._insert_boxes(conn, rg_uid, pno, None, rg.get("bbox") or t.get("bbox"))
+                                rg_emb = rg.get("embedding")
+                                if rg_emb is not None:
+                                    blob, dim = _vec_to_blob(rg_emb)
+                                    txt_sha = hashlib.sha256(rg_st.encode("utf-8")).hexdigest()
+                                    conn.execute(
+                                        "INSERT INTO vectors(unit_id, model, dim, text_sha256, vec) VALUES (?, ?, ?, ?, ?)",
+                                        (rg_uid, incoming_model, dim, txt_sha, blob),
+                                    )
+                        else:
+                            t_search = " ".join(x for x in (cap, sec, row_idx or md) if x).strip()
+                            u_cur = conn.execute(
+                                """
+                                INSERT INTO units(doc_id, parent_id, table_id, kind, ordinal, page_no, section, text, search_text, token_count)
+                                VALUES (?, NULL, ?, 'row_group', ?, ?, ?, ?, ?, ?)
+                                """,
+                                (doc_id, tid, rg_ord, pno, sec, md, t_search, max(1, len(md) // 4)),
+                            )
+                            rg_ord += 1
+                            self._insert_boxes(conn, int(u_cur.lastrowid), pno, None, t.get("bbox"))
+
+                    # 3. Insert figures
+                    fig_base_ord = rg_ord
+                    for k, f in enumerate(figures):
+                        pno = int(f.get("page_no") or 1)
+                        cap = str(f.get("caption") or "")
+                        sec = str(f.get("section") or "")
+                        u_cur = conn.execute(
+                            """
+                            INSERT INTO units(doc_id, parent_id, table_id, kind, ordinal, page_no, section, text, search_text, token_count)
+                            VALUES (?, NULL, NULL, 'figure', ?, ?, ?, ?, ?, ?)
+                            """,
+                            (doc_id, fig_base_ord + k, pno, sec, cap, f"{sec} {cap}".strip(), max(1, len(cap) // 4)),
+                        )
+                        self._insert_boxes(conn, int(u_cur.lastrowid), pno, None, f.get("bbox"))
+
+                    # 4. Graph: entities, mentions, refs
+                    for c in concepts:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO entities(norm, kind, name) VALUES (?, ?, ?)",
+                            (c["norm"], c["kind"], c["name"]),
+                        )
+                        eid = int(
+                            conn.execute(
+                                "SELECT id FROM entities WHERE norm = ? AND kind = ?",
+                                (c["norm"], c["kind"]),
+                            ).fetchone()["id"]
+                        )
+                        conn.execute(
+                            "INSERT OR REPLACE INTO mentions(doc_id, entity_id, count) VALUES (?, ?, ?)",
+                            (doc_id, eid, int(c.get("count", 1))),
+                        )
+
+                    for r in citations:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO refs(doc_id, ref_key, label, surname, year, doi, arxiv_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                doc_id,
+                                r["key"],
+                                r["label"],
+                                r.get("surname") or "",
+                                r.get("year") or "",
+                                r.get("doi") or "",
+                                r.get("arxiv_id") or "",
+                            ),
+                        )
+
+                    # 5. Direct internal paper links (outgoing from this doc + forward-link check against existing docs)
+                    doc_rows = conn.execute(
+                        "SELECT id, filename, title, doi FROM documents"
+                    ).fetchall()
+                    id_by_name = {str(r["filename"]): int(r["id"]) for r in doc_rows}
+                    catalog = [
+                        {"paper_id": str(r["filename"]), "title": str(r["title"]), "doi": str(r["doi"] or "")}
+                        for r in doc_rows
+                    ]
+                    for edge in detect_internal_paper_citations(file_name, data, citations, catalog):
+                        tid = id_by_name.get(edge["target_id"])
+                        if tid and tid != doc_id:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO doc_links(source_id, target_id, via) VALUES (?, ?, ?)",
+                                (doc_id, tid, edge["via"]),
+                            )
+
+                    # Clean orphan entities & bump revision
+                    conn.execute(
+                        "DELETE FROM entities WHERE id NOT IN (SELECT DISTINCT entity_id FROM mentions)"
+                    )
+                    self._bump_revision(conn)
+
+            self._cached_revision = ""
+            if save:
+                self._ensure_vec_cache()
+            print(
+                f"Indexed to SQLite corpus.db: {file_name} "
+                f"[{len(chunks)} chunks, {len(tables)} tables, {len(figures)} figures, "
+                f"{len(concepts)} concepts, {len(citations)} cites]",
+                flush=True,
+            )
+
+    def refresh_internal_links(self, ast_dir: Path | None = None) -> int:
+        """Second-pass citation linker so forward edges within a new batch are never missed (#32)."""
+        from src.kg import detect_internal_paper_citations, extract_citations
+
+        cache_dir = ast_dir or get_workspace_paths(self._workspace_id)["docling_cache"]
+        added = 0
+        with self._lock:
+            with self._connect() as conn:
+                doc_rows = conn.execute("SELECT id, filename, title, doi FROM documents").fetchall()
+                if len(doc_rows) < 2:
+                    return 0
+                id_by_name = {str(r["filename"]): int(r["id"]) for r in doc_rows}
+                catalog = [
+                    {"paper_id": str(r["filename"]), "title": str(r["title"]), "doi": str(r["doi"] or "")}
+                    for r in doc_rows
+                ]
+                for r in doc_rows:
+                    fname = str(r["filename"])
+                    src_id = int(r["id"])
+                    ast_path = cache_dir / f"{Path(fname).stem}.json"
+                    if not ast_path.exists():
+                        continue
+                    try:
+                        ast_data = json.loads(ast_path.read_text(encoding="utf-8"))
+                    except Exception:
+                        continue
+                    cites = extract_citations(ast_data)
+                    for edge in detect_internal_paper_citations(fname, ast_data, cites, catalog):
+                        tid = id_by_name.get(edge["target_id"])
+                        if tid and tid != src_id:
+                            cur = conn.execute(
+                                "INSERT OR IGNORE INTO doc_links(source_id, target_id, via) VALUES (?, ?, ?)",
+                                (src_id, tid, edge["via"]),
+                            )
+                            added += cur.rowcount
+        return added
+
+    def retrieve_local(
+        self,
+        query: str,
+        q_emb: list[float],
+        top_k: int = 6,
+        *,
+        paper_ids: set[str] | None = None,
+        lexical_query: str | None = None,
+    ) -> list[dict]:
+        self._ensure_vec_cache()
+        if not self._vec_unit_ids:
+            return []
+
+        t_all = time.perf_counter()
+        pool = max(top_k * 4, 15)
+        q_vec = np.asarray(q_emb, dtype=np.float32)
+        q_norm = float(np.linalg.norm(q_vec)) or 1.0
+        q_unit = q_vec / q_norm
+        q_tokens = _tokenize(lexical_query or query, drop_stopwords=True) or _tokenize(lexical_query or query)
+        fts_q = _fts_or_query(q_tokens)
+        tri_q = _trigram_or_query(lexical_query or query)
+
+        timings: dict[str, Any] = {
+            "backend": "sqlite",
+            "scoped_papers": sorted(paper_ids) if paper_ids else None,
+            "q_tokens": q_tokens[:12],
+        }
+
+        # Map unit_id -> {score, signals, extra_tables}
+        fused_scores: dict[int, float] = {}
+        fused_signals: dict[int, set[str]] = {}
+        fused_tables: dict[int, list[str]] = {}
+        synth_table_units: dict[int, dict[str, Any]] = {}
+
+        def _add_hit(uid: int, signal: str, rank: int, weight: float, extra_table: str | None = None) -> None:
+            fused_scores[uid] = fused_scores.get(uid, 0.0) + _wrrf(rank, weight=weight)
+            fused_signals.setdefault(uid, set()).add(signal)
+            if extra_table:
+                lst = fused_tables.setdefault(uid, [])
+                if extra_table not in lst:
+                    lst.append(extra_table)
+
+        # 1. Exact NumPy cosine search over BLOB vectors
+        t0 = time.perf_counter()
+        if paper_ids:
+            allowed_idxs = [i for i, fn in enumerate(self._vec_doc_names) if fn in paper_ids]
+            if not allowed_idxs:
+                return []
+            sub_scores = self._vec_norm[allowed_idxs] @ q_unit
+            order = np.argsort(sub_scores)[::-1][:pool]
+            top_vec_uids = [self._vec_unit_ids[allowed_idxs[int(i)]] for i in order]
+            top1_cos = float(sub_scores[order[0]]) if len(order) else 0.0
+        else:
+            scores_all = self._vec_norm @ q_unit
+            order = np.argsort(scores_all)[::-1][:pool]
+            top_vec_uids = [self._vec_unit_ids[int(i)] for i in order]
+            top1_cos = float(scores_all[order[0]]) if len(order) else 0.0
+        timings["vector_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        timings["vec_top1_cos"] = round(top1_cos, 4)
+        for rank, uid in enumerate(top_vec_uids, start=1):
+            _add_hit(uid, "semantic", rank, weight=1.0)
+
+        pid_list = sorted(paper_ids) if paper_ids else []
+        pid_clause = f"AND d.filename IN ({','.join('?' for _ in pid_list)})" if pid_list else ""
+
+        with self._connect() as conn:
+            # 2. FTS5 Porter BM25 on child chunks
+            if fts_q:
+                t0 = time.perf_counter()
+                try:
+                    ft_rows = conn.execute(
+                        f"""
+                        SELECT u.id
+                        FROM units_fts f
+                        JOIN units u ON u.id = f.rowid
+                        JOIN documents d ON d.id = u.doc_id
+                        WHERE units_fts MATCH ? AND u.kind IN ('child', 'row_group') {pid_clause}
+                        ORDER BY bm25(units_fts) ASC
+                        LIMIT ?
+                        """,
+                        (fts_q, *pid_list, pool),
+                    ).fetchall()
+                    timings["bm25_hits"] = len(ft_rows)
+                    for rank, r in enumerate(ft_rows, start=1):
+                        _add_hit(int(r["id"]), "keyword", rank, weight=1.15)
+                except sqlite3.OperationalError as exc:
+                    timings["fts_err"] = str(exc)
+                timings["bm25_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
+                # 3. FTS5 Porter BM25 on table row_group units
+                t0 = time.perf_counter()
+                try:
+                    tbl_rows = conn.execute(
+                        f"""
+                        SELECT u.id, u.doc_id, u.page_no, u.section, u.text, d.filename, d.title,
+                               dt.bbox_json
+                        FROM units_fts f
+                        JOIN units u ON u.id = f.rowid
+                        JOIN documents d ON d.id = u.doc_id
+                        LEFT JOIN doc_tables dt ON dt.id = u.table_id
+                        WHERE units_fts MATCH ? AND u.kind = 'row_group' {pid_clause}
+                        ORDER BY bm25(units_fts) ASC
+                        LIMIT ?
+                        """,
+                        (fts_q, *pid_list, max(top_k * 2, 8)),
+                    ).fetchall()
+                    timings["tbl_hits"] = len(tbl_rows)
+                    for rank, r in enumerate(tbl_rows, start=1):
+                        tuid = int(r["id"])
+                        synth_table_units[tuid] = dict(r)
+                        _add_hit(tuid, "table", rank, weight=0.95, extra_table=str(r["text"]))
+                except sqlite3.OperationalError as exc:
+                    timings["tbl_fts_err"] = str(exc)
+                timings["table_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
+            # 4. FTS5 Trigram OR-match for typo/substring recall
+            if self._has_trigram and tri_q:
+                t0 = time.perf_counter()
+                try:
+                    tri_rows = conn.execute(
+                        f"""
+                        SELECT u.id
+                        FROM units_tri t
+                        JOIN units u ON u.id = t.rowid
+                        JOIN documents d ON d.id = u.doc_id
+                        WHERE units_tri MATCH ? AND u.kind IN ('child', 'row_group') {pid_clause}
+                        ORDER BY bm25(units_tri) ASC
+                        LIMIT ?
+                        """,
+                        (tri_q, *pid_list, pool),
+                    ).fetchall()
+                    timings["trigram_hits"] = len(tri_rows)
+                    for rank, r in enumerate(tri_rows, start=1):
+                        _add_hit(int(r["id"]), "char_ngram", rank, weight=0.85)
+                except sqlite3.OperationalError as exc:
+                    timings["tri_err"] = str(exc)
+                timings["trigram_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
+            top_uids = [uid for uid, _ in sorted(fused_scores.items(), key=lambda kv: kv[1], reverse=True)[:top_k]]
+            if not top_uids:
+                return []
+
+            # 5. Hydrate winners + 1-hop expansion (prev/next ordinal, page tables, page figures, tight boxes)
+            t0 = time.perf_counter()
+            results: list[dict] = []
+            for uid in top_uids:
+                sigs = set(fused_signals.get(uid) or set())
+                tables_list = list(fused_tables.get(uid) or [])
+                if uid in synth_table_units:
+                    sr = synth_table_units[uid]
+                    bbox = json.loads(sr["bbox_json"]) if sr.get("bbox_json") else []
+                    results.append(
+                        {
+                            "cid": f"table::{sr['filename']}_u{uid}",
+                            "chunk_index": None,
+                            "text": f"[Table in section '{sr.get('section') or 'General'}']",
+                            "prev_text": "",
+                            "next_text": "",
+                            "page_no": int(sr["page_no"]),
+                            "bbox": bbox,
+                            "bboxes": [bbox] if bbox else [],
+                            "section": str(sr.get("section") or ""),
+                            "paper_id": str(sr["filename"]),
+                            "paper_title": str(sr["title"] or sr["filename"]),
+                            "table_markdown": "\n\n".join(tables_list[:2]) if tables_list else None,
+                            "figure_captions": [],
+                            "signals": sorted(sigs),
+                            "score": round(float(fused_scores[uid]), 6),
+                        }
+                    )
+                    continue
+
+                u_row = conn.execute(
+                    """
+                    SELECT u.id, u.doc_id, u.parent_id, u.table_id, u.kind, u.ordinal, u.page_no, u.section, u.text,
+                           d.filename, d.title, dt.caption AS table_caption
+                    FROM units u
+                    JOIN documents d ON d.id = u.doc_id
+                    LEFT JOIN doc_tables dt ON dt.id = u.table_id
+                    WHERE u.id = ?
+                    """,
+                    (uid,),
+                ).fetchone()
+                if u_row is None:
+                    continue
+
+                if str(u_row["kind"]) == "row_group":
+                    box_rows = conn.execute(
+                        "SELECT x0, y0, x1, y1 FROM unit_boxes WHERE unit_id = ? ORDER BY seq ASC",
+                        (uid,),
+                    ).fetchall()
+                    bboxes = [[float(b["x0"]), float(b["y0"]), float(b["x1"]), float(b["y1"])] for b in box_rows]
+                    union_box = bboxes[0] if bboxes else []
+                    cap = str(u_row["table_caption"] or "").strip()
+                    md_body = str(u_row["text"] or "")
+                    sigs.add("table")
+                    results.append(
+                        {
+                            "cid": f"{u_row['filename']}_rg{uid}",
+                            "unit_id": uid,
+                            "chunk_index": None,
+                            "text": f"{cap}\n{md_body}".strip() if cap and cap not in md_body else md_body,
+                            "parent_text": "",
+                            "prev_text": "",
+                            "next_text": "",
+                            "page_no": int(u_row["page_no"]),
+                            "bbox": union_box,
+                            "bboxes": bboxes,
+                            "section": str(u_row["section"] or ""),
+                            "paper_id": str(u_row["filename"]),
+                            "paper_title": str(u_row["title"] or u_row["filename"]),
+                            "table_markdown": md_body,
+                            "figure_captions": [],
+                            "signals": sorted(sigs),
+                            "score": round(float(fused_scores[uid]), 6),
+                        }
+                    )
+                    continue
+
+                doc_id = int(u_row["doc_id"])
+                ord_i = int(u_row["ordinal"])
+                pno = int(u_row["page_no"])
+                parent_text = ""
+                if u_row["parent_id"] is not None:
+                    pr = conn.execute(
+                        "SELECT text FROM units WHERE id = ? LIMIT 1",
+                        (int(u_row["parent_id"]),),
+                    ).fetchone()
+                    if pr is not None:
+                        parent_text = str(pr["text"] or "")
+
+                prev_row = conn.execute(
+                    "SELECT text FROM units WHERE doc_id = ? AND kind = 'child' AND ordinal = ? LIMIT 1",
+                    (doc_id, ord_i - 1),
+                ).fetchone()
+                next_row = conn.execute(
+                    "SELECT text FROM units WHERE doc_id = ? AND kind = 'child' AND ordinal = ? LIMIT 1",
+                    (doc_id, ord_i + 1),
+                ).fetchone()
+                prev_text = str(prev_row["text"]) if prev_row else ""
+                next_text = str(next_row["text"]) if next_row else ""
+                if not parent_text:
+                    parent_text = "\n\n".join(x for x in (prev_text, str(u_row["text"]), next_text) if x)
+                else:
+                    sigs.add("parent_window")
+                if prev_text:
+                    sigs.add("graph_prev")
+                if next_text:
+                    sigs.add("graph_next")
+
+                has_vec_rg = conn.execute(
+                    """
+                    SELECT 1 FROM units u
+                    JOIN vectors v ON v.unit_id = u.id
+                    WHERE u.doc_id = ? AND u.page_no = ? AND u.kind = 'row_group'
+                    LIMIT 1
+                    """,
+                    (doc_id, pno),
+                ).fetchone() is not None
+                if not has_vec_rg:
+                    pg_tbls = conn.execute(
+                        "SELECT markdown FROM doc_tables WHERE doc_id = ? AND page_no = ? ORDER BY id ASC LIMIT 2",
+                        (doc_id, pno),
+                    ).fetchall()
+                    for tr in pg_tbls:
+                        md = str(tr["markdown"])
+                        if md and md not in tables_list:
+                            tables_list.append(md)
+                            sigs.add("graph_table")
+
+                pg_figs = conn.execute(
+                    "SELECT text FROM units WHERE doc_id = ? AND kind = 'figure' AND page_no = ? ORDER BY ordinal ASC LIMIT 3",
+                    (doc_id, pno),
+                ).fetchall()
+                figs_list = [str(fr["text"]) for fr in pg_figs if fr["text"]]
+                if figs_list:
+                    sigs.add("graph_figure")
+
+                box_rows = conn.execute(
+                    "SELECT x0, y0, x1, y1 FROM unit_boxes WHERE unit_id = ? ORDER BY seq ASC",
+                    (uid,),
+                ).fetchall()
+                bboxes = [[float(b["x0"]), float(b["y0"]), float(b["x1"]), float(b["y1"])] for b in box_rows]
+                if len(bboxes) > 1:
+                    union_box = [
+                        min(b[0] for b in bboxes),
+                        min(b[1] for b in bboxes),
+                        max(b[2] for b in bboxes),
+                        max(b[3] for b in bboxes),
+                    ]
+                elif bboxes:
+                    union_box = bboxes[0]
+                else:
+                    union_box = []
+
+                results.append(
+                    {
+                        "cid": f"{u_row['filename']}_c{ord_i}",
+                        "unit_id": uid,
+                        "chunk_index": ord_i,
+                        "text": str(u_row["text"]),
+                        "parent_text": parent_text,
+                        "prev_text": prev_text,
+                        "next_text": next_text,
+                        "page_no": pno,
+                        "bbox": union_box,
+                        "bboxes": bboxes,
+                        "section": str(u_row["section"] or ""),
+                        "paper_id": str(u_row["filename"]),
+                        "paper_title": str(u_row["title"] or u_row["filename"]),
+                        "table_markdown": "\n\n".join(tables_list[:2]) if tables_list else None,
+                        "figure_captions": figs_list[:3],
+                        "signals": sorted(sigs),
+                        "score": round(float(fused_scores[uid]), 6),
+                    }
+                )
+            timings["expand_1hop_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
+        timings["elapsed_ms"] = round((time.perf_counter() - t_all) * 1000, 1)
+        log_event("retrieve.backend", "ok", **timings)
+        return results
+
+    def get_page_one_chunks(self, paper_ids: list[str]) -> list[dict]:
+        """Return the first child chunk (page_no=1, lowest ordinal) per requested paper as abstract anchors."""
+        if not paper_ids:
+            return []
+        out: list[dict] = []
+        with self._connect() as conn:
+            for pid in paper_ids:
+                row = conn.execute(
+                    """
+                    SELECT u.id, u.doc_id, u.ordinal, u.page_no, u.section, u.text,
+                           d.filename, d.title
+                    FROM units u
+                    JOIN documents d ON d.id = u.doc_id
+                    WHERE d.filename = ? AND u.kind = 'child' AND u.page_no = 1
+                    ORDER BY u.ordinal ASC
+                    LIMIT 1
+                    """,
+                    (pid,),
+                ).fetchone()
+                if row is None:
+                    continue
+                uid = int(row["id"])
+                box_rows = conn.execute(
+                    "SELECT x0, y0, x1, y1 FROM unit_boxes WHERE unit_id = ? ORDER BY seq ASC",
+                    (uid,),
+                ).fetchall()
+                bboxes = [[float(b["x0"]), float(b["y0"]), float(b["x1"]), float(b["y1"])] for b in box_rows]
+                union_box = (
+                    [
+                        min(b[0] for b in bboxes),
+                        min(b[1] for b in bboxes),
+                        max(b[2] for b in bboxes),
+                        max(b[3] for b in bboxes),
+                    ]
+                    if len(bboxes) > 1
+                    else (bboxes[0] if bboxes else [])
+                )
+                out.append(
+                    {
+                        "cid": f"{row['filename']}_c{row['ordinal']}",
+                        "unit_id": uid,
+                        "chunk_index": int(row["ordinal"]),
+                        "text": str(row["text"]),
+                        "parent_text": "",
+                        "prev_text": "",
+                        "next_text": "",
+                        "page_no": 1,
+                        "bbox": union_box,
+                        "bboxes": bboxes,
+                        "section": str(row["section"] or ""),
+                        "paper_id": str(row["filename"]),
+                        "paper_title": str(row["title"] or row["filename"]),
+                        "table_markdown": None,
+                        "figure_captions": [],
+                        "signals": ["abstract_anchor"],
+                        "score": 0.5,
+                    }
+                )
+        return out
+
+    def retrieve_global(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT filename, title, summary_json FROM documents ORDER BY filename ASC"
+            ).fetchall()
+        out = []
+        for r in rows:
+            s = json.loads(r["summary_json"] or "{}")
+            out.append(
+                {
+                    "paper_id": str(r["filename"]),
+                    "title": str(r["title"] or r["filename"]),
+                    "methodology": s.get("methodology") or "",
+                    "benchmarks": s.get("benchmarks") or "",
+                    "key_findings": s.get("key_findings") or "",
+                    "findings": s.get("findings") or "",
+                }
+            )
+        log_event("retrieve.global_sqlite", "ok", papers=len(out))
+        return out
+
+    def graph_snapshot(self, *, min_shared: int = 2) -> dict:
+        with self._connect() as conn:
+            c_rows = conn.execute(
+                """
+                SELECT e.name, e.kind, d.filename
+                FROM mentions m
+                JOIN entities e ON e.id = m.entity_id
+                JOIN documents d ON d.id = m.doc_id
+                """
+            ).fetchall()
+            r_rows = conn.execute(
+                """
+                SELECT r.ref_key, r.label, d.filename
+                FROM refs r
+                JOIN documents d ON d.id = r.doc_id
+                """
+            ).fetchall()
+            l_rows = conn.execute(
+                """
+                SELECT ds.filename AS source, dt.filename AS target, l.via
+                FROM doc_links l
+                JOIN documents ds ON ds.id = l.source_id
+                JOIN documents dt ON dt.id = l.target_id
+                ORDER BY ds.filename ASC, dt.filename ASC
+                """
+            ).fetchall()
+
+        c_map: dict[tuple[str, str], tuple[str, set[str]]] = {}
+        for r in c_rows:
+            key = (str(r["name"]).lower(), str(r["kind"]))
+            entry = c_map.get(key)
+            if entry is None:
+                c_map[key] = (str(r["name"]), {str(r["filename"])})
+            else:
+                entry[1].add(str(r["filename"]))
+        shared_concepts = [
+            {"name": name, "kind": kind, "papers": sorted(pids)}
+            for (_nm, kind), (name, pids) in c_map.items()
+            if len(pids) >= min_shared
+        ]
+        shared_concepts.sort(key=lambda x: (-len(x["papers"]), x["kind"], x["name"]))
+
+        r_map: dict[str, tuple[str, set[str]]] = {}
+        for r in r_rows:
+            rk = str(r["ref_key"])
+            entry = r_map.get(rk)
+            if entry is None:
+                r_map[rk] = (str(r["label"]), {str(r["filename"])})
+            else:
+                entry[1].add(str(r["filename"]))
+        shared_citations = [
+            {"key": k, "label": lbl, "papers": sorted(pids)}
+            for k, (lbl, pids) in r_map.items()
+            if len(pids) >= min_shared
+        ]
+        shared_citations.sort(key=lambda x: (-len(x["papers"]), x["label"]))
+
+        direct_citations = [
+            {"source": str(r["source"]), "target": str(r["target"]), "via": str(r["via"] or "")}
+            for r in l_rows
+        ]
+        outgoing: dict[str, list[dict]] = {}
+        incoming: dict[str, list[dict]] = {}
+        for edge in direct_citations:
+            outgoing.setdefault(edge["source"], []).append({"target": edge["target"], "via": edge["via"]})
+            incoming.setdefault(edge["target"], []).append({"source": edge["source"], "via": edge["via"]})
+        shared_refs: dict[str, list[str]] = {}
+        for ref in shared_citations[:60]:
+            lbl = ref["label"] or ref["key"]
+            for pid in ref["papers"]:
+                shared_refs.setdefault(pid, []).append(lbl)
+        return {
+            "shared_concepts": shared_concepts[:60],
+            "shared_citations": shared_citations[:60],
+            "direct_citations": direct_citations,
+            "outgoing_citations": outgoing,
+            "incoming_citations": incoming,
+            "shared_references": shared_refs,
+        }
+
+    def query_cross_paper_graph(self, query_terms: list[str], *, paper_ids: set[str] | None = None) -> dict:
+        pid_set = set(paper_ids) if paper_ids else None
+        terms = [t.lower() for t in query_terms if len(t) >= 2]
+        snap = self.graph_snapshot(min_shared=2)
+        paper_hits: dict[str, int] = {}
+
+        if terms:
+            term_set = set(terms)
+            with self._connect() as conn:
+                c_rows = conn.execute(
+                    """
+                    SELECT e.norm, e.kind, e.name, d.filename
+                    FROM mentions m
+                    JOIN entities e ON e.id = m.entity_id
+                    JOIN documents d ON d.id = m.doc_id
+                    """
+                ).fetchall()
+                r_rows = conn.execute(
+                    """
+                    SELECT r.ref_key, r.label, r.surname, r.year, d.filename
+                    FROM refs r
+                    JOIN documents d ON d.id = r.doc_id
+                    """
+                ).fetchall()
+
+            c_map: dict[tuple[str, str], tuple[str, set[str]]] = {}
+            for r in c_rows:
+                fn = str(r["filename"])
+                if pid_set and fn not in pid_set:
+                    continue
+                norm = str(r["norm"])
+                if any(t == norm or (len(t) >= 4 and (t in norm or norm in t)) for t in terms):
+                    key = (norm, str(r["kind"]))
+                    entry = c_map.get(key)
+                    if entry is None:
+                        c_map[key] = (str(r["name"]), {fn})
+                    else:
+                        entry[1].add(fn)
+            shared_concepts = sorted(
+                [{"name": n, "kind": k, "papers": sorted(ps)} for (_nm, k), (n, ps) in c_map.items()],
+                key=lambda x: (-len(x["papers"]), x["name"]),
+            )[:25]
+
+            r_map: dict[str, tuple[str, str, str, set[str]]] = {}
+            for r in r_rows:
+                fn = str(r["filename"])
+                if pid_set and fn not in pid_set:
+                    continue
+                sn = str(r["surname"] or "").lower()
+                yr = str(r["year"] or "")
+                if sn in term_set or yr in term_set:
+                    rk = str(r["ref_key"])
+                    entry = r_map.get(rk)
+                    if entry is None:
+                        r_map[rk] = (str(r["label"]), sn, yr, {fn})
+                    else:
+                        entry[3].add(fn)
+            exact = [
+                {"key": k, "label": lb, "papers": sorted(ps)}
+                for k, (lb, sn, yr, ps) in r_map.items()
+                if sn in term_set and yr in term_set
+            ]
+            raw = [{"key": k, "label": lb, "papers": sorted(ps)} for k, (lb, _, _, ps) in r_map.items()]
+            shared_citations = sorted(exact if exact else raw, key=lambda x: (-len(x["papers"]), x["label"]))[:25]
+        else:
+            shared_concepts = [
+                c for c in snap["shared_concepts"]
+                if not pid_set or len(set(c["papers"]) & pid_set) >= 2
+            ]
+            shared_citations = [
+                r for r in snap["shared_citations"]
+                if not pid_set or len(set(r["papers"]) & pid_set) >= 2
+            ]
+
+        direct_citations = [
+            d for d in snap["direct_citations"]
+            if not pid_set or (d["source"] in pid_set or d["target"] in pid_set)
+        ]
+        for c in shared_concepts:
+            for pid in c["papers"]:
+                paper_hits[pid] = paper_hits.get(pid, 0) + 1
+        for r in shared_citations:
+            for pid in r["papers"]:
+                paper_hits[pid] = paper_hits.get(pid, 0) + 2
+        if not terms or (not shared_concepts and not shared_citations):
+            for d in direct_citations:
+                paper_hits[d["source"]] = paper_hits.get(d["source"], 0) + 2
+                paper_hits[d["target"]] = paper_hits.get(d["target"], 0) + 2
+        else:
+            direct_citations = [
+                d for d in direct_citations
+                if d["source"] in paper_hits and d["target"] in paper_hits
+            ]
+
+        matched_papers = [pid for pid, _ in sorted(paper_hits.items(), key=lambda x: (-x[1], x[0]))]
+        return {
+            "shared_concepts": shared_concepts,
+            "shared_citations": shared_citations,
+            "direct_citations": direct_citations,
+            "matched_papers": matched_papers,
+        }

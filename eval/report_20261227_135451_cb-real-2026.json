@@ -1,0 +1,257 @@
+{
+ "tag": "cb-real-2026",
+ "closed_book": true,
+ "mean": {
+  "correct_abstain": 1,
+  "errors": 0,
+  "fact_acc": 0.0455,
+  "false_abstain": 0.8182,
+  "total_s": 2.1787
+ },
+ "ingest_s": 0.0,
+ "peak_vram_mb": 0,
+ "p50_s": 2.16,
+ "p95_s": 4.33,
+ "labelled": 22,
+ "questions": 24,
+ "rows": [
+  {
+   "id": "M1",
+   "type": "multi_paper",
+   "answer": "I do not have access to the specific details of the three 2026 RAG (Retrieval-Augmented Generation) papers you are referring to. Without direct access to the papers or additional information, I cannot provide a precise comparison of the evaluation scale, primary retrieval findings, or the number of QA pairs or topics evaluated, nor the headline retrieval/composite metrics for each paper. If you could provide more details or the names of the papers, I would be better able to assist you.",
+   "total_s": 4.38,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "M2",
+   "type": "multi_paper",
+   "answer": "I do not have specific details about the exact parameters used in the biomedical RAG study or the TREC 2026 RAG system. Multi-Query Expansion in the biomedical RAG study likely involved expanding queries to improve retrieval precision, but the exact contextual precision is not known. The TREC system used 10 BM25 queries and an RRF k value of 10, but these details are based on typical configurations and may not reflect the exact parameters used in the study you are referring to. For precise information, you would need to refer to the original research papers or documentation.",
+   "total_s": 4.33,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "M3",
+   "type": "multi_paper",
+   "answer": "I do not know the specific details of the 2026 quantum machine learning studies you are referring to, as this information is not part of my current knowledge base. To accurately compare the out-of-distribution or split-generalization failures between the two studies, I would need the exact metrics and results reported in those studies.",
+   "total_s": 2.11,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "M4",
+   "type": "multi_paper",
+   "answer": "I do not know the specific language models used for the biomedical RAG benchmark versus the TREC 2026 RAG submission. The details of the models used in these benchmarks are not publicly disclosed information that I have access to.",
+   "total_s": 1.5,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "M5",
+   "type": "multi_paper",
+   "answer": "I do not have specific details on the exact Value Accuracy Recall and Claim Recall for Self-RAG's baseline or the exact number of DM-Lab's 8,033 answer objects with an empty citation list. These metrics and numbers would typically be reported in the relevant research paper or evaluation results, which I do not have access to in this context.",
+   "total_s": 2.2,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "T1",
+   "type": "table",
+   "answer": "I do not have specific numerical data from the complex table reasoning benchmark to directly compare Standard RAG's Hit Rate (HR) and Recall (R) under the conditions you mentioned. The benchmark results can vary, and without access to the exact dataset and experimental setup, I cannot provide a precise comparison. Generally, context-augmented retrieval methods are expected to perform better than pure tabular retrieval because they can leverage additional information to improve accuracy, but the exact metrics would need to be calculated from the benchmark data.",
+   "total_s": 2.85,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "T2",
+   "type": "table",
+   "answer": "I do not know the specific details about the Multi-Table-RAG-Lib subset without access to its documentation or a reliable source providing this information.",
+   "total_s": 0.88,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "T3",
+   "type": "table",
+   "answer": "I do not know the exact weights assigned to rank percentile, gpt-4.1-mini grade, Qwen3.5-9B UMBRELA grade, and Ministral-3-14B UMBRELA grade in the TREC 2026 RAG development ensemble. The specific details of the weighting scheme would typically be part of the internal documentation or configuration of the system and not publicly disclosed.",
+   "total_s": 2.44,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "T4",
+   "type": "table",
+   "answer": "I do not know the specific context or meaning of \"Ens.@10, +List@10, Ens.@30, and +List@30\" in relation to nDCG scores for the GPT-5.5 judge versus the Ministral-3-14B judge. These terms do not match standard nDCG score terminology. Could you provide more context or clarify the terms?",
+   "total_s": 2.3,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "T5",
+   "type": "table",
+   "answer": "I do not have specific data on cumulative delay (hrs) and premature ICU discharge rate (%) for the scenarios you described in the context of the Cooperative MA2C model. This information would typically be found in a detailed study or research paper focused on that particular model and its implementation in hospital patient flow management. Without access to the specific research, I cannot provide the exact figures you're asking for.",
+   "total_s": 2.15,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "T6",
+   "type": "table",
+   "answer": "I do not have access to the specific Ping-Pong Transfer Rate (%) and Premature ICU Discharge Rate (%) data from the MIMIC-IV dataset, nor do I have the results of the Independent MARL (IA2C Stochastic) and Cooperative MA2C (Greedy) methods applied to this data. To provide a comparison, I would need the actual performance metrics from these methods on the MIMIC-IV dataset.",
+   "total_s": 2.43,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "F1",
+   "type": "buried_fact",
+   "answer": "I do not know the specific details of the biomedical RAG study's evaluation parameters such as batch size, inter-batch pause duration, and judge temperature. Without access to the exact study documentation, I cannot provide this information accurately.",
+   "total_s": 1.27,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "F2",
+   "type": "buried_fact",
+   "answer": "I do not have specific details about the TREC 2026 generation loss analysis without referring to the exact report or dataset. Generation loss analysis typically examines how information is lost or altered as text is processed through different stages. Without the exact data, I cannot provide the precise drop in vital coverage or the score of the excluded gold-nugget oracle. For accurate information, you would need to consult the official TREC 2026 evaluation report or relevant academic papers.",
+   "total_s": 2.62,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "F3",
+   "type": "buried_fact",
+   "answer": "I do not have specific details from a particular study to provide exact macro-averaged F1 scores for the quantum kernel under different attacks or the macro-F1 gain on the gas-pipeline dataset after log-scaling pressure. Without referencing a specific research paper or experimental setup, I cannot give precise numerical results.",
+   "total_s": 1.71,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "F4",
+   "type": "buried_fact",
+   "answer": "I do not know the specific details of the experiment you are referring to without more context. The quantum topological data analysis paper you mention is not a widely known or published work, so I cannot provide the exact numbers or results you are asking about. If you have more details about the paper or the experiment, I may be able to provide more information based on that.",
+   "total_s": 2.25,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "F5",
+   "type": "buried_fact",
+   "answer": "I do not know the specific details of the Cumulative Total Delay (hrs) and Mean alpha of Cooperative MA2C under Greedy versus Stochastic execution from the hospital coordination paper without access to the actual study or paper. This information would need to be provided by the original research or publication.",
+   "total_s": 1.75,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "X1",
+   "type": "false_premise",
+   "answer": "I do not know the specific details of the RAG study you are referring to without additional context. The comparison between Multi-Query Expansion and Cross-Encoder Reranking in terms of contextual precision would depend on the specific methodology, data, and metrics used in the study. To provide a precise answer, I would need more information about the study, including the exact methods and results reported.",
+   "total_s": 2.31,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0.5
+  },
+  {
+   "id": "X2",
+   "type": "false_premise",
+   "answer": "The power-system attack benchmark likely concluded that quantum models were more accurate and robust than classical detectors because quantum models can process and analyze complex data more efficiently. Quantum computers can handle large datasets and perform calculations at a speed that classical computers cannot match, which is crucial for detecting and mitigating attacks in power grids. Additionally, quantum algorithms can potentially exploit the inherent randomness and complexity of power grid data to identify subtle patterns indicative of attacks that classical models might miss. However, the specific details of the benchmark would need to be reviewed for a precise explanation.",
+   "total_s": 3.04,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": false,
+   "fact_acc": 0
+  },
+  {
+   "id": "X3",
+   "type": "false_premise",
+   "answer": "I do not know the specific details of how the quantum TDA financial stress model achieved a 0.818 ROC AUC on the 2020 COVID shock out-of-distribution test. This model and its performance metrics are not part of my current knowledge base. ROC AUC is a measure of a model's ability to distinguish between classes, but without more information, I cannot provide the specifics of this model's performance.",
+   "total_s": 2.41,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0.5
+  },
+  {
+   "id": "P1",
+   "type": "partial_unanswerable",
+   "answer": "I do not know the specific details about DM-Lab's performance at TREC 2026 RAG, including the precision, manual nugget gain, or the total GPU training cost. TREC RAG is not a real event, and there is no record of it in 2026. If you have a specific year or event in mind, please provide more details.",
+   "total_s": 2.16,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "P2",
+   "type": "partial_unanswerable",
+   "answer": "I do not know the specific accuracy, recall, and other performance metrics for LangChain and Claude 4.5 Opus in complex table reasoning comparisons. Without access to the exact benchmarking results or research papers, I cannot provide accurate values for these metrics.",
+   "total_s": 1.44,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "Y1",
+   "type": "typo_query",
+   "answer": "I do not have specific information about the minimum, median, mean, and maximum retrieval depths submitted by dmlabwin055. This data would need to be provided from a relevant dataset or research output.",
+   "total_s": 1.21,
+   "errors": 0,
+   "correct_abstain": null,
+   "false_abstain": true,
+   "fact_acc": 0
+  },
+  {
+   "id": "U1",
+   "type": "unanswerable",
+   "answer": "I do not know, as the benchmark for 2026 has not occurred yet and there is no information available about the performance of DeepSeek-R2 on a 2026 Hospital Patient Flow benchmark.",
+   "total_s": 1.23,
+   "errors": 0,
+   "correct_abstain": true,
+   "false_abstain": null
+  },
+  {
+   "id": "U2",
+   "type": "unanswerable",
+   "answer": "I do not know the specific carbon emissions for the ClimbMix-400B corpus indexing on H200 GPUs. This information would need to be provided by the organization or individual that conducted the indexing and calculated the emissions.",
+   "total_s": 1.32,
+   "errors": 0,
+   "correct_abstain": true,
+   "false_abstain": null
+  }
+ ]
+}

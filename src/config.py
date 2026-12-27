@@ -217,13 +217,6 @@ class Settings:
     table_budget_ratio: float = 0.35
     embed_model: str = "BAAI/bge-small-en-v1.5"
 
-    # Neo4j (optional; LocalBackend used by default when use_neo4j=False)
-    use_neo4j: bool = False
-    neo4j_uri: str = ""
-    neo4j_user: str = ""
-    neo4j_password: str = ""
-    neo4j_bin: Path | None = None
-
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
@@ -244,17 +237,6 @@ def get_settings() -> Settings:
 
     model_path = _discover_gguf(profile)
     default_model_name = model_path.stem if model_path else "local-model"
-
-    neo4j_bin_env = os.getenv("NEO4J_BAT", "").strip()
-    neo4j_bin: Path | None = None
-    if neo4j_bin_env:
-        p = Path(neo4j_bin_env)
-        if p.exists():
-            neo4j_bin = p
-    else:
-        found_neo4j = shutil.which("neo4j.bat") or shutil.which("neo4j")
-        if found_neo4j:
-            neo4j_bin = Path(found_neo4j)
 
     default_parser_mode = str(preset["parser_mode"])
     parser_mode = os.getenv("PARSER_MODE", default_parser_mode).strip().lower()
@@ -302,11 +284,6 @@ def get_settings() -> Settings:
         recommended_model_hint=str(preset["recommended_model_hint"]),
         table_budget_ratio=float(preset["table_budget_ratio"]),
         embed_model=embed_model,
-        use_neo4j=_parse_bool(os.getenv("USE_NEO4J"), default=False),
-        neo4j_uri=os.getenv("NEO4J_URI", "").strip(),
-        neo4j_user=os.getenv("NEO4J_USER", "").strip(),
-        neo4j_password=os.getenv("NEO4J_PASSWORD", "").strip(),
-        neo4j_bin=neo4j_bin,
     )
 
 
@@ -320,4 +297,3 @@ if __name__ == "__main__":
     print(f"GGUF Model      : {s.llm_model_path}")
     print(f"LLM Flags       : ngl={s.llm_n_gpu_layers}, ctx={s.llm_ctx_size}, threads={s.llm_threads}, fa={s.llm_flash_attn}")
     print(f"Retrieval Budget: top_k={s.top_k}, max_context_chars={s.max_context_chars}, embed_bs={s.embed_batch_size}, tbl_ratio={s.table_budget_ratio}")
-    print(f"Neo4j URI       : {s.neo4j_uri or '(local offline graph store)'}")

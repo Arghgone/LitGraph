@@ -891,7 +891,11 @@ export default function LitgraphWorkbench() {
               streamMode = String(meta.mode || "").toUpperCase();
               streamedRecords = meta.records ?? [];
               setMessages((prev) =>
-                prev.map((m) => (m.id === asstId ? { ...m, records: meta.records } : m))
+                prev.map((m) =>
+                  m.id === asstId
+                    ? { ...m, records: meta.records, evidence_map: meta.evidence_map }
+                    : m
+                )
               );
             },
             onToken: (tok) => {
@@ -901,10 +905,19 @@ export default function LitgraphWorkbench() {
               );
             },
             onDone: (done) => {
+              if (done.validated_text) {
+                streamedAnswer = done.validated_text;
+              }
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === asstId
-                    ? { ...m, isStreaming: false, elapsedMs: done.elapsed_ms }
+                    ? {
+                        ...m,
+                        content: done.validated_text ?? m.content,
+                        citation_warnings: done.citation_warnings,
+                        isStreaming: false,
+                        elapsedMs: done.elapsed_ms,
+                      }
                     : m
                 )
               );
