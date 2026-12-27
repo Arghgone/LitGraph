@@ -182,6 +182,7 @@ export default function LitgraphWorkbench() {
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [deepScientific, setDeepScientific] = useState(false);
   const [forceParse, setForceParse] = useState(false);
+  const [forceOcr, setForceOcr] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
@@ -228,7 +229,6 @@ export default function LitgraphWorkbench() {
   const [menuRenameDraft, setMenuRenameDraft] = useState("");
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [rightPinned, setRightPinned] = useState(false);
-  const [rightHoverOpen, setRightHoverOpen] = useState(false);
   const [rightTab, setRightTab] = useState<"pdf" | "graph">("pdf");
   const [pdfOpen, setPdfOpen] = useState(false);
   const [pdfExpanded, setPdfExpanded] = useState(false);
@@ -547,7 +547,6 @@ export default function LitgraphWorkbench() {
     setPdfOpen(false);
     setPdfExpanded(false);
     setRightPinned(false);
-    setRightHoverOpen(false);
     setDraftQuote(null);
   }, [activeWorkspace]);
 
@@ -620,9 +619,9 @@ export default function LitgraphWorkbench() {
     [activeThreadId]
   );
 
-  // Adaptive status heartbeat: 400ms fast polling during ingest/wake, 4500ms idle
+  // Adaptive status heartbeat: 400ms only during active wake or ingest, 5000ms when idle
   useEffect(() => {
-    const fast = balloonStageActive || ingestTelemetry.active || !status?.llm_online;
+    const fast = wakingLlm || ingestTelemetry.active;
     const iv = setInterval(() => {
       getStatus()
         .then((st) => {
@@ -630,9 +629,9 @@ export default function LitgraphWorkbench() {
           setStatusLoaded(true);
         })
         .catch(() => {});
-    }, fast ? 400 : 4500);
+    }, fast ? 400 : 5000);
     return () => clearInterval(iv);
-  }, [balloonStageActive, ingestTelemetry.active, status?.llm_online]);
+  }, [wakingLlm, ingestTelemetry.active]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -662,10 +661,17 @@ export default function LitgraphWorkbench() {
   const runIngest = useCallback(
     async (
       files: File[],
-      opts: { force: boolean; deepScientific: boolean; origins?: Record<string, OriginRect> }
+      opts: { force: boolean; forceOcr?: boolean; deepScientific: boolean; origins?: Record<string, OriginRect> }
     ) => {
       const pdfs = files.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
       if (!pdfs.length) return;
+
+      const restoreStaged = () => {
+        setStagedFiles((prev) => {
+          const seen = new Set(prev.map((f) => f.name.toLowerCase()));
+          return [...prev, ...pdfs.filter((f) => !seen.has(f.name.toLowerCase()))];
+        });
+      };
 
       ingestAbortRef.current?.abort();
       const ctrl = new AbortController();
@@ -738,6 +744,7 @@ export default function LitgraphWorkbench() {
               refreshGraph();
             },
             onError: (err) => {
+              restoreStaged();
               setIngestTelemetry((prev) => ({
                 ...prev,
                 active: false,
@@ -747,9 +754,10 @@ export default function LitgraphWorkbench() {
             },
           },
           ctrl.signal,
-          { force: opts.force, deep_scientific: opts.deepScientific }
+          { force: opts.force, deep_scientific: opts.deepScientific, force_ocr: Boolean(opts.forceOcr) }
         );
       } catch (err) {
+        restoreStaged();
         setIngestTelemetry((prev) => ({
           ...prev,
           active: false,
@@ -873,6 +881,8 @@ export default function LitgraphWorkbench() {
 
       const userId = `u-${Date.now()}`;
       const asstId = `a-${Date.now() + 1}`;
+      const mintedTid = activeThreadId ?? `th-${Date.now()}`;
+      if (!activeThreadId && !incognito) setActiveThreadId(mintedTid);
       const baseMessages = historyOverride ?? messages;
       const history = baseMessages
         .filter((m) => !m.isStreaming && m.content.trim())
@@ -989,7 +999,7 @@ export default function LitgraphWorkbench() {
 
               // Auto-generate clean 3-5 word title on the first completed turn
               if (!incognito && baseMessages.filter((m) => m.role === "assistant").length === 0 && trimmed.length > 10) {
-                const targetTid = activeThreadId ?? `th-${Date.now()}`;
+                const targetTid = mintedTid;
                 generateChatTitle(query, trimmed)
                   .then(({ title }) => {
                     if (!title) return;
@@ -1692,13 +1702,16 @@ export default function LitgraphWorkbench() {
                   <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5 text-xs">
                     {ingestTelemetry.files.map((f) => {
                       const doneStats = ingestTelemetry.papers[f.name];
-                      const statusLabel = doneStats
-                        ? "Indexed ✓"
-                        : ingestTelemetry.phase === "odl_parse" || ingestTelemetry.phase === "ast_build"
-                          ? "Parsing"
-                          : ingestTelemetry.phase === "embed_index"
-                            ? "Indexing"
-                            : "Queued";
+                      const statusLabel =
+                        doneStats?.phase === "embed_index" || doneStats?.phase === "delta_skip"
+                          ? "Indexed ✓"
+                          : doneStats?.phase === "parsed"
+                            ? "Parsed"
+                            : ingestTelemetry.phase === "odl_parse" || ingestTelemetry.phase === "ast_build"
+                              ? "Parsing"
+                              : ingestTelemetry.phase === "embed_index"
+                                ? "Indexing"
+                                : "Queued";
                       return (
                         <div
                           key={f.name}
@@ -1982,6 +1995,8 @@ export default function LitgraphWorkbench() {
             setDeepScientific={setDeepScientific}
             forceParse={forceParse}
             setForceParse={setForceParse}
+            forceOcr={forceOcr}
+            setForceOcr={setForceOcr}
             ingestActive={ingestTelemetry.active}
             onRemoveFile={(name) =>
               setStagedFiles((prev) => prev.filter((f) => f.name !== name))
@@ -2000,7 +2015,7 @@ export default function LitgraphWorkbench() {
                 syncCache().then(() => refreshAll()).catch(() => {});
                 return;
               }
-              runIngest(newFiles, { force: forceParse, deepScientific, origins });
+              runIngest(newFiles, { force: forceParse, forceOcr, deepScientific, origins });
             }}
           />
 
@@ -2154,7 +2169,6 @@ export default function LitgraphWorkbench() {
                         onClose={() => {
                           setPdfExpanded(false);
                           setRightPinned(false);
-                          setRightHoverOpen(false);
                           setPdfOpen(false);
                         }}
                       />
@@ -2169,7 +2183,6 @@ export default function LitgraphWorkbench() {
                         onClose={() => {
                           setPdfExpanded(false);
                           setRightPinned(false);
-                          setRightHoverOpen(false);
                           setPdfOpen(false);
                         }}
                         hasPdfTabs={openPdfTabs.length > 0}

@@ -386,7 +386,17 @@ export default function GlyphMoundVoiceInput({
           }
         }
 
-        // Spawn particles for newly arrived spoken words (wait until word span is laid out!)
+        // Longest-common-prefix (LCP) diff so Whisper revising an earlier word never breaks crystallization
+        let lcp = 0;
+        const maxLcp = Math.min(e.liveWordTexts.length, ws.length);
+        while (lcp < maxLcp && e.liveWordTexts[lcp] === ws[lcp]) lcp++;
+        if (lcp < e.liveWordTexts.length) {
+          e.spawned = Math.min(e.spawned, lcp);
+          e.liveWordTexts = e.liveWordTexts.slice(0, lcp);
+          e.liveWordBorn = e.liveWordBorn.slice(0, lcp);
+        }
+
+        // Spawn particles only for genuinely new suffix words (wait until word span is laid out!)
         const cr = card.getBoundingClientRect();
         const base = h - 6;
         while (e.spawned < ws.length) {
@@ -710,7 +720,11 @@ export default function GlyphMoundVoiceInput({
   const live = phase === "listening" || phase === "thinking";
   const statusRef = useRef("0:00");
   if (phase === "thinking") statusRef.current = "thinking";
-  else if (phase === "listening") statusRef.current = `0:${String(Math.min(59, seconds)).padStart(2, "0")}`;
+  else if (phase === "listening") {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    statusRef.current = `${mins}:${String(secs).padStart(2, "0")}`;
+  }
   const status = statusRef.current;
   const label = phase === "listening" ? "Stop dictation" : phase === "thinking" ? "Transcribing" : "Start dictation";
 
@@ -829,15 +843,19 @@ export default function GlyphMoundVoiceInput({
         )}
       </div>
 
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-4 bottom-0 h-14 rounded-full opacity-55"
+        style={{
+          background: isDark
+            ? "radial-gradient(ellipse at center bottom, rgba(175, 200, 255, 0.22), transparent 72%)"
+            : "radial-gradient(ellipse at center bottom, rgba(59, 82, 254, 0.14), transparent 72%)",
+        }}
+      />
       <canvas
         ref={canvasRef}
         aria-hidden
         className="pointer-events-none absolute left-0 top-0"
-        style={{
-          filter: isDark
-            ? "drop-shadow(0 0 6px rgba(175, 200, 255, 0.45))"
-            : "drop-shadow(0 0 4px rgba(59, 82, 254, 0.25))",
-        }}
       />
 
       <div

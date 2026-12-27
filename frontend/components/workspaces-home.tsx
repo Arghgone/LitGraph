@@ -254,6 +254,15 @@ export function WorkspacesHome({
                   delay: Math.min(idx * 0.04, 0.2),
                   ease: [0.22, 1, 0.36, 1],
                 }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    if (openingWorkspaceId || isDeleting || isConfirmingDelete) return;
+                    onSelectWorkspace(ws.id);
+                  }
+                }}
                 onClick={() => {
                   if (openingWorkspaceId || isDeleting || isConfirmingDelete) return;
                   onSelectWorkspace(ws.id);
@@ -338,6 +347,10 @@ export function WorkspacesHome({
                     <span className="inline-flex items-center gap-1">
                       <BookOpen className="h-3 w-3 opacity-70" />
                       {ws.paper_count} paper{ws.paper_count === 1 ? "" : "s"}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <MessageSquare className="h-3 w-3 opacity-70" />
+                      {ws.chat_count ?? 0} chat{(ws.chat_count ?? 0) === 1 ? "" : "s"}
                     </span>
                   </div>
                 </div>

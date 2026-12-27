@@ -22,7 +22,14 @@ export default function ThemeShaderBackground() {
     return () => mo.disconnect();
   }, []);
 
-  if (isDark === null) return null;
+  if (isDark === null) {
+    return (
+      <div
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#f6f7ff] dark:bg-[#04050c]"
+        aria-hidden
+      />
+    );
+  }
 
   return (
     <div

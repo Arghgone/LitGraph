@@ -166,10 +166,25 @@ export default function ElmireBackground({ className = "" }: { className?: strin
           if (!raf) raf = requestAnimationFrame(frame);
         }
       };
+      const onContextLost = (e: Event) => {
+        e.preventDefault();
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      };
+      const onContextRestored = () => {
+        start = performance.now();
+        if (!raf) raf = requestAnimationFrame(frame);
+      };
+      canvas.addEventListener("webglcontextlost", onContextLost);
+      canvas.addEventListener("webglcontextrestored", onContextRestored);
       document.addEventListener("visibilitychange", onVisibility);
       raf = requestAnimationFrame(frame);
 
       return () => {
+        canvas.removeEventListener("webglcontextlost", onContextLost);
+        canvas.removeEventListener("webglcontextrestored", onContextRestored);
         document.removeEventListener("visibilitychange", onVisibility);
         ro.disconnect();
         if (raf) cancelAnimationFrame(raf);

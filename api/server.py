@@ -38,7 +38,14 @@ from src.indexer import Neo4jIndexer, get_embedder
 from src.ingest import run_ingest_pipeline
 from src.paths import ensure_dirs
 from src.reranker import get_reranker
-from src.voice_engine import synthesize_wav_bytes, transcribe_wav_bytes, voice_status, warmup_stt
+from src.voice_engine import (
+    _maybe_evict_idle as _evict_idle_voice_models,
+    synthesize_wav_bytes,
+    transcribe_wav_bytes,
+    unload_voice_models,
+    voice_status,
+    warmup_stt,
+)
 from src.voice_gate import MAX_AUDIO_BYTES, get_voice_readiness, validate_audio_payload
 from src.workspaces import (
     create_workspace,
@@ -63,6 +70,7 @@ from src.server_manager import (
     start_llm_server,
     stop_llm_server,
     stop_scientific_hybrid_worker,
+    unload_llm_model,
 )
 from src.synthesizer import LitGraphSynthesizer, validate_citations
 from src.telemetry import (
@@ -159,7 +167,9 @@ class AppState:
         self.ingest_lock = _ScopedLock()
         self.db_reload_lock = _ScopedLock()
         self.llm_lock = _ScopedLock()
-        self.voice_lock = _ScopedLock()
+        self.stt_lock = _ScopedLock()
+        self.tts_lock = _ScopedLock()
+        self.voice_lock = self.stt_lock  # backward-compatible alias
         self.store_lock = self.ingest_lock  # backward-compatible alias
         self.gpu_state: GpuState = GpuState.IDLE
         self.gpu_error: str | None = None
@@ -174,6 +184,7 @@ async def _llm_idle_watchdog() -> None:
     while True:
         await asyncio.sleep(30)
         try:
+            _evict_idle_voice_models()
             s = get_settings()
             if s.llm_idle_timeout_s <= 0:
                 continue
@@ -186,7 +197,10 @@ async def _llm_idle_watchdog() -> None:
                         continue
                     if (time.monotonic() - state.last_activity) < s.llm_idle_timeout_s:
                         continue
-                    await asyncio.to_thread(stop_llm_server)
+                    if router_mode_enabled():
+                        await asyncio.to_thread(unload_llm_model)
+                    else:
+                        await asyncio.to_thread(stop_llm_server)
                     state.gpu_state = GpuState.HYBRID_READY if is_hybrid_server_online() else GpuState.IDLE
                     state.gpu_error = None
                     log_event(
@@ -263,7 +277,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="LitGraph API", version="3.0.0-alpha", lifespan=lifespan)
 
+from urllib.parse import urlparse
+
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 @app.middleware("http")
@@ -276,6 +293,12 @@ async def loopback_host_guard(request: Request, call_next):
             host_only = host_hdr.split(":", 1)[0]
         if host_only not in _LOOPBACK_HOSTS:
             return JSONResponse(status_code=403, content={"detail": f"Forbidden host: {host_only}"})
+    if request.method.upper() in _MUTATING_METHODS:
+        origin = (request.headers.get("origin") or "").strip()
+        if origin:
+            origin_host = (urlparse(origin).hostname or "").strip().lower()
+            if origin_host and origin_host not in _LOOPBACK_HOSTS:
+                return JSONResponse(status_code=403, content={"detail": f"Forbidden origin: {origin_host}"})
     return await call_next(request)
 
 app.add_middleware(
@@ -460,7 +483,7 @@ def _small_talk_reply(query: str, corpus_count: int) -> str | None:
     if any(k in ql for k in ("who are", "what can")):
         return (
             f"I'm LitGraph, your local citation-grounded research assistant. "
-            f"You currently have {corpus_count} paper{'s' if corpus_count != 1 else ''} indexed in this workspace?"
+            f"You currently have {corpus_count} paper{'s' if corpus_count != 1 else ''} indexed in this workspace — "
             f"ask me to compare methods, extract formulas or tables, or jump to exact page quotes."
         )
     if corpus_count > 0:
@@ -558,13 +581,15 @@ def get_status() -> dict[str, Any]:
     corpus = _list_corpus_items()
     llm_online = is_server_online()
     hybrid_online = is_hybrid_server_online()
-    if state.gpu_state not in (GpuState.LOADING_LLM, GpuState.SWAPPING_HYBRID, GpuState.ERROR):
+    # Compute effective GPU state without mutating state.gpu_state outside state.llm_lock
+    effective_gpu_state = state.gpu_state
+    if effective_gpu_state not in (GpuState.LOADING_LLM, GpuState.SWAPPING_HYBRID, GpuState.ERROR):
         if llm_online:
-            state.gpu_state = GpuState.LLM_READY
+            effective_gpu_state = GpuState.LLM_READY
         elif hybrid_online:
-            state.gpu_state = GpuState.HYBRID_READY
+            effective_gpu_state = GpuState.HYBRID_READY
         else:
-            state.gpu_state = GpuState.IDLE
+            effective_gpu_state = GpuState.IDLE
     return {
         "profile": s.profile,
         "has_gpu": s.has_gpu,
@@ -574,7 +599,7 @@ def get_status() -> dict[str, Any]:
         "use_neo4j": False,
         "llm_idle_timeout_s": s.llm_idle_timeout_s,
         "store": retriever.store_name,
-        "gpu_state": state.gpu_state.value,
+        "gpu_state": effective_gpu_state.value,
         "gpu_error": state.gpu_error,
         "llm_online": llm_online,
         "llm_model": s.llm_model_name,
@@ -1003,29 +1028,32 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
         state.active_requests += 1
         state.last_activity = time.monotonic()
         try:
+            # Answer zero-LLM small talk immediately without waiting on state.llm_lock
+            all_papers_fast = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
+            small_talk = _small_talk_reply(req.query, len(all_papers_fast))
+            if small_talk is not None:
+                yield _sse(
+                    "meta",
+                    {
+                        "run_id": run_id,
+                        "store": retriever.store_name,
+                        "mode": "CHAT",
+                        "standalone_query": req.query,
+                        "low_confidence": False,
+                        "mentioned": [],
+                        "inferred": [],
+                        "sub_queries": [],
+                        "retrieval_ms": 0.0,
+                        "records": [],
+                    },
+                )
+                yield _sse("token", {"text": small_talk})
+                yield _sse("done", {"run_id": run_id, "elapsed_ms": 5, "total_chars": len(small_talk)})
+                return
+
             async with state.llm_lock:
                 t_ret = time.perf_counter()
-                all_papers = await asyncio.to_thread(retriever.backend.indexed_paper_ids)
-                small_talk = _small_talk_reply(req.query, len(all_papers))
-                if small_talk is not None:
-                    yield _sse(
-                        "meta",
-                        {
-                            "run_id": run_id,
-                            "store": retriever.store_name,
-                            "mode": "CHAT",
-                            "standalone_query": req.query,
-                            "low_confidence": False,
-                            "mentioned": [],
-                            "inferred": [],
-                            "sub_queries": [],
-                            "retrieval_ms": 0.0,
-                            "records": [],
-                        },
-                    )
-                    yield _sse("token", {"text": small_talk})
-                    yield _sse("done", {"run_id": run_id, "elapsed_ms": 5, "total_chars": len(small_talk)})
-                    return
+                all_papers = all_papers_fast
 
                 # Ensure clean GPU VRAM before LLM inference
                 if settings.vram_swap:
@@ -1294,6 +1322,7 @@ async def ingest_stream(
     mode: str = Form(default="auto"),
     hybrid_mode: str = Form(default="auto"),
     ocr: bool = Form(default=False),
+    force_ocr: bool = Form(default=False),
     vram_swap: bool | None = Form(default=None),
     keep_hybrid_warm: bool = Form(default=False),
     force: bool = Form(default=False),
@@ -1308,9 +1337,12 @@ async def ingest_stream(
     if req_mode not in {"auto", "local", "hybrid", "pymupdf"}:
         raise HTTPException(status_code=400, detail=f"Invalid parser mode: {mode}")
 
-    # Validate & persist uploads BEFORE smart triage & returning StreamingResponse
-    saved_paths: list[Path] = []
-    file_meta: list[dict[str, Any]] = []
+    # Atomic all-or-nothing validation BEFORE writing any file into raw_pdfs/
+    import tempfile
+    from src.parser import _inspect_pdf
+
+    staged_bytes: list[tuple[str, bytes]] = []
+    preinspected: dict[str, tuple[dict[int, float], dict]] = {}
     rejected: list[str] = []
     for uf in files:
         safe_name = Path(uf.filename or "document.pdf").name
@@ -1321,32 +1353,50 @@ async def ingest_stream(
         if not raw or len(raw) < 5 or not raw[:1024].lstrip().startswith(b"%PDF-"):
             rejected.append(f"{safe_name}: empty or invalid PDF header")
             continue
-        dest = get_workspace_paths()["raw_pdfs"] / safe_name
+        # Validate PDF opens cleanly via _inspect_pdf on a temp file before touching raw_pdfs/
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+                tf.write(raw)
+                tmp_path = Path(tf.name)
+            heights, st_info = _inspect_pdf(tmp_path)
+            st_info = {**st_info, "file": safe_name}
+            preinspected[safe_name] = (heights, st_info)
+        except Exception as exc:
+            rejected.append(f"{safe_name}: corrupt or unreadable PDF ({exc})")
+            continue
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+        staged_bytes.append((safe_name, raw))
+
+    if rejected:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Upload rejected (no files saved): {'; '.join(rejected)}",
+        )
+    if not staged_bytes:
+        raise HTTPException(status_code=400, detail="No valid PDF files provided.")
+
+    saved_paths: list[Path] = []
+    file_meta: list[dict[str, Any]] = []
+    raw_pdfs_dir = get_workspace_paths()["raw_pdfs"]
+    for safe_name, raw in staged_bytes:
+        dest = raw_pdfs_dir / safe_name
         dest.write_bytes(raw)
         saved_paths.append(dest)
         file_meta.append({"name": safe_name, "size_mb": round(len(raw) / (1024 ** 2), 2)})
 
-    if not saved_paths:
-        detail = "No valid PDF files provided." + (f" Rejected: {'; '.join(rejected)}" if rejected else "")
-        raise HTTPException(status_code=400, detail=detail)
-
+    effective_ocr = bool(ocr or force_ocr)
     scanned_detected = False
-    if deep_scientific:
+    if deep_scientific or effective_ocr:
         resolved_mode = "hybrid"
     elif req_mode == "auto":
-        # Smart born-digital vs scanned triage (~20ms): inspect ALL uploaded files (no early break)
-        from src.parser import _inspect_pdf
-
-        has_scanned = False
-        for sp in saved_paths:
-            try:
-                _, st_info = _inspect_pdf(sp)
-            except Exception as exc:
-                sp.unlink(missing_ok=True)
-                raise HTTPException(status_code=400, detail=f"Corrupt or unreadable PDF '{sp.name}': {exc}") from exc
-            if st_info.get("likely_scanned_pages", 0) > 0:
-                has_scanned = True
-                scanned_detected = True
+        has_scanned = any(
+            st_info.get("likely_scanned_pages", 0) > 0
+            for _, st_info in preinspected.values()
+        )
+        scanned_detected = has_scanned
         resolved_mode = "hybrid" if has_scanned else "local"
     else:
         resolved_mode = req_mode
@@ -1358,7 +1408,7 @@ async def ingest_stream(
     if vram_swap is None:
         should_swap = bool(vram_decision["evict_llm"]) and settings.vram_swap
     else:
-        should_swap = bool(vram_swap) and (resolved_mode == "hybrid")
+        should_swap = bool(vram_swap)
 
     run_id = new_run_id("upload")
     set_run_id(run_id)
@@ -1402,6 +1452,7 @@ async def ingest_stream(
             )
 
             did_evict = False
+            await asyncio.to_thread(unload_voice_models)
             if should_swap or (resolved_mode == "hybrid" and keep_hybrid_warm):
                 async with state.llm_lock:
                     state.gpu_state = GpuState.SWAPPING_HYBRID
@@ -1467,7 +1518,7 @@ async def ingest_stream(
                         )
                         indexed = run_ingest_pipeline(
                             saved_paths,
-                            do_ocr=bool((ocr or scanned_detected) and resolved_mode == "hybrid"),
+                            do_ocr=bool((effective_ocr or scanned_detected) and resolved_mode == "hybrid"),
                             mode=resolved_mode,
                             hybrid_mode=hybrid_mode,
                             verbose=verbose,
@@ -1479,6 +1530,7 @@ async def ingest_stream(
                             gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
                             force=force,
                             deep_scientific=deep_scientific,
+                            preinspected=preinspected,
                         )
                         sub_meta["indexed"] = len(indexed)
                         sub_meta["returncode"] = 0
@@ -1996,75 +2048,12 @@ def _build_pure_python_pdf(
 def _render_chat_pdf_bytes(title: str, workspace_name: str, messages: list[dict[str, str]]) -> bytes:
     from datetime import datetime
 
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
     try:
-        import fitz  # PyMuPDF
+        from src.exporter import render_chat_pdf_bytes
 
-        doc = fitz.open()
-        page_w, page_h = 595.0, 842.0
-        margin = 48.0
-        y = 56.0
-        page = doc.new_page(width=page_w, height=page_h)
-
-        page.insert_text((margin, y), (title or "LitGraph Conversation")[:90], fontsize=16, fontname="hebo", color=(0.06, 0.06, 0.12))
-        y += 20
-        page.insert_text((margin, y), f"Workspace: {workspace_name}  |  Exported: {ts}", fontsize=9, fontname="helv", color=(0.42, 0.42, 0.50))
-        y += 12
-        page.draw_line((margin, y), (page_w - margin, y), color=(0.75, 0.75, 0.82), width=0.6)
-        y += 22
-
-        for msg in messages:
-            role = str(msg.get("role") or "assistant").strip().lower()
-            label = "YOU" if role == "user" else "LITGRAPH"
-            content = str(msg.get("content") or "").strip()
-            if not content:
-                continue
-
-            if y > page_h - 90:
-                page = doc.new_page(width=page_w, height=page_h)
-                y = 56.0
-
-            page.insert_text((margin, y), label, fontsize=9, fontname="hebo", color=(0.24, 0.24, 0.65) if role == "assistant" else (0.15, 0.15, 0.20))
-            y += 16
-
-            for raw_line in content.replace("\r\n", "\n").split("\n"):
-                kind, cleaned = _classify_markdown_line(raw_line)
-                if kind == "blank":
-                    y += 6
-                    continue
-                if kind == "heading":
-                    if y > page_h - 70:
-                        page = doc.new_page(width=page_w, height=page_h)
-                        y = 56.0
-                    y += 4
-                    for line in _wrap_text_lines(cleaned, max_chars=78):
-                        if y > page_h - 56:
-                            page = doc.new_page(width=page_w, height=page_h)
-                            y = 56.0
-                        page.insert_text((margin, y), line, fontsize=11, fontname="hebo", color=(0.06, 0.06, 0.12))
-                        y += 15
-                    y += 2
-                    continue
-                for line in _wrap_text_lines(cleaned, max_chars=88):
-                    if y > page_h - 56:
-                        page = doc.new_page(width=page_w, height=page_h)
-                        y = 56.0
-                    if line:
-                        page.insert_text((margin, y), line, fontsize=10, fontname="helv", color=(0.10, 0.10, 0.14))
-                    y += 14
-
-            y += 8
-            page.draw_line((margin, y), (page_w - margin, y), color=(0.88, 0.88, 0.92), width=0.4)
-            y += 16
-
-        total = len(doc)
-        for i in range(total):
-            doc[i].insert_text((margin, page_h - 28), f"Page {i + 1} of {total}  ·  LitGraph", fontsize=8, fontname="helv", color=(0.48, 0.48, 0.55))
-
-        pdf_bytes = doc.tobytes()
-        doc.close()
-        return pdf_bytes
+        return render_chat_pdf_bytes(title, workspace_name, messages)
     except Exception:
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M")
         return _build_pure_python_pdf(title, workspace_name, ts, messages)
 
 
@@ -2161,7 +2150,7 @@ class VoiceWarmupRequest(BaseModel):
 async def api_voice_warmup(req: VoiceWarmupRequest | None = None) -> dict[str, Any]:
     model = req.model if req else None
     try:
-        async with state.voice_lock:
+        async with state.stt_lock:
             return await asyncio.to_thread(warmup_stt, model)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -2171,6 +2160,7 @@ async def api_voice_warmup(req: VoiceWarmupRequest | None = None) -> dict[str, A
 
 @app.post("/api/voice/transcribe")
 async def api_voice_transcribe(
+    request: Request,
     audio: UploadFile = File(...),
     model: str | None = Form(None),
     partial: bool = Form(False),
@@ -2181,9 +2171,24 @@ async def api_voice_transcribe(
     except ValueError as exc:
         code = 413 if len(data) > MAX_AUDIO_BYTES else 400
         raise HTTPException(status_code=code, detail=str(exc)) from exc
+    cancel_event = threading.Event()
+    watcher_task: asyncio.Task[None] | None = None
     try:
-        async with state.voice_lock:
-            result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial)
+        if partial:
+            async def _watch_disconnect() -> None:
+                try:
+                    while not cancel_event.is_set():
+                        if await request.is_disconnected():
+                            cancel_event.set()
+                            return
+                        await asyncio.sleep(0.15)
+                except asyncio.CancelledError:
+                    cancel_event.set()
+                    return
+
+            watcher_task = asyncio.create_task(_watch_disconnect())
+        async with state.stt_lock:
+            result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial, cancel_event)
         return {
             "text": result.get("text", ""),
             "model": result.get("model", ""),
@@ -2192,10 +2197,17 @@ async def api_voice_transcribe(
             "peak": result.get("peak", 0.0),
             "duration_s": result.get("duration_s", 0.0),
         }
+    except asyncio.CancelledError:
+        cancel_event.set()
+        raise
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        cancel_event.set()
+        if watcher_task is not None:
+            watcher_task.cancel()
 
 
 @app.post("/api/voice/speak")
@@ -2203,7 +2215,7 @@ async def api_voice_speak(req: VoiceSpeakRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Empty text")
     try:
-        async with state.voice_lock:
+        async with state.tts_lock:
             wav_bytes, tier = await asyncio.to_thread(
                 synthesize_wav_bytes, req.text, req.voice, req.speed
             )

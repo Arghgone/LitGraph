@@ -73,6 +73,7 @@ def run_ingest_pipeline(
     gpu_mem_limit: int | None = None,
     force: bool = False,
     deep_scientific: bool = False,
+    preinspected: dict[str, tuple[dict[int, float], dict]] | None = None,
 ) -> list[Path]:
     """Core callable ingestion pipeline reusable in-process by FastAPI and via CLI."""
     import time as _time
@@ -104,6 +105,7 @@ def run_ingest_pipeline(
                 force=force,
                 deep_scientific=deep_scientific,
                 event_cb=event_cb,
+                preinspected=preinspected,
             )
             if not json_paths:
                 total_meta["indexed"] = 0

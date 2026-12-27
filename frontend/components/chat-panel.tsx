@@ -178,6 +178,11 @@ function useLiveVoiceDictation(
         const stopped = await rec.stop();
         durationSec = stopped.durationSec;
         peak = stopped.peak;
+        const prefix = (stopped.committedPrefix || "").trim();
+        let tailText = latestPartialRef.current.trim();
+        if (prefix && tailText.toLowerCase().startsWith(prefix.toLowerCase())) {
+          tailText = tailText.slice(prefix.length).trim();
+        }
         if (stopped.wav.size > 44 && durationSec >= 0.15) {
           try {
             const res = await transcribeAudioOffline(stopped.wav, {
@@ -186,14 +191,14 @@ function useLiveVoiceDictation(
               signal: abortCtrl.signal,
             });
             if (!abortCtrl.signal.aborted && !res?.skipped && res?.text?.trim()) {
-              finalText = res.text.trim();
+              tailText = res.text.trim();
             }
           } catch (err) {
             if (!abortCtrl.signal.aborted) {
               const status = (err as Error & { status?: number })?.status;
               const msg = err instanceof Error ? err.message : String(err);
               console.error("[LitGraph STT final]", msg);
-              if (!finalText) {
+              if (!prefix && !tailText) {
                 if (status === 413) showTransientError("Audio exceeds 25 MB limit — please record a shorter clip.");
                 else if (status === 400) showTransientError("Empty or invalid audio clip — please try again.");
                 else showTransientError(`Offline STT failed: ${msg}`);
@@ -201,6 +206,7 @@ function useLiveVoiceDictation(
             }
           }
         }
+        finalText = prefix ? (tailText ? `${prefix} ${tailText}` : prefix) : tailText;
       }
 
       if (finalText) {
@@ -244,19 +250,27 @@ function useLiveVoiceDictation(
         },
         onError: (msg) => showTransientError(msg),
         partialIntervalMs: 650,
-        onPartialAudio: async (wav, signal) => {
+        maxDurationSec: 60,
+        onMaxDuration: () => {
+          void stop(false);
+        },
+        onPartialAudio: async (wav, signal, meta) => {
           const res = await transcribeAudioOffline(wav, {
             model: sttModelRef.current,
             partial: true,
             signal,
           });
           if (res?.skipped) return;
-          const txt = (res?.text ?? "").trim();
-          if (!signal.aborted && txt) {
+          const tail = (res?.text ?? "").trim();
+          const combined = meta.committedPrefix
+            ? (tail ? `${meta.committedPrefix} ${tail}` : meta.committedPrefix)
+            : tail;
+          if (!signal.aborted && combined) {
             setErrorMsg(null);
-            latestPartialRef.current = txt;
-            setTranscript(txt);
+            latestPartialRef.current = combined;
+            setTranscript(combined);
           }
+          return tail;
         },
       });
       recorderRef.current = handle;
@@ -341,7 +355,7 @@ const MemoizedAssistantMarkdown = React.memo(
     const animateRef = useRef(false);
     animateRef.current = everStreamedRef.current && crystalPhase === "active";
     const keepSpanRef = useRef(false);
-    keepSpanRef.current = everStreamedRef.current;
+    keepSpanRef.current = everStreamedRef.current && crystalPhase === "active";
 
     const renderWithCitations = useCallback((children: React.ReactNode): React.ReactNode => {
       const msgRecords = recordsRef.current;
@@ -763,6 +777,18 @@ export function ChatPanel({
     setTtsLoadingId(null);
   }, []);
 
+  // Stop active TTS cleanly whenever the workspace or active thread changes
+  const prevTtsWsRef = useRef(activeWorkspace);
+  const prevTtsThreadRef = useRef(messages[0]?.id ?? "");
+  useEffect(() => {
+    const curThread = messages[0]?.id ?? "";
+    if (prevTtsWsRef.current !== activeWorkspace || (prevTtsThreadRef.current && curThread !== prevTtsThreadRef.current)) {
+      stopSpeaking();
+    }
+    prevTtsWsRef.current = activeWorkspace;
+    prevTtsThreadRef.current = curThread;
+  }, [activeWorkspace, messages, stopSpeaking]);
+
   useEffect(() => () => stopSpeaking(), [stopSpeaking]);
 
   const speakMessage = useCallback(
@@ -886,7 +912,11 @@ export function ChatPanel({
     if (hydratedThreadKeyRef.current === key) return;
     hydratedThreadKeyRef.current = key;
     if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      const el = scrollRef.current;
+      const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+      if (isNearBottom) {
+        el.scrollTop = el.scrollHeight;
+      }
     }
   }, [activeWorkspace, messages, isStreaming]);
 
@@ -972,6 +1002,17 @@ export function ChatPanel({
     return () => anim.cancel();
   }, [messages, isStreaming]);
 
+  const vanishRafRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (vanishRafRef.current) {
+        cancelAnimationFrame(vanishRafRef.current);
+        vanishRafRef.current = 0;
+      }
+    };
+  }, []);
+
   const fireVanishBurst = useCallback(() => {
     const canvas = vanishCanvasRef.current;
     if (!canvas) return;
@@ -994,7 +1035,6 @@ export function ChatPanel({
       color: colors[i % colors.length],
     }));
 
-    let raf = 0;
     let last = performance.now();
     const step = (now: number) => {
       const dt = Math.min(0.04, (now - last) / 1000);
@@ -1013,10 +1053,14 @@ export function ChatPanel({
         }
       }
       ctx.globalAlpha = 1;
-      if (alive) raf = requestAnimationFrame(step);
-      else ctx.clearRect(0, 0, r.width, r.height);
+      if (alive) vanishRafRef.current = requestAnimationFrame(step);
+      else {
+        vanishRafRef.current = 0;
+        ctx.clearRect(0, 0, r.width, r.height);
+      }
     };
-    raf = requestAnimationFrame(step);
+    if (vanishRafRef.current) cancelAnimationFrame(vanishRafRef.current);
+    vanishRafRef.current = requestAnimationFrame(step);
   }, []);
 
   const launchPrompt = useCallback(
@@ -1075,7 +1119,8 @@ export function ChatPanel({
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         e.preventDefault();
         e.stopPropagation();
-        if (!voice.listening) {
+        if (!voice.listening && !voice.thinking) {
+          textareaRef.current?.blur();
           voiceBaseRef.current = inputRef.current.trim();
         }
         voice.toggle();

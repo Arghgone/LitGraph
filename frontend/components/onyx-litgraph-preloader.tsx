@@ -623,7 +623,7 @@ export function OnyxLitgraphPreloader({
   onComplete,
   onPhaseChange,
   onHandoffStart,
-  minOrbitMs = 2150,
+  minOrbitMs = 1200,
   dissolveInPlace = false,
   className = "",
 }: OnyxLitgraphPreloaderProps) {

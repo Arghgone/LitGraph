@@ -30,7 +30,7 @@ EVENTS_FILE = LOGS_DIR / "diagnostics.jsonl"
 PROBE_FILE = LOGS_DIR / "latest_probe.json"
 REPORT_FILE = LOGS_DIR / "latest_report.md"
 _LOG_LOCK = threading.RLock()
-_MAX_EVENTS_BYTES = 5 * 1024 * 1024
+_MAX_EVENTS_BYTES = 10 * 1024 * 1024
 
 
 def _now_iso() -> str:
@@ -293,16 +293,18 @@ def tcp_probe(host: str, port: int, timeout: float = 1.0) -> dict[str, Any]:
 
 
 def run_probe(*, save: bool = True) -> dict[str, Any]:
-    """Run a non-destructive diagnostic probe across runtimes, SQLite DB, LLM, and corpus."""
+    """Run a non-destructive diagnostic probe across runtimes, SQLite DBs, voice, LLM, and corpus."""
     from src.config import get_settings
-    from src.workspaces import get_workspace_paths
+    from src.workspaces import get_active_workspace, get_workspace_paths
 
     ensure_dirs()
     s = get_settings()
-    ws_paths = get_workspace_paths()
+    ws_id = get_active_workspace()
+    ws_paths = get_workspace_paths(ws_id)
     t0 = time.perf_counter()
     probe: dict[str, Any] = {
         "ts": _now_iso(),
+        "workspace_id": ws_id,
         "platform": platform.platform(),
         "python": sys.version.split()[0],
         "python_exe": sys.executable,
@@ -328,6 +330,9 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
             "embedding_model": s.embedding_model,
             "top_k": s.top_k,
             "max_context_chars": s.max_context_chars,
+            "reranker_enabled": s.reranker_enabled,
+            "reranker_model": s.reranker_model,
+            "decompose_enabled": s.decompose_enabled,
         },
         "runtimes": {},
         "sqlite_store": {},
@@ -410,7 +415,31 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
         except Exception as exc:
             sqlite_info["error"] = str(exc)
 
+    user_db_path = ws_paths["user_db"]
+    user_db_info: dict[str, Any] = {"exists": user_db_path.exists(), "path": str(user_db_path)}
+    if user_db_path.exists():
+        user_db_info["size_mb"] = round(user_db_path.stat().st_size / (1024 ** 2), 2)
+        try:
+            conn = sqlite3.connect(str(user_db_path), timeout=2.0)
+            try:
+                user_db_info["threads"] = int(conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0])
+                user_db_info["findings"] = int(conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0])
+            finally:
+                conn.close()
+        except Exception as exc:
+            user_db_info["error"] = str(exc)
+
+    voice_info: dict[str, Any] = {}
+    try:
+        from src.voice_gate import get_voice_readiness
+
+        voice_info = get_voice_readiness()
+    except Exception as exc:
+        voice_info = {"error": str(exc)}
+
     probe["sqlite_store"] = sqlite_info
+    probe["user_db"] = user_db_info
+    probe["voice"] = voice_info
     probe["corpus"] = {
         "raw_pdfs": [{"name": p.name, "size_mb": round(p.stat().st_size / (1024 ** 2), 2)} for p in raw_pdfs],
         "cache_audit": cache_audit,
@@ -429,9 +458,18 @@ def run_probe(*, save: bool = True) -> dict[str, Any]:
 
 
 def load_events(*, max_events: int = 2000) -> list[dict[str, Any]]:
+    """Tail-read recent JSONL events from EOF without loading large log files into RAM."""
     if not EVENTS_FILE.exists():
         return []
-    lines = EVENTS_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+    tail_bytes = max(65536, min(4 * 1024 * 1024, max_events * 1024))
+    with _LOG_LOCK:
+        size = EVENTS_FILE.stat().st_size
+        with EVENTS_FILE.open("rb") as fh:
+            if size > tail_bytes:
+                fh.seek(size - tail_bytes)
+                fh.readline()  # discard partial leading line
+            raw = fh.read().decode("utf-8", errors="replace")
+    lines = raw.splitlines()
     out: list[dict[str, Any]] = []
     for line in lines[-max_events:]:
         line = line.strip()
@@ -596,11 +634,12 @@ def save_report() -> Path:
 
 def clear_logs() -> int:
     ensure_dirs()
+    preserved = {"hybrid_server.json", "llama_server.pid", "managed_pids.json"}
     removed = 0
     with _LOG_LOCK:
         for p in LOGS_DIR.glob("*"):
             if p.is_file():
-                if p.name == "hybrid_server.json":
+                if p.name in preserved:
                     continue
                 p.unlink(missing_ok=True)
                 removed += 1

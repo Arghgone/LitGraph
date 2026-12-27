@@ -64,6 +64,24 @@ export function SettingsDrawer({
   const [voiceStatus, setVoiceStatus] = React.useState<VoiceStatus | null>(null);
   const [micDevices, setMicDevices] = React.useState<MediaDeviceInfo[]>([]);
   const [micDeviceId, setMicDeviceId] = React.useState("default");
+  const [micRefreshing, setMicRefreshing] = React.useState(false);
+
+  const refreshMicDevices = React.useCallback(async (requestPermission = false) => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    setMicRefreshing(true);
+    try {
+      if (requestPermission && navigator.mediaDevices.getUserMedia) {
+        const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+        tmp.getTracks().forEach((t) => t.stop());
+      }
+      const list = await navigator.mediaDevices.enumerateDevices();
+      setMicDevices(list.filter((d) => d.kind === "audioinput"));
+    } catch {
+      /* user denied or no mic */
+    } finally {
+      setMicRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -272,24 +290,47 @@ export function SettingsDrawer({
                   </label>
                 )}
 
-                {onChangeSttModel && (
-                  <label className="flex items-center justify-between gap-3 text-xs">
-                    <span className="text-[var(--text-secondary)]">STT Tier</span>
-                    <select
-                      value={sttModel}
-                      onChange={(e) => onChangeSttModel(e.target.value)}
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
-                    >
-                      <option value="auto">Auto (Memory-Aware)</option>
-                      <option value="tiny.en">tiny.en (Fastest)</option>
-                      <option value="base.en">base.en (Balanced)</option>
-                      <option value="small.en">small.en (Best)</option>
-                    </select>
-                  </label>
-                )}
+                {onChangeSttModel && (() => {
+                  const cachedList = voiceStatus?.cached_stt_tiers ?? voiceStatus?.stt?.cached_tiers;
+                  const tierOpts: Array<{ id: string; label: string }> = [
+                    { id: "tiny.en", label: "tiny.en (Fastest)" },
+                    { id: "base.en", label: "base.en (Balanced)" },
+                    { id: "small.en", label: "small.en (Best)" },
+                  ];
+                  return (
+                    <label className="flex items-center justify-between gap-3 text-xs">
+                      <span className="text-[var(--text-secondary)]">STT Tier</span>
+                      <select
+                        value={sttModel}
+                        onChange={(e) => onChangeSttModel(e.target.value)}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+                      >
+                        <option value="auto">Auto (Memory-Aware)</option>
+                        {tierOpts.map((opt) => {
+                          const isCached = !cachedList || cachedList.includes(opt.id);
+                          return (
+                            <option key={opt.id} value={opt.id} disabled={!isCached}>
+                              {opt.label}{isCached ? "" : " (not downloaded)"}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
+                  );
+                })()}
 
-                <label className="flex items-center justify-between gap-3 text-xs">
-                  <span className="text-[var(--text-secondary)]">Microphone</span>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[var(--text-secondary)]">Microphone</span>
+                    <button
+                      type="button"
+                      disabled={micRefreshing}
+                      onClick={() => void refreshMicDevices(true)}
+                      className="cursor-pointer rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[#949cfe]/60 hover:text-[var(--text-primary)] disabled:opacity-45"
+                    >
+                      {micRefreshing ? "Checking…" : "Refresh / Allow Mic"}
+                    </button>
+                  </div>
                   <select
                     value={micDeviceId}
                     onChange={(e) => {
@@ -301,7 +342,7 @@ export function SettingsDrawer({
                         /* ignore */
                       }
                     }}
-                    className="max-w-[210px] truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+                    className="w-full truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
                   >
                     <option value="default">Default Microphone</option>
                     {micDevices.map((d, i) => (
@@ -310,7 +351,7 @@ export function SettingsDrawer({
                       </option>
                     ))}
                   </select>
-                </label>
+                </div>
 
                 {onToggleAutoRead && (
                   <label className="flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">

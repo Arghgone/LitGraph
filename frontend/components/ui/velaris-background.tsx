@@ -83,7 +83,6 @@ export interface VelarisProps {
   bg?: string;
   colors?: string[];
   speed?: number;
-  grain?: number;
   height?: string;
   className?: string;
   children?: React.ReactNode;
@@ -213,9 +212,23 @@ const Velaris = ({
       const onVisibility = () => {
         if (!document.hidden && !raf) raf = requestAnimationFrame(render);
       };
+      const onContextLost = (e: Event) => {
+        e.preventDefault();
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      };
+      const onContextRestored = () => {
+        if (!raf) raf = requestAnimationFrame(render);
+      };
+      canvas.addEventListener("webglcontextlost", onContextLost);
+      canvas.addEventListener("webglcontextrestored", onContextRestored);
       document.addEventListener("visibilitychange", onVisibility);
       raf = requestAnimationFrame(render);
       return () => {
+        canvas.removeEventListener("webglcontextlost", onContextLost);
+        canvas.removeEventListener("webglcontextrestored", onContextRestored);
         document.removeEventListener("visibilitychange", onVisibility);
         ro.disconnect();
         if (raf) cancelAnimationFrame(raf);

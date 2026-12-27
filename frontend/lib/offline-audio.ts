@@ -9,16 +9,22 @@
  *   rolling-buffer 16 kHz WAV snapshots every ~650ms for live faster-whisper word crystallization.
  */
 export interface OfflineRecorderHandle {
-  stop: () => Promise<{ wav: Blob; durationSec: number; peak: number }>;
+  stop: () => Promise<{ wav: Blob; durationSec: number; peak: number; committedPrefix: string }>;
   cancel: () => void;
 }
 
 export interface OfflineRecorderOptions {
   deviceId?: string;
   onLevel?: (rms01: number) => void;
-  onPartialAudio?: (wav: Blob, signal: AbortSignal) => Promise<void>;
+  onPartialAudio?: (
+    wav: Blob,
+    signal: AbortSignal,
+    meta: { committedPrefix: string; windowDurationSec: number; isWindowFull: boolean }
+  ) => Promise<string | void>;
   onError?: (message: string) => void;
   partialIntervalMs?: number;
+  maxDurationSec?: number;
+  onMaxDuration?: () => void;
 }
 
 const WORKLET_CODE = `
@@ -37,14 +43,20 @@ class LitgraphPcmProcessor extends AudioWorkletProcessor {
 registerProcessor("litgraph-pcm-processor", LitgraphPcmProcessor);
 `;
 
-function downsampleTo16k(chunks: Float32Array[], inputRate: number, maxSeconds?: number): Float32Array {
+function downsampleRangeTo16k(
+  chunks: Float32Array[],
+  inputRate: number,
+  startSample: number,
+  endSample?: number
+): Float32Array {
   let totalLen = 0;
   for (let i = 0; i < chunks.length; i++) totalLen += chunks[i].length;
   if (totalLen === 0) return new Float32Array(0);
 
-  const maxInSamples = maxSeconds ? Math.floor(maxSeconds * inputRate) : totalLen;
-  const skip = Math.max(0, totalLen - maxInSamples);
-  const sliceLen = totalLen - skip;
+  const clampedStart = Math.max(0, Math.min(totalLen, startSample));
+  const clampedEnd = endSample !== undefined ? Math.max(clampedStart, Math.min(totalLen, endSample)) : totalLen;
+  const sliceLen = clampedEnd - clampedStart;
+  if (sliceLen <= 0) return new Float32Array(0);
 
   const merged = new Float32Array(sliceLen);
   let seen = 0;
@@ -52,14 +64,17 @@ function downsampleTo16k(chunks: Float32Array[], inputRate: number, maxSeconds?:
   for (let i = 0; i < chunks.length; i++) {
     const c = chunks[i];
     const cEnd = seen + c.length;
-    if (cEnd <= skip) {
+    if (cEnd <= clampedStart) {
       seen = cEnd;
       continue;
     }
-    const startIdx = Math.max(0, skip - seen);
-    const sub = startIdx > 0 ? c.subarray(startIdx) : c;
-    merged.set(sub, offset);
-    offset += sub.length;
+    if (seen >= clampedEnd) break;
+    const startIdx = Math.max(0, clampedStart - seen);
+    const endIdx = Math.min(c.length, clampedEnd - seen);
+    if (endIdx > startIdx) {
+      merged.set(c.subarray(startIdx, endIdx), offset);
+      offset += endIdx - startIdx;
+    }
     seen = cEnd;
   }
 
@@ -139,13 +154,23 @@ export async function startOfflineMicRecorder(
   const dummySink = ctx.createMediaStreamDestination();
 
   const pcmChunks: Float32Array[] = [];
-  const maxSamples = inputRate * 60;
+  const maxDurationSec = opts.maxDurationSec ?? 60;
+  const maxSamples = Math.floor(inputRate * maxDurationSec);
+  const tailWindowSamples = Math.floor(inputRate * 8.0);
+  const commitThresholdSamples = Math.floor(inputRate * 7.5);
+  const overlapSamples = Math.floor(inputRate * 0.4);
   let totalSamples = 0;
+  let windowStartSample = 0;
+  let committedPrefix = "";
+  let latestTailText = "";
   let lastTranscribedSamples = 0;
   let maxPeakOverall = 0;
   let peakSinceLastPoll = 0;
+  let silentSinceMs = 0;
+  let lastFrameTimeMs = performance.now();
   let smoothedLevel = 0;
   let stopped = false;
+  let maxHitFired = false;
   let partialBusy = false;
   let activePartialAbort: AbortController | null = null;
 
@@ -162,6 +187,12 @@ export async function startOfflineMicRecorder(
     if (framePeak > maxPeakOverall) maxPeakOverall = framePeak;
     if (framePeak > peakSinceLastPoll) peakSinceLastPoll = framePeak;
 
+    const nowMs = performance.now();
+    const dtMs = Math.min(200, Math.max(0, nowMs - lastFrameTimeMs));
+    lastFrameTimeMs = nowMs;
+    if (rms < 0.004) silentSinceMs += dtMs;
+    else silentSinceMs = 0;
+
     // Responsive visual gain so normal laptop speech visibly animates the mound
     const visual = Math.min(1, Math.pow(rms * 14.0, 0.85));
     smoothedLevel = smoothedLevel * 0.6 + visual * 0.4;
@@ -170,6 +201,9 @@ export async function startOfflineMicRecorder(
     if (totalSamples < maxSamples) {
       pcmChunks.push(samples);
       totalSamples += samples.length;
+    } else if (!maxHitFired) {
+      maxHitFired = true;
+      opts.onMaxDuration?.();
     }
   };
 
@@ -228,16 +262,34 @@ export async function startOfflineMicRecorder(
     const intervalMs = Math.max(450, opts.partialIntervalMs ?? 650);
     const tickPartial = async () => {
       if (stopped) return;
+      const windowSamples = totalSamples - windowStartSample;
       const newSamples = totalSamples - lastTranscribedSamples;
-      if (!partialBusy && totalSamples >= inputRate * 0.45 && newSamples >= inputRate * 0.30 && peakSinceLastPoll > 0.002) {
+      const shouldCommitPause = latestTailText.trim().length > 0 && windowSamples >= inputRate * 2.0 && silentSinceMs >= 700;
+      const isWindowFull = windowSamples >= commitThresholdSamples;
+      if (shouldCommitPause || (isWindowFull && latestTailText.trim().length > 0)) {
+        committedPrefix = committedPrefix ? `${committedPrefix} ${latestTailText.trim()}`.trim() : latestTailText.trim();
+        latestTailText = "";
+        windowStartSample = Math.max(windowStartSample, totalSamples - overlapSamples);
+        lastTranscribedSamples = windowStartSample;
+      }
+
+      if (!partialBusy && windowSamples >= inputRate * 0.45 && newSamples >= inputRate * 0.30 && peakSinceLastPoll > 0.002) {
         partialBusy = true;
         const snapshotSamples = totalSamples;
+        const reqStart = Math.max(windowStartSample, snapshotSamples - tailWindowSamples);
         peakSinceLastPoll = 0;
         const ctrl = new AbortController();
         activePartialAbort = ctrl;
         try {
-          const wav = encodeWav16k(downsampleTo16k(pcmChunks, inputRate, 24), 16000);
-          await opts.onPartialAudio!(wav, ctrl.signal);
+          const wav = encodeWav16k(downsampleRangeTo16k(pcmChunks, inputRate, reqStart, snapshotSamples), 16000);
+          const tailRes = await opts.onPartialAudio!(wav, ctrl.signal, {
+            committedPrefix,
+            windowDurationSec: (snapshotSamples - reqStart) / inputRate,
+            isWindowFull,
+          });
+          if (typeof tailRes === "string") {
+            latestTailText = tailRes.trim();
+          }
           lastTranscribedSamples = snapshotSamples;
         } catch (err) {
           if (!ctrl.signal.aborted) {
@@ -293,11 +345,13 @@ export async function startOfflineMicRecorder(
 
   return {
     stop: async () => {
-      const finalSamples = downsampleTo16k(pcmChunks, inputRate);
+      const startSample = Math.max(windowStartSample, totalSamples - tailWindowSamples);
+      const finalSamples = downsampleRangeTo16k(pcmChunks, inputRate, startSample, totalSamples);
       const durationSec = finalSamples.length / 16000;
       const peak = maxPeakOverall;
+      const prefix = committedPrefix.trim();
       cleanup();
-      return { wav: encodeWav16k(finalSamples, 16000), durationSec, peak };
+      return { wav: encodeWav16k(finalSamples, 16000), durationSec, peak, committedPrefix: prefix };
     },
     cancel: () => {
       cleanup();
@@ -305,12 +359,17 @@ export async function startOfflineMicRecorder(
   };
 }
 
-/** Split markdown/prose into clean short chunks so TTS starts speaking in < 0.8s. */
+/** Align speech cleaning with backend src/voice_engine.py clean_text_for_speech() and chunk without truncating. */
 export function splitSpeechChunks(text: string): string[] {
-  const cleaned = text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\$\$[\s\S]*?\$\$/g, " ")
+  const cleaned = (text || "")
+    .replace(/```[\s\S]*?```/g, " code block omitted. ")
+    .replace(/\$\$[\s\S]*?\$\$/g, " equation. ")
+    .replace(/\$[^$\n]+\$/g, " formula ")
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, "$1")
     .replace(/\[[^\]]*\.pdf[^\]]*\]/gi, "")
+    .replace(/\[E\d+(?:\s*[-–,]\s*E?\d+)*\]/g, "")
+    .replace(/\[(\d+)\]/g, "")
+    .replace(/https?:\/\/\S+/g, "")
     .replace(/[#*_`~>|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -322,7 +381,7 @@ export function splitSpeechChunks(text: string): string[] {
   for (const raw of sentences) {
     const s = raw.trim();
     if (!s) continue;
-    const limit = chunks.length === 0 ? 170 : 320;
+    const limit = chunks.length === 0 ? 180 : 350;
     if (current && current.length + s.length + 1 > limit) {
       chunks.push(current);
       current = s;
@@ -331,5 +390,5 @@ export function splitSpeechChunks(text: string): string[] {
     }
   }
   if (current) chunks.push(current);
-  return chunks.slice(0, 10);
+  return chunks;
 }

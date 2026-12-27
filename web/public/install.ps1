@@ -180,14 +180,15 @@ LITGRAPH_PROFILE=$Profile
 LLM_HOST=127.0.0.1
 LLM_PORT=1234
 LM_STUDIO_BASE_URL=http://127.0.0.1:1234/v1
+LITGRAPH_LLM_MODEL_FILE=$ggufName
 EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
+LITGRAPH_VOICE_DEVICE=cpu
 
-# Leave Neo4j blank to use the zero-setup built-in offline tri-index store
-NEO4J_URI=
-NEO4J_USER=
-NEO4J_PASSWORD=
+# LitGraph v4 uses zero-setup per-workspace embedded SQLite (corpus.db + user.db).
+# No Neo4j or Docker required.
+# Optional offline voice weights live under: data\models\voice\
 "@ | Set-Content -Path $envPath -Encoding UTF8
-    Write-Ok "Generated .env (Profile=$Profile, Local Offline Tri-Index Store)."
+    Write-Ok "Generated v4 .env (Profile=$Profile, Embedded SQLite corpus.db + user.db)."
 }
 
 # 7. Create Desktop Shortcut

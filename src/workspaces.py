@@ -140,6 +140,21 @@ def _count_papers(paths: dict[str, Path]) -> int:
     return len(list(paths["raw_pdfs"].glob("*.pdf"))) if paths["raw_pdfs"].exists() else 0
 
 
+def _count_chats(paths: dict[str, Path]) -> int:
+    udb = paths.get("user_db")
+    if udb is not None and udb.exists():
+        try:
+            conn = sqlite3.connect(str(udb), timeout=2.0)
+            try:
+                row = conn.execute("SELECT COUNT(*) FROM threads").fetchone()
+                return int(row[0]) if row else 0
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    return 0
+
+
 def list_workspaces() -> list[dict[str, Any]]:
     with _LOCK:
         reg = _load_registry_unlocked()
@@ -148,6 +163,7 @@ def list_workspaces() -> list[dict[str, Any]]:
         for wid, meta in reg["workspaces"].items():
             paths = _paths_for_id(wid)
             paper_count = _count_papers(paths)
+            chat_count = _count_chats(paths)
             items.append({
                 "id": wid,
                 "name": str(meta.get("name") or wid),
@@ -155,6 +171,7 @@ def list_workspaces() -> list[dict[str, Any]]:
                 "active": wid == active,
                 "is_default": wid == DEFAULT_WORKSPACE_ID,
                 "paper_count": paper_count,
+                "chat_count": chat_count,
                 "created_at": meta.get("created_at"),
             })
     items.sort(key=lambda x: (0 if x["is_default"] else 1, x["name"].lower()))
@@ -227,17 +244,23 @@ def delete_workspace(workspace_id: str) -> dict[str, Any]:
         reg = _load_registry_unlocked()
         if wid not in reg["workspaces"]:
             raise ValueError(f"Workspace '{wid}' does not exist.")
+        warning: str | None = None
         if ws_dir.exists() and ws_dir.resolve().parent == WORKSPACES_ROOT.resolve():
-            try:
-                shutil.rmtree(ws_dir)
-            except Exception:
-                time.sleep(0.2)
+            import gc
+
+            gc.collect()
+            last_err: Exception | None = None
+            for attempt in range(3):
                 try:
                     shutil.rmtree(ws_dir)
-                except Exception as exc:
-                    raise ValueError(
-                        "Workspace folder has locked files; close open PDFs and retry."
-                    ) from exc
+                    last_err = None
+                    break
+                except (PermissionError, OSError) as exc:
+                    last_err = exc
+                    if attempt < 2:
+                        time.sleep(0.15)
+            if last_err is not None:
+                warning = f"Workspace unregistered, but locked files could not be removed: {last_err}"
         del reg["workspaces"][wid]
         switched_to_default = False
         if reg.get("active") == wid:
@@ -245,8 +268,11 @@ def delete_workspace(workspace_id: str) -> dict[str, Any]:
             switched_to_default = True
         _save_registry_unlocked(reg)
         active = str(reg["active"])
-    return {
+    out: dict[str, Any] = {
         "deleted": wid,
         "active": active,
         "switched_to_default": switched_to_default,
     }
+    if warning:
+        out["warning"] = warning
+    return out

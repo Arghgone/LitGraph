@@ -254,7 +254,6 @@ export function PdfInspector({
   const latestTargetRef = useRef(target);
   latestTargetRef.current = target;
   const pdfDocRef = useRef<PdfDocLike | null>(null);
-  const loadingTaskRef = useRef<{ destroy?: () => Promise<void> } | null>(null);
   const dragTurnRef = useRef<{
     active: boolean;
     dir: 0 | 1 | -1;
@@ -402,11 +401,16 @@ export function PdfInspector({
     }
   }, [activeCompare, comparePaperId, paperId, compareChoices]);
 
-  // Ctrl+F / Cmd+F opens In-PDF Find when a PDF is loaded
+  // Ctrl+F / Cmd+F opens In-PDF Find only when focus or pointer hover is inside the PDF Inspector pane
   useEffect(() => {
     if (!paperId) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        const pane = asideRef.current;
+        if (!pane) return;
+        const focusedInside = pane.contains(document.activeElement);
+        const hoveredInside = pane.matches(":hover");
+        if (!focusedInside && !hoveredInside) return;
         e.preventDefault();
         setFindOpen(true);
         setTimeout(() => findInputRef.current?.focus(), 40);
@@ -537,9 +541,8 @@ export function PdfInspector({
       try {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjs.getDocument({ url, verbosity: 0 });
-        const doc = (await loadingTask.promise) as unknown as PdfDocLike;
-        if (cancelled || !isPdfDocAlive(doc)) return;
+        const doc = await loadPdfDocument(pdfjs, url);
+        if (cancelled || !doc || !isPdfDocAlive(doc)) return;
         setCachedPdfDoc(url, doc);
         compareDocRef.current = doc;
         setCompareNumPages(doc.numPages);
@@ -749,10 +752,6 @@ export function PdfInspector({
   // Load PDF document strictly keyed on resolvedUrl (deduplicated fetch + ArrayBuffer + LRU cache)
   useEffect(() => {
     if (!resolvedUrl) {
-      if (loadingTaskRef.current) {
-        loadingTaskRef.current.destroy?.().catch(() => {});
-        loadingTaskRef.current = null;
-      }
       setPageDims({ w: 0, h: 0 });
       setRenderedPageKey("");
       renderedUrlRef.current = "";
@@ -1511,7 +1510,11 @@ export function PdfInspector({
   useEffect(() => {
     const triggerId = target?.spotlightTriggerId;
     if (!triggerId || readyFiredRef.current === triggerId) return;
-    if (renderedPageKey !== String(paperId) + ":" + String(page)) return;
+    const targetPageKey =
+      isSpreadMode && rightPage !== null && target?.highlightPage === rightPage
+        ? `${paperId}:${rightPage}`
+        : `${paperId}:${page}`;
+    if (renderedPageKey !== `${paperId}:${leftPage}` && renderedPageKey !== targetPageKey) return;
     if (pageDims.w <= 0) return;
     if (target?.locateDone === false) return;
     const wrap = scrollWrapRef.current;
@@ -1589,9 +1592,6 @@ export function PdfInspector({
       : "transition-opacity duration-500 ease-out";
   const absCurl = Math.abs(curlProgress);
   const peelingForward = curlProgress < 0;
-  const singleTurnDeg = peelingForward
-    ? curlProgress * 115
-    : -(1 - absCurl) * 115;
   const singleTurnOpacity =
     !isSpreadMode && peelingForward && absCurl > 0.75
       ? Math.max(0, (1 - absCurl) / 0.25)
