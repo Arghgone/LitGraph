@@ -20,7 +20,6 @@ import {
   User,
 } from "lucide-react";
 import type { WorkspaceInfo } from "@/lib/api";
-import { loadWorkspaceThreads } from "@/lib/chat-store";
 import { ThermalOrb } from "@/components/thermal-orb";
 
 const ICON_POOL = [
@@ -116,14 +115,6 @@ export function WorkspacesHome({
   }, [hideOrb, orbFromRectRef]);
 
   const showProfileInput = editingProfile || (hydrated && !profileName.trim());
-
-  const threadCounts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const ws of workspaces) {
-      map[ws.id] = loadWorkspaceThreads(ws.id).length;
-    }
-    return map;
-  }, [workspaces]);
 
   const initial = profileName.trim()
     ? profileName.trim().charAt(0).toUpperCase()
@@ -252,7 +243,6 @@ export function WorkspacesHome({
             const isOpening = openingWorkspaceId === ws.id;
             const isDeleting = deletingWorkspaceId === ws.id;
             const isConfirmingDelete = confirmDeleteId === ws.id;
-            const threads = threadCounts[ws.id] ?? 0;
 
             return (
               <motion.div
@@ -348,10 +338,6 @@ export function WorkspacesHome({
                     <span className="inline-flex items-center gap-1">
                       <BookOpen className="h-3 w-3 opacity-70" />
                       {ws.paper_count} paper{ws.paper_count === 1 ? "" : "s"}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <MessageSquare className="h-3 w-3 opacity-70" />
-                      {threads} chat{threads === 1 ? "" : "s"}
                     </span>
                   </div>
                 </div>

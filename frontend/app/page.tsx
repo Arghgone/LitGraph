@@ -25,7 +25,9 @@ import {
 import {
   clearCorpus,
   createWorkspace,
+  deleteChatApi,
   deleteChatExport,
+  deleteFindingApi,
   deletePaper,
   deleteWorkspace,
   exportBibtex,
@@ -39,8 +41,11 @@ import {
   getHealth,
   getStatus,
   listChatExports,
+  listChatsApi,
+  listFindingsApi,
   listWorkspaces,
   locatePdfSnippet,
+  patchChatApi,
   pdfUrl,
   startLlm,
   stopLlm,
@@ -48,6 +53,8 @@ import {
   streamIngest,
   switchWorkspace,
   syncCache,
+  upsertChatApi,
+  upsertFindingApi,
   type ChatExportItem,
   type ChatTelemetryEvent,
   type CorpusItem,
@@ -59,19 +66,15 @@ import {
 } from "@/lib/api";
 import { soundFX } from "@/lib/sound";
 import {
-  deleteWorkspaceThread,
-  loadWorkspaceThreads,
+  clearLegacyThreadStorage,
   makeThreadTitle,
-  renameWorkspaceThread,
-  togglePinWorkspaceThread,
-  upsertWorkspaceThread,
+  sanitizeMessages,
+  sortThreads,
   type SavedChatThread,
 } from "@/lib/chat-store";
 import { loadUserProfile, saveUserProfile } from "@/lib/profile-store";
 import {
-  loadWorkspaceFindings,
-  removeWorkspaceFinding,
-  toggleWorkspaceFinding,
+  clearLegacyFindingsStorage,
   type PinnedFinding,
 } from "@/lib/findings-store";
 import type {
@@ -457,30 +460,65 @@ export default function LitgraphWorkbench() {
     await refreshAll();
   }, [refreshAll]);
 
-  // Hydrate persistent chat threads whenever activeWorkspace changes, always starting on a fresh welcome chat
+  // Hydrate persistent chat threads & findings from per-workspace user.db whenever activeWorkspace changes
   useEffect(() => {
-    const loaded = loadWorkspaceThreads(activeWorkspace);
-    setThreads(loaded);
-    setFindings(loadWorkspaceFindings(activeWorkspace));
+    clearLegacyThreadStorage();
+    clearLegacyFindingsStorage();
     setActiveThreadId(null);
     setMessages([]);
     setDraftQuote(null);
+    setThreads([]);
+    setFindings([]);
+    let cancelled = false;
+    Promise.all([
+      listChatsApi().catch(() => ({ threads: [] })),
+      listFindingsApi().catch(() => ({ findings: [] })),
+    ]).then(([cRes, fRes]) => {
+      if (cancelled) return;
+      const loadedThreads = sortThreads(
+        (cRes.threads ?? []).map((t) => ({
+          id: t.id,
+          title: t.title,
+          updatedAt: t.updatedAt,
+          pinned: Boolean(t.pinned),
+          messages: sanitizeMessages((t.messages ?? []) as ChatMessage[]),
+        }))
+      );
+      setThreads(loadedThreads);
+      setFindings(
+        (fRes.findings ?? []).map((f) => ({
+          id: f.id,
+          query: f.query,
+          answer: f.answer,
+          citations: f.citations ?? [],
+          savedAt: f.savedAt,
+        }))
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [activeWorkspace]);
 
-  // Auto-save active thread whenever streaming completes or user updates messages (skip in Incognito)
+  // Auto-save active thread to user.db whenever streaming completes or user updates messages (skip in Incognito)
   useEffect(() => {
     if (incognito || isStreaming || messages.length === 0) return;
     const hasUser = messages.some((m) => m.role === "user" && m.content.trim());
     if (!hasUser) return;
     const tid = activeThreadId ?? `th-${Date.now()}`;
     if (!activeThreadId) setActiveThreadId(tid);
-    const updated = upsertWorkspaceThread(activeWorkspace, {
+    const existing = threads.find((t) => t.id === tid);
+    const cleanThread: SavedChatThread = {
       id: tid,
-      title: makeThreadTitle(messages),
+      title: existing?.title || makeThreadTitle(messages),
+      pinned: existing?.pinned ?? false,
       updatedAt: Date.now(),
-      messages,
-    });
-    setThreads(updated);
+      messages: sanitizeMessages(messages),
+    };
+    setThreads((prev) =>
+      sortThreads([cleanThread, ...prev.filter((t) => t.id !== cleanThread.id)])
+    );
+    void upsertChatApi(cleanThread).catch(() => {});
   }, [messages, isStreaming, activeWorkspace, activeThreadId, incognito]);
 
   // Close 3-dots header menu and workspace quick-switcher on outside click
@@ -515,18 +553,29 @@ export default function LitgraphWorkbench() {
 
   const handleRenameThread = useCallback(
     (id: string, title: string) => {
-      const next = renameWorkspaceThread(activeWorkspace, id, title);
-      setThreads(next);
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      setThreads((prev) =>
+        sortThreads(prev.map((t) => (t.id === id ? { ...t, title: trimmed } : t)))
+      );
+      void patchChatApi(id, { title: trimmed }).catch(() => {});
     },
-    [activeWorkspace]
+    []
   );
 
   const handleTogglePinThread = useCallback(
     (id: string) => {
-      const next = togglePinWorkspaceThread(activeWorkspace, id);
-      setThreads(next);
+      setThreads((prev) => {
+        const target = prev.find((t) => t.id === id);
+        if (!target) return prev;
+        const nextPinned = !target.pinned;
+        void patchChatApi(id, { pinned: nextPinned }).catch(() => {});
+        return sortThreads(
+          prev.map((t) => (t.id === id ? { ...t, pinned: nextPinned } : t))
+        );
+      });
     },
-    [activeWorkspace]
+    []
   );
 
   const handleNewChat = useCallback(() => {
@@ -553,19 +602,22 @@ export default function LitgraphWorkbench() {
 
   const handleDeleteThread = useCallback(
     (id: string) => {
-      const next = deleteWorkspaceThread(activeWorkspace, id);
-      setThreads(next);
-      if (activeThreadId === id) {
-        if (next.length > 0) {
-          setActiveThreadId(next[0].id);
-          setMessages(next[0].messages);
-        } else {
-          setActiveThreadId(null);
-          setMessages([]);
+      void deleteChatApi(id).catch(() => {});
+      setThreads((prev) => {
+        const next = sortThreads(prev.filter((t) => t.id !== id));
+        if (activeThreadId === id) {
+          if (next.length > 0) {
+            setActiveThreadId(next[0].id);
+            setMessages(next[0].messages);
+          } else {
+            setActiveThreadId(null);
+            setMessages([]);
+          }
         }
-      }
+        return next;
+      });
     },
-    [activeWorkspace, activeThreadId]
+    [activeThreadId]
   );
 
   // Adaptive status heartbeat: 400ms fast polling during ingest/wake, 4500ms idle
@@ -941,8 +993,10 @@ export default function LitgraphWorkbench() {
                 generateChatTitle(query, trimmed)
                   .then(({ title }) => {
                     if (!title) return;
-                    const updated = renameWorkspaceThread(activeWorkspace, targetTid, title);
-                    setThreads(updated);
+                    setThreads((prev) =>
+                      sortThreads(prev.map((t) => (t.id === targetTid ? { ...t, title } : t)))
+                    );
+                    void patchChatApi(targetTid, { title }).catch(() => {});
                   })
                   .catch(() => {});
               }
@@ -1372,26 +1426,35 @@ export default function LitgraphWorkbench() {
             .slice(0, 8)
         )
       );
-      const { items, pinned } = toggleWorkspaceFinding(activeWorkspace, {
-        id: msg.id,
-        query: userQuery,
-        answer: msg.content,
-        citations,
+      let pinned = false;
+      setFindings((prev) => {
+        const exists = prev.some((f) => f.id === msg.id);
+        pinned = !exists;
+        if (exists) {
+          void deleteFindingApi(msg.id).catch(() => {});
+          return prev.filter((f) => f.id !== msg.id);
+        }
+        const created: PinnedFinding = {
+          id: msg.id,
+          query: userQuery,
+          answer: msg.content,
+          citations,
+          savedAt: Date.now(),
+        };
+        void upsertFindingApi({ ...created, threadId: activeThreadId }).catch(() => {});
+        return [created, ...prev];
       });
-      setFindings(items);
       soundFX.playSoftClick();
       setNoticeBanner(pinned ? "Pinned to workspace Findings" : "Removed from Findings");
       setTimeout(() => setNoticeBanner(null), 1800);
     },
-    [activeWorkspace]
+    [activeThreadId]
   );
 
-  const handleRemoveFinding = useCallback(
-    (id: string) => {
-      setFindings(removeWorkspaceFinding(activeWorkspace, id));
-    },
-    [activeWorkspace]
-  );
+  const handleRemoveFinding = useCallback((id: string) => {
+    setFindings((prev) => prev.filter((f) => f.id !== id));
+    void deleteFindingApi(id).catch(() => {});
+  }, []);
 
   const handleExportFindingsBrief = useCallback(async () => {
     if (findings.length === 0) return;

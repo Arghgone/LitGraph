@@ -715,6 +715,19 @@ export function GraphExplorer({
           <div className="mt-0.5 text-xs font-medium leading-snug text-[#f1f0ff]">
             {hoveredInfo.node.title || hoveredInfo.node.label}
           </div>
+          {hoveredInfo.node.type === "concept" && (() => {
+            const match = graph?.raw.shared_concepts.find(
+              (c) => c.name.toLowerCase() === (hoveredInfo.node.label || "").toLowerCase()
+            );
+            const aliases = (match?.aliases ?? []).filter(
+              (a) => a && a.toLowerCase() !== (hoveredInfo.node.label || "").toLowerCase()
+            );
+            return aliases.length > 0 ? (
+              <div className="mt-1 font-mono text-[10px] text-[#cedffc]/85">
+                {aliases.join(", ")}
+              </div>
+            ) : null;
+          })()}
           {hoveredInfo.node.type === "paper" && (
             <div className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
               Click to open in PDF Reader
@@ -734,6 +747,19 @@ export function GraphExplorer({
               <h4 className="mt-0.5 text-sm font-semibold text-[var(--text-primary)]">
                 {selectedNode.title || selectedNode.label}
               </h4>
+              {selectedNode.type === "concept" && (() => {
+                const match = graph?.raw.shared_concepts.find(
+                  (c) => c.name.toLowerCase() === (selectedNode.label || "").toLowerCase()
+                );
+                const aliases = (match?.aliases ?? []).filter(
+                  (a) => a && a.toLowerCase() !== (selectedNode.label || "").toLowerCase()
+                );
+                return aliases.length > 0 ? (
+                  <p className="mt-1 font-mono text-[10px] text-[#949cfe]">
+                    Aliases: {aliases.join(", ")}
+                  </p>
+                ) : null;
+              })()}
             </div>
             <button
               type="button"

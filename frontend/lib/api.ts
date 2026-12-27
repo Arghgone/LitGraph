@@ -148,7 +148,7 @@ export interface GraphResponse {
   nodes: GraphNode[];
   edges: GraphEdge[];
   raw: {
-    shared_concepts: { name: string; kind: string; papers: string[] }[];
+    shared_concepts: { name: string; kind: string; papers: string[]; aliases?: string[] }[];
     shared_citations: { key: string; label: string; papers: string[] }[];
     direct_citations: { source: string; target: string; via: string }[];
   };
@@ -650,7 +650,21 @@ export interface VoiceOption {
   lang: string;
 }
 
+export interface VoiceSubsystemStatus {
+  available: boolean;
+  engine: string;
+  device: string;
+  compute_type?: string;
+  tier?: string;
+  model_path?: string | null;
+  voices_path?: string | null;
+  reason?: string;
+}
+
 export interface VoiceStatus {
+  offline_only?: boolean;
+  stt?: VoiceSubsystemStatus;
+  tts?: VoiceSubsystemStatus;
   available_ram_gb: number;
   stt_ready: boolean;
   stt_tier: string;
@@ -663,6 +677,79 @@ export interface VoiceStatus {
 
 export function getVoiceStatus(): Promise<VoiceStatus> {
   return fetchJson<VoiceStatus>("/api/voice/status");
+}
+
+// ---------------------------------------------------------------------------
+// v4 user.db persistence (/api/chats & /api/findings)
+// ---------------------------------------------------------------------------
+export interface PersistedChatThread {
+  id: string;
+  title: string;
+  updatedAt: number;
+  createdAt?: number;
+  pinned?: boolean;
+  messages: unknown[];
+}
+
+export interface PersistedFinding {
+  id: string;
+  threadId?: string | null;
+  query: string;
+  answer: string;
+  note?: string;
+  citations: string[];
+  savedAt: number;
+}
+
+export function listChatsApi(): Promise<{ threads: PersistedChatThread[] }> {
+  return fetchJson<{ threads: PersistedChatThread[] }>("/api/chats");
+}
+
+export function upsertChatApi(
+  thread: PersistedChatThread
+): Promise<{ ok: boolean; thread: { id: string; title: string; pinned: boolean; updatedAt: number } }> {
+  return fetchJson(`/api/chats/${encodeURIComponent(thread.id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(thread),
+  });
+}
+
+export function patchChatApi(
+  threadId: string,
+  patch: { title?: string; pinned?: boolean }
+): Promise<{ ok: boolean; id: string }> {
+  return fetchJson(`/api/chats/${encodeURIComponent(threadId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteChatApi(threadId: string): Promise<{ ok: boolean; deleted: string }> {
+  return fetchJson(`/api/chats/${encodeURIComponent(threadId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function listFindingsApi(): Promise<{ findings: PersistedFinding[] }> {
+  return fetchJson<{ findings: PersistedFinding[] }>("/api/findings");
+}
+
+export function upsertFindingApi(
+  finding: PersistedFinding
+): Promise<{ ok: boolean; finding: { id: string; savedAt: number } }> {
+  return fetchJson("/api/findings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(finding),
+  });
+}
+
+export function deleteFindingApi(findingId: string): Promise<{ ok: boolean; deleted: string }> {
+  return fetchJson(`/api/findings/${encodeURIComponent(findingId)}`, {
+    method: "DELETE",
+  });
 }
 
 export function warmupOfflineStt(model?: string): void {
@@ -714,7 +801,9 @@ export async function transcribeAudioOffline(
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => res.statusText);
-      throw new Error(`${res.status} ${res.statusText}: ${detail}`);
+      const err = new Error(`${res.status} ${res.statusText}: ${detail}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
     }
     return await res.json();
   } finally {

@@ -9,7 +9,7 @@ import "katex/dist/katex.min.css";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, BookOpen, Bookmark, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Loader2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen, Volume2 } from "lucide-react";
 
-import { exportAudit, synthesizeSpeechOffline, transcribeAudioOffline, warmupOfflineStt, type CorpusItem, type EvidenceRecord } from "@/lib/api";
+import { exportAudit, getVoiceStatus, synthesizeSpeechOffline, transcribeAudioOffline, warmupOfflineStt, type CorpusItem, type EvidenceRecord, type VoiceStatus } from "@/lib/api";
 import { splitSpeechChunks, startOfflineMicRecorder, type OfflineRecorderHandle } from "@/lib/offline-audio";
 import { soundFX } from "@/lib/sound";
 import { buildDynamicGreeting } from "@/lib/profile-store";
@@ -190,9 +190,14 @@ function useLiveVoiceDictation(
             }
           } catch (err) {
             if (!abortCtrl.signal.aborted) {
+              const status = (err as Error & { status?: number })?.status;
               const msg = err instanceof Error ? err.message : String(err);
               console.error("[LitGraph STT final]", msg);
-              if (!finalText) showTransientError(`Offline STT failed: ${msg}`);
+              if (!finalText) {
+                if (status === 413) showTransientError("Audio exceeds 25 MB limit — please record a shorter clip.");
+                else if (status === 400) showTransientError("Empty or invalid audio clip — please try again.");
+                else showTransientError(`Offline STT failed: ${msg}`);
+              }
             }
           }
         }
@@ -711,6 +716,26 @@ export function ChatPanel({
     });
   }, []);
   const voice = useLiveVoiceDictation(commitVoiceText, composerDisabled, sttModel);
+
+  // Offline Voice Readiness Gate (GET /api/voice/status)
+  const [voiceGate, setVoiceGate] = useState<VoiceStatus | null>(null);
+  useEffect(() => {
+    let active = true;
+    getVoiceStatus()
+      .then((s) => {
+        if (active) setVoiceGate(s);
+      })
+      .catch(() => {
+        /* keep null if backend unreachable */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const sttBlocked = voiceGate ? !(voiceGate.stt?.available ?? voiceGate.stt_ready) : false;
+  const ttsBlocked = voiceGate ? !(voiceGate.tts?.available ?? voiceGate.tts_ready) : false;
+  const sttBlockReason = voiceGate?.stt?.reason || "Offline STT model not available";
+  const ttsBlockReason = voiceGate?.tts?.reason || "Offline TTS model not available";
 
   // Offline Read-Aloud TTS (Kokoro ONNX sentence-chunked with local speechSynthesis fallback)
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -1801,9 +1826,16 @@ export function ChatPanel({
 
                             <button
                               type="button"
+                              disabled={ttsBlocked && speakingMsgId !== m.id}
                               onClick={() => void speakMessage(m)}
-                              title={speakingMsgId === m.id ? "Stop speaking" : "Read aloud (offline)"}
-                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
+                              title={
+                                ttsBlocked && speakingMsgId !== m.id
+                                  ? `Offline TTS unavailable: ${ttsBlockReason}`
+                                  : speakingMsgId === m.id
+                                    ? "Stop speaking"
+                                    : "Read aloud (offline)"
+                              }
+                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                                 speakingMsgId === m.id
                                   ? "border-[#949cfe]/65 bg-[#4949fe]/18 text-[#4949fe] dark:text-[#cedffc]"
                                   : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[#949cfe]/55 hover:text-[var(--text-primary)]"
@@ -2110,11 +2142,14 @@ export function ChatPanel({
                 <button
                   type="button"
                   tabIndex={-1}
-                  onMouseEnter={() => warmupOfflineStt(sttModel)}
+                  onMouseEnter={() => {
+                    if (!sttBlocked) warmupOfflineStt(sttModel);
+                  }}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={(e) => {
                     e.stopPropagation();
                     e.currentTarget.blur();
+                    if (sttBlocked && !voice.listening) return;
                     if (!voice.listening) {
                       textareaRef.current?.blur();
                       voiceBaseRef.current = inputRef.current.trim();
@@ -2124,13 +2159,15 @@ export function ChatPanel({
                       setTimeout(() => textareaRef.current?.focus(), 20);
                     }
                   }}
-                  disabled={composerDisabled || !voice.supported}
+                  disabled={composerDisabled || !voice.supported || (sttBlocked && !voice.listening)}
                   title={
                     !voice.supported
                       ? "Voice dictation unavailable in this browser"
-                      : voice.listening
-                        ? "Stop dictation"
-                        : "Dictate query (Win+H / Alt+H · Any key stops)"
+                      : sttBlocked && !voice.listening
+                        ? `Offline STT unavailable: ${sttBlockReason}`
+                        : voice.listening
+                          ? "Stop dictation"
+                          : "Dictate query (Win+H / Alt+H · Any key stops)"
                   }
                   className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
                     voice.listening
