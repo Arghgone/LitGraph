@@ -403,11 +403,24 @@ export function BalloonArcheryIngest({
     let keystoneCharge = 0;
     let keystoneSinceReady = 0;
 
+    const pendingTimers: number[] = [];
+    const scheduleTimeout = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        const idx = pendingTimers.indexOf(id);
+        if (idx !== -1) pendingTimers.splice(idx, 1);
+        fn();
+      }, ms);
+      pendingTimers.push(id);
+    };
+
     const getComposerAnchor = () => {
       const el = composerShellRef.current;
+      const cr = canvas.getBoundingClientRect();
       if (el) {
         const r = el.getBoundingClientRect();
-        if (r.width > 40) return { cx: r.left + r.width * 0.5, top: r.top, w: r.width };
+        if (r.width > 40) {
+          return { cx: r.left - cr.left + r.width * 0.5, top: r.top - cr.top, w: r.width };
+        }
       }
       return { cx: W * 0.5, top: H - 68 + liftY, w: Math.min(680, W - 280) };
     };
@@ -506,7 +519,7 @@ export function BalloonArcheryIngest({
       a.recoil = 0.9;
       a.drawCharge = 0;
       // Wobble the target balloon right as the arrow whizzes past!
-      setTimeout(() => {
+      scheduleTimeout(() => {
         if (!b.popped) {
           b.wobble = 1.25;
           b.bounceY = -7;
@@ -1231,7 +1244,7 @@ export function BalloonArcheryIngest({
             if (!fadeTriggered) {
               fadeTriggered = true;
               setFadingOut(true);
-              setTimeout(() => {
+              scheduleTimeout(() => {
                 if (composerShellRef.current) composerShellRef.current.style.transform = "";
                 setStageVisible(false);
                 setFadingOut(false);
@@ -1408,6 +1421,8 @@ export function BalloonArcheryIngest({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      pendingTimers.forEach((id) => window.clearTimeout(id));
+      pendingTimers.length = 0;
       parentRo?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", resize);

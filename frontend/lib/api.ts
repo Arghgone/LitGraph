@@ -226,6 +226,7 @@ export interface WorkspaceInfo {
   active: boolean;
   is_default: boolean;
   paper_count: number;
+  chat_count?: number;
   created_at?: number;
 }
 
@@ -395,7 +396,7 @@ export interface IngestPhaseEvent {
 
 export interface PaperProgressEvent {
   type: "paper_progress";
-  phase: "ast_build" | "embed_index" | "delta_skip";
+  phase: "ast_build" | "parsed" | "embed_index" | "delta_skip";
   paper_id: string;
   completed: number;
   total: number;
@@ -608,13 +609,16 @@ export async function streamIngest(
     onError?: (err: string) => void;
   },
   signal?: AbortSignal,
-  opts?: { force?: boolean; deep_scientific?: boolean }
+  opts?: { force?: boolean; deep_scientific?: boolean; force_ocr?: boolean }
 ): Promise<void> {
   if (opts?.force !== undefined && !formData.has("force")) {
     formData.set("force", String(opts.force));
   }
   if (opts?.deep_scientific !== undefined && !formData.has("deep_scientific")) {
     formData.set("deep_scientific", String(opts.deep_scientific));
+  }
+  if (opts?.force_ocr !== undefined && !formData.has("force_ocr")) {
+    formData.set("force_ocr", String(opts.force_ocr));
   }
   const res = await fetch(`${getApiBase()}/api/ingest/stream`, {
     method: "POST",

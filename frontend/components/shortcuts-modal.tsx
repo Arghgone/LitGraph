@@ -23,9 +23,11 @@ const GROUPS = [
     title: "Chat & Voice",
     items: [
       { keys: ["/"], desc: "Focus chat composer" },
-      { keys: ["Enter"], desc: "Send message" },
+      { keys: ["@"], desc: "Paper-scope mention autocomplete" },
+      { keys: ["Enter"], desc: "Send message (or stop dictation)" },
       { keys: ["Shift", "Enter"], desc: "Insert new line" },
-      { keys: ["Alt", "H"], desc: "Toggle voice dictation" },
+      { keys: ["Alt", "H"], desc: "Toggle voice dictation (or Win+H)" },
+      { keys: ["Enter", "Enter"], desc: "Stop dictation, then send query" },
     ],
   },
   {

@@ -1322,6 +1322,7 @@ async def ingest_stream(
     mode: str = Form(default="auto"),
     hybrid_mode: str = Form(default="auto"),
     ocr: bool = Form(default=False),
+    force_ocr: bool = Form(default=False),
     vram_swap: bool | None = Form(default=None),
     keep_hybrid_warm: bool = Form(default=False),
     force: bool = Form(default=False),
@@ -1386,8 +1387,9 @@ async def ingest_stream(
         saved_paths.append(dest)
         file_meta.append({"name": safe_name, "size_mb": round(len(raw) / (1024 ** 2), 2)})
 
+    effective_ocr = bool(ocr or force_ocr)
     scanned_detected = False
-    if deep_scientific:
+    if deep_scientific or effective_ocr:
         resolved_mode = "hybrid"
     elif req_mode == "auto":
         has_scanned = any(
@@ -1516,7 +1518,7 @@ async def ingest_stream(
                         )
                         indexed = run_ingest_pipeline(
                             saved_paths,
-                            do_ocr=bool((ocr or scanned_detected) and resolved_mode == "hybrid"),
+                            do_ocr=bool((effective_ocr or scanned_detected) and resolved_mode == "hybrid"),
                             mode=resolved_mode,
                             hybrid_mode=hybrid_mode,
                             verbose=verbose,

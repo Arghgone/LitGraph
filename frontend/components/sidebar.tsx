@@ -24,7 +24,6 @@ import {
   User,
   X,
 } from "lucide-react";
-import { Sidebar as AceternitySidebar, SidebarBody } from "@/components/ui/sidebar";
 import type { ChatExportItem, CorpusItem, StatusResponse, WorkspaceInfo } from "@/lib/api";
 import type { SavedChatThread } from "@/lib/chat-store";
 import type { PinnedFinding } from "@/lib/findings-store";
@@ -112,7 +111,6 @@ export function LitgraphSidebar({
 }: LitgraphSidebarProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const [engaged, setEngaged] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [chatSearch, setChatSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -143,7 +141,6 @@ export function LitgraphSidebar({
     const next = !effectiveOpen;
     setPinned(next);
     setOpen(next);
-    setEngaged(false);
   };
 
   const filteredThreads = useMemo(() => {
@@ -186,26 +183,19 @@ export function LitgraphSidebar({
   const focusSearch = () => {
     setPinned(true);
     setOpen(true);
-    setEngaged(true);
     setTimeout(() => {
       searchInputRef.current?.focus();
     }, 180);
   };
 
   return (
-    <div
-      ref={wrapperRef}
-      className={`relative h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-out ${
-        effectiveOpen ? "w-[272px]" : "w-12"
+    <aside
+      ref={wrapperRef as React.RefObject<HTMLElement>}
+      aria-label="Workspace sidebar"
+      className={`lg-glass-panel relative flex h-full shrink-0 flex-col justify-between overflow-x-hidden border-r px-2.5 py-3 transition-[width] duration-300 ease-out ${
+        effectiveOpen ? "w-[272px] max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40" : "w-12"
       }`}
     >
-      <div className="h-full w-full">
-      <AceternitySidebar
-        open={effectiveOpen}
-        setOpen={setOpen}
-        animate={false}
-      >
-        <SidebarBody className="lg-glass-panel !h-full !w-full !justify-between overflow-x-hidden border-r !px-2.5 !py-3">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
             {effectiveOpen ? (
               <>
@@ -771,9 +761,6 @@ export function LitgraphSidebar({
               </div>
             )}
           </div>
-        </SidebarBody>
-      </AceternitySidebar>
-      </div>
-    </div>
+    </aside>
   );
 }

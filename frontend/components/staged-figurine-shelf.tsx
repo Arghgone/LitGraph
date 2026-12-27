@@ -25,6 +25,8 @@ export interface StagedFigurineShelfProps {
   setDeepScientific: (v: boolean) => void;
   forceParse: boolean;
   setForceParse: (v: boolean) => void;
+  forceOcr?: boolean;
+  setForceOcr?: (v: boolean) => void;
   ingestActive: boolean;
   onRemoveFile: (name: string) => void;
   onClearAll: () => void;
@@ -43,6 +45,8 @@ export function StagedFigurineShelf({
   setDeepScientific,
   forceParse,
   setForceParse,
+  forceOcr = false,
+  setForceOcr,
   ingestActive,
   onRemoveFile,
   onClearAll,
@@ -180,7 +184,7 @@ export function StagedFigurineShelf({
                       : files.filter((f) => !indexedNames.has(f.name.toLowerCase())).length;
                     return nNew === 0
                       ? "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#949cfe]/35 bg-[#4949fe]/15 px-4 py-1.5 text-xs font-medium text-[#cedffc] transition-colors hover:bg-[#4949fe]/25"
-                      : "inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#f1f0ff] px-4 py-1.5 text-xs font-medium text-[#050410] shadow-[0_4px_18px_rgba(241,240,255,0.16)] transition-all hover:bg-white active:scale-[0.98]";
+                      : "inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#14162e] px-4 py-1.5 text-xs font-medium text-white shadow-[0_4px_18px_rgba(20,22,46,0.18)] transition-all hover:bg-[#1e2248] dark:bg-[#f1f0ff] dark:text-[#050410] dark:hover:bg-white active:scale-[0.98]";
                   })()}
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
@@ -209,6 +213,17 @@ export function StagedFigurineShelf({
                   />
                   <span>Force Re-Parse</span>
                 </label>
+                {setForceOcr && (
+                  <label className="flex cursor-pointer select-none items-center gap-1" title="Force OCR on uploaded PDFs">
+                    <input
+                      type="checkbox"
+                      checked={forceOcr}
+                      onChange={(e) => setForceOcr(e.target.checked)}
+                      className="accent-[#4949fe]"
+                    />
+                    <span>Force OCR</span>
+                  </label>
+                )}
               </div>
             </div>
           </div>

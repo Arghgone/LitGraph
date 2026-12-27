@@ -504,19 +504,11 @@ export function GraphExplorer({
       scheduleStep();
     };
 
-    const onResize = () => {
-      resize();
-      draw();
-    };
-    window.removeEventListener("resize", resize);
-    window.addEventListener("resize", onResize);
-
     scheduleStep();
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("resize", onResize);
       requestDrawRef.current = () => {};
       reheatRef.current = () => {};
     };
