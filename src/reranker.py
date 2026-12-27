@@ -85,8 +85,9 @@ def _select_with_mmr(
     *,
     top_k: int,
     dup_cosine: float = 0.90,
+    max_per_page: int | None = None,
 ) -> list[dict]:
-    """Select top_k diverse candidates via lightweight MMR deduplication (collapses cosine > 0.90)."""
+    """Select top_k diverse candidates via lightweight cosine dedup (> 0.90) + soft max_per_page cap."""
     if not scored:
         return []
     tf_vecs = [
@@ -95,14 +96,29 @@ def _select_with_mmr(
     ]
     selected: list[dict] = []
     selected_vecs: list[Counter[str]] = []
+    skipped_for_page_cap: list[dict] = []
+    page_counts: dict[tuple[str, int], int] = {}
+    enforce_cap = max_per_page is not None and max_per_page > 0
 
     for rec, vec in zip(scored, tf_vecs):
         if len(selected) >= top_k:
             break
         if any(_text_cosine(vec, sv) > dup_cosine for sv in selected_vecs):
             continue
+        pkey = (str(rec.get("paper_id") or ""), int(rec.get("page_no", 0) or 0))
+        if enforce_cap and page_counts.get(pkey, 0) >= max_per_page:
+            skipped_for_page_cap.append(rec)
+            continue
         selected.append(rec)
         selected_vecs.append(vec)
+        page_counts[pkey] = page_counts.get(pkey, 0) + 1
+
+    # Soft fallback: never starve short/single-page PDFs if page cap left slots unfilled
+    if enforce_cap and len(selected) < top_k and skipped_for_page_cap:
+        for rec in skipped_for_page_cap:
+            if len(selected) >= top_k:
+                break
+            selected.append(rec)
     return selected
 
 
@@ -190,14 +206,15 @@ class LitGraphReranker:
         max_per_page: int | None = None,
     ) -> list[dict]:
         """Score candidates across 1+ queries, apply MMR dedup, and gate on sigmoid relative margin."""
+        effective_max_per_page = self.default_max_per_page if max_per_page is None else max_per_page
         if not records:
             return []
         if len(records) <= 1 or not self.enabled:
-            return _select_with_mmr(records, top_k=top_k)
+            return _select_with_mmr(records, top_k=top_k, max_per_page=effective_max_per_page)
 
         encoder = self._ensure_loaded()
         if encoder is None:
-            return _select_with_mmr(records, top_k=top_k)
+            return _select_with_mmr(records, top_k=top_k, max_per_page=effective_max_per_page)
 
         valid_queries = [q.strip() for q in queries if q and q.strip()]
         if not valid_queries:
@@ -227,7 +244,7 @@ class LitGraphReranker:
                 error=f"{type(exc).__name__}: {exc}",
                 status="warn",
             )
-            return _select_with_mmr(records, top_k=top_k)
+            return _select_with_mmr(records, top_k=top_k, max_per_page=effective_max_per_page)
 
         enriched_by_idx: list[dict] = []
         for idx, rec in enumerate(scored_records):
@@ -258,6 +275,8 @@ class LitGraphReranker:
             target_k = min(len(enriched_by_idx), 4) if low_conf else top_k
             selected: list[dict] = []
             selected_idxs: set[int] = set()
+            page_counts: dict[tuple[str, int], int] = {}
+            enforce_cap = effective_max_per_page is not None and effective_max_per_page > 0
             for qi in range(len(scored_queries)):
                 q_order = sorted(
                     range(len(scored_records)),
@@ -268,8 +287,13 @@ class LitGraphReranker:
                 for idx in q_order:
                     if idx in selected_idxs:
                         continue
-                    selected.append(enriched_by_idx[idx])
+                    cand = enriched_by_idx[idx]
+                    pkey = (str(cand.get("paper_id") or ""), int(cand.get("page_no", 0) or 0))
+                    if enforce_cap and page_counts.get(pkey, 0) >= effective_max_per_page:
+                        continue
+                    selected.append(cand)
                     selected_idxs.add(idx)
+                    page_counts[pkey] = page_counts.get(pkey, 0) + 1
                     picked_for_q += 1
                     if picked_for_q >= 2 or len(selected) >= target_k:
                         break
@@ -285,7 +309,7 @@ class LitGraphReranker:
                     key=lambda r: (r["confidence"], r["rerank_score"], r["wrrf_score"]),
                     reverse=True,
                 )
-                for r in _select_with_mmr(leftover, top_k=target_k - len(selected)):
+                for r in _select_with_mmr(leftover, top_k=target_k - len(selected), max_per_page=effective_max_per_page):
                     selected.append(r)
             out = selected[:target_k]
             if low_conf:
@@ -294,7 +318,7 @@ class LitGraphReranker:
         elif low_conf:
             # Keep up to 4 top candidates so header/metadata chunks still reach the synthesizer
             target_k = min(len(enriched), 4)
-            out = _select_with_mmr(enriched, top_k=target_k)
+            out = _select_with_mmr(enriched, top_k=target_k, max_per_page=effective_max_per_page)
             if len(out) < target_k:
                 seen_ids = {id(r) for r in out}
                 for r in enriched:
@@ -314,7 +338,7 @@ class LitGraphReranker:
             ]
             if len(filtered) < floor_k:
                 filtered = enriched[:floor_k]
-            out = _select_with_mmr(filtered, top_k=top_k)
+            out = _select_with_mmr(filtered, top_k=top_k, max_per_page=effective_max_per_page)
             if len(out) < floor_k:
                 seen_ids = {id(r) for r in out}
                 for r in enriched:

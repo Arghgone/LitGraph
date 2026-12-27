@@ -1245,6 +1245,7 @@ async def ingest_stream(
         detail = "No valid PDF files provided." + (f" Rejected: {'; '.join(rejected)}" if rejected else "")
         raise HTTPException(status_code=400, detail=detail)
 
+    scanned_detected = False
     if deep_scientific:
         resolved_mode = "hybrid"
     elif mode == "auto":
@@ -1260,6 +1261,7 @@ async def ingest_stream(
                 raise HTTPException(status_code=400, detail=f"Corrupt or unreadable PDF '{sp.name}': {exc}") from exc
             if st_info.get("likely_scanned_pages", 0) > 0:
                 has_scanned = True
+                scanned_detected = True
                 break
         resolved_mode = "hybrid" if has_scanned else "local"
     else:
@@ -1384,7 +1386,7 @@ async def ingest_stream(
                         )
                         indexed = run_ingest_pipeline(
                             saved_paths,
-                            do_ocr=(ocr and resolved_mode == "hybrid"),
+                            do_ocr=bool((ocr or scanned_detected) and resolved_mode == "hybrid"),
                             mode=resolved_mode,
                             hybrid_mode=hybrid_mode,
                             verbose=verbose,

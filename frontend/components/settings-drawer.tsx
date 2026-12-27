@@ -105,7 +105,7 @@ export function SettingsDrawer({
     setIsDark(dark);
   };
 
-  const temperature = tuning.temperature ?? 0.2;
+  const temperature = tuning.temperature ?? 0.15;
   const maxContextChars =
     tuning.maxContextChars ?? status?.defaults.max_context_chars ?? 16000;
 
@@ -377,7 +377,7 @@ export function SettingsDrawer({
                   <input
                     type="range"
                     min={4000}
-                    max={32000}
+                    max={28000}
                     step={1000}
                     value={maxContextChars}
                     onChange={(e) =>

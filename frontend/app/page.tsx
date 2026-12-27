@@ -237,12 +237,82 @@ export default function LitgraphWorkbench() {
   const [sparkLandedId, setSparkLandedId] = useState(0);
   const pendingSparkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const TUNING_STORAGE_KEY = "litgraph_tuning_v1";
   const [tuning, setTuning] = useState<RetrievalTuning>({
     topK: 6,
+    temperature: 0.15,
     rerank: true,
     decompose: true,
     disableThinking: true,
   });
+  const savedTuningKeysRef = useRef<Set<keyof RetrievalTuning>>(new Set());
+  const tuningHydratedRef = useRef(false);
+
+  const handleSetTuning: React.Dispatch<React.SetStateAction<RetrievalTuning>> = useCallback(
+    (action) => {
+      setTuning((prev) => {
+        const next = typeof action === "function" ? action(prev) : action;
+        const clamped: RetrievalTuning = {
+          ...next,
+          topK: Math.min(12, Math.max(1, Number(next.topK) || 6)),
+          ...(next.temperature !== undefined
+            ? { temperature: Math.min(1, Math.max(0, Number(next.temperature))) }
+            : {}),
+          ...(next.maxContextChars !== undefined
+            ? { maxContextChars: Math.min(28000, Math.max(2000, Number(next.maxContextChars))) }
+            : {}),
+        };
+        try {
+          window.localStorage.setItem(TUNING_STORAGE_KEY, JSON.stringify(clamped));
+        } catch {
+          /* ignore */
+        }
+        return clamped;
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(TUNING_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<RetrievalTuning>;
+        const patch: Partial<RetrievalTuning> = {};
+        if (typeof parsed.topK === "number" && Number.isFinite(parsed.topK)) {
+          patch.topK = Math.min(12, Math.max(1, Math.round(parsed.topK)));
+          savedTuningKeysRef.current.add("topK");
+        }
+        if (typeof parsed.temperature === "number" && Number.isFinite(parsed.temperature)) {
+          patch.temperature = Math.min(1, Math.max(0, parsed.temperature));
+          savedTuningKeysRef.current.add("temperature");
+        }
+        if (typeof parsed.maxContextChars === "number" && Number.isFinite(parsed.maxContextChars)) {
+          patch.maxContextChars = Math.min(28000, Math.max(2000, Math.round(parsed.maxContextChars)));
+          savedTuningKeysRef.current.add("maxContextChars");
+        }
+        if (typeof parsed.rerank === "boolean") {
+          patch.rerank = parsed.rerank;
+          savedTuningKeysRef.current.add("rerank");
+        }
+        if (typeof parsed.decompose === "boolean") {
+          patch.decompose = parsed.decompose;
+          savedTuningKeysRef.current.add("decompose");
+        }
+        if (typeof parsed.disableThinking === "boolean") {
+          patch.disableThinking = parsed.disableThinking;
+          savedTuningKeysRef.current.add("disableThinking");
+        }
+        if (Object.keys(patch).length > 0) {
+          setTuning((prev) => ({ ...prev, ...patch }));
+        }
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      tuningHydratedRef.current = true;
+    }
+  }, []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -304,14 +374,22 @@ export default function LitgraphWorkbench() {
       setStatus(st);
       setStatusLoaded(true);
       setBackendReady(true);
-      if (!defaultsHydratedRef.current && st.defaults) {
+      if (!defaultsHydratedRef.current && st.defaults && tuningHydratedRef.current) {
         defaultsHydratedRef.current = true;
-        setTuning({
-          topK: st.defaults.top_k,
-          rerank: st.defaults.reranker_enabled,
-          decompose: st.defaults.decompose_enabled,
-          disableThinking: st.defaults.disable_thinking,
-        });
+        const savedKeys = savedTuningKeysRef.current;
+        setTuning((prev) => ({
+          ...prev,
+          topK: savedKeys.has("topK") ? prev.topK : st.defaults.top_k,
+          temperature: savedKeys.has("temperature") ? prev.temperature : 0.15,
+          maxContextChars: savedKeys.has("maxContextChars")
+            ? prev.maxContextChars
+            : Math.min(28000, Math.max(2000, st.defaults.max_context_chars)),
+          rerank: savedKeys.has("rerank") ? prev.rerank : st.defaults.reranker_enabled,
+          decompose: savedKeys.has("decompose") ? prev.decompose : st.defaults.decompose_enabled,
+          disableThinking: savedKeys.has("disableThinking")
+            ? prev.disableThinking
+            : st.defaults.disable_thinking,
+        }));
       }
       setCorpus(corp.papers ?? []);
       if (wsRes) {
@@ -796,7 +874,13 @@ export default function LitgraphWorkbench() {
             query,
             history,
             top_k: tuning.topK,
-            max_context_chars: tuning.maxContextChars ?? status?.defaults.max_context_chars,
+            temperature: tuning.temperature ?? 0.15,
+            max_context_chars:
+              tuning.maxContextChars !== undefined
+                ? Math.min(28000, Math.max(2000, tuning.maxContextChars))
+                : status?.defaults.max_context_chars !== undefined
+                  ? Math.min(28000, Math.max(2000, status.defaults.max_context_chars))
+                  : undefined,
             rerank: tuning.rerank,
             decompose: tuning.decompose,
             disable_thinking: tuning.disableThinking,
@@ -2120,7 +2204,7 @@ export default function LitgraphWorkbench() {
         onToggleMute={toggleMute}
         status={status}
         tuning={tuning}
-        setTuning={setTuning}
+        setTuning={handleSetTuning}
         onOpenDiagnostics={() => setDrawerOpen(true)}
         ttsVoice={ttsVoice}
         onChangeTtsVoice={(v) => {

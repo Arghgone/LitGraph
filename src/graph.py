@@ -1241,6 +1241,9 @@ class LocalBackend(GraphBackend):
                         "page_no": int(t.get("page_no") or 1),
                         "bbox": t.get("bbox") or [],
                         "section": t.get("section") or "",
+                        "caption": t.get("caption", ""),
+                        "needs_hybrid": bool(t.get("needs_hybrid", False)),
+                        "row_index_text": t.get("row_index_text", ""),
                     }
                 )
         for k, f in enumerate(data.get("figures") or []):
