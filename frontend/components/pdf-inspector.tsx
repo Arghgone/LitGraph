@@ -319,6 +319,7 @@ export function PdfInspector({
   const [compareMode, setCompareMode] = useState(false);
   const [comparePaperId, setComparePaperId] = useState<string | null>(null);
   const [comparePage, setComparePage] = useState(1);
+  const [compareDims, setCompareDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [compareNumPages, setCompareNumPages] = useState(0);
   const compareDocRef = useRef<PdfDocLike | null>(null);
   const compareCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -515,6 +516,8 @@ export function PdfInspector({
         const pdfPage = await doc.getPage(safe);
         if (mySeq !== compareSeqRef.current || cancelled) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssVp = pdfPage.getViewport({ scale: 1 });
+        setCompareDims({ w: Math.round(cssVp.width), h: Math.round(cssVp.height) });
         const hiVp = pdfPage.getViewport({ scale: debouncedZoom * dpr });
         canvas.width = Math.floor(hiVp.width);
         canvas.height = Math.floor(hiVp.height);
@@ -2234,7 +2237,10 @@ export function PdfInspector({
             {/* Comparison Paper Pane (when Compare mode is active in expanded view) */}
             {activeCompare && (
               <div
-                style={{ width: displayW, height: displayH }}
+                style={{
+                  width: compareDims.w ? Math.round(compareDims.w * liveScale) : displayW,
+                  height: compareDims.h ? Math.round(compareDims.h * liveScale) : displayH,
+                }}
                 className="relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
               >
                 <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 px-2.5 py-1.5 backdrop-blur-md">
@@ -2276,7 +2282,10 @@ export function PdfInspector({
                 </div>
                 <canvas
                   ref={compareCanvasRef}
-                  style={{ width: displayW ?? "auto", height: displayH ?? "auto" }}
+                  style={{
+                    width: compareDims.w ? Math.round(compareDims.w * liveScale) : (displayW ?? "auto"),
+                    height: compareDims.h ? Math.round(compareDims.h * liveScale) : (displayH ?? "auto"),
+                  }}
                   className="block bg-white"
                 />
               </div>

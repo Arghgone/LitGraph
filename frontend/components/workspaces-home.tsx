@@ -152,7 +152,7 @@ export function WorkspacesHome({
             style={{ width: 96, height: 96, transformOrigin: "center center", opacity: hideOrb ? 0 : 1 }}
             className="relative inline-flex shrink-0 items-center justify-center will-change-transform"
           >
-            <ThermalOrb size={96} active={false} />
+            {!hideOrb && <ThermalOrb size={96} active={false} />}
           </div>
         </div>
 
