@@ -355,7 +355,7 @@ const MemoizedAssistantMarkdown = React.memo(
     const animateRef = useRef(false);
     animateRef.current = everStreamedRef.current && crystalPhase === "active";
     const keepSpanRef = useRef(false);
-    keepSpanRef.current = everStreamedRef.current;
+    keepSpanRef.current = everStreamedRef.current && crystalPhase === "active";
 
     const renderWithCitations = useCallback((children: React.ReactNode): React.ReactNode => {
       const msgRecords = recordsRef.current;
@@ -912,7 +912,11 @@ export function ChatPanel({
     if (hydratedThreadKeyRef.current === key) return;
     hydratedThreadKeyRef.current = key;
     if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      const el = scrollRef.current;
+      const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+      if (isNearBottom) {
+        el.scrollTop = el.scrollHeight;
+      }
     }
   }, [activeWorkspace, messages, isStreaming]);
 
@@ -998,6 +1002,17 @@ export function ChatPanel({
     return () => anim.cancel();
   }, [messages, isStreaming]);
 
+  const vanishRafRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (vanishRafRef.current) {
+        cancelAnimationFrame(vanishRafRef.current);
+        vanishRafRef.current = 0;
+      }
+    };
+  }, []);
+
   const fireVanishBurst = useCallback(() => {
     const canvas = vanishCanvasRef.current;
     if (!canvas) return;
@@ -1020,7 +1035,6 @@ export function ChatPanel({
       color: colors[i % colors.length],
     }));
 
-    let raf = 0;
     let last = performance.now();
     const step = (now: number) => {
       const dt = Math.min(0.04, (now - last) / 1000);
@@ -1039,10 +1053,14 @@ export function ChatPanel({
         }
       }
       ctx.globalAlpha = 1;
-      if (alive) raf = requestAnimationFrame(step);
-      else ctx.clearRect(0, 0, r.width, r.height);
+      if (alive) vanishRafRef.current = requestAnimationFrame(step);
+      else {
+        vanishRafRef.current = 0;
+        ctx.clearRect(0, 0, r.width, r.height);
+      }
     };
-    raf = requestAnimationFrame(step);
+    if (vanishRafRef.current) cancelAnimationFrame(vanishRafRef.current);
+    vanishRafRef.current = requestAnimationFrame(step);
   }, []);
 
   const launchPrompt = useCallback(

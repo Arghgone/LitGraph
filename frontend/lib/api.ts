@@ -527,6 +527,7 @@ export async function streamSSE(
     const { value, done } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
+    buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
     let sepIdx = buffer.indexOf("\n\n");
     while (sepIdx !== -1) {

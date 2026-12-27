@@ -116,6 +116,16 @@ export function LitgraphSidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [confirmDeletePaper, setConfirmDeletePaper] = useState<string | null>(null);
+  const [confirmDeleteExport, setConfirmDeleteExport] = useState<string | null>(null);
+  const [copiedFindingId, setCopiedFindingId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const [threadsOpen, setThreadsOpen] = useState(true);
   const [corpusOpen, setCorpusOpen] = useState(true);
   const [exportsOpen, setExportsOpen] = useState(true);
@@ -251,10 +261,11 @@ export function LitgraphSidebar({
                             {chatSearch ? "No matching chats" : "No saved chats yet"}
                           </div>
                         ) : (
-                          visibleThreads.map(({ thread: th, matchedInBody }) => {
+                          visibleThreads.map(({ thread: th, matchedInBody }, thIdx) => {
                             const isCurrent = th.id === activeThreadId;
                             const isRenaming = renamingId === th.id;
                             const menuOpen = openMenuId === th.id;
+                            const flipUp = visibleThreads.length > 2 && thIdx >= visibleThreads.length - 2;
                             const turnCount = th.messages.filter((m) => m.role === "user").length;
                             return (
                               <div
@@ -328,7 +339,9 @@ export function LitgraphSidebar({
                                     {menuOpen && (
                                       <div
                                         onClick={(e) => e.stopPropagation()}
-                                        className="absolute right-1 top-8 z-50 w-36 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 shadow-2xl backdrop-blur-xl"
+                                        className={`absolute right-1 z-50 w-36 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1 shadow-2xl backdrop-blur-xl ${
+                                          flipUp ? "bottom-full mb-1" : "top-8"
+                                        }`}
                                       >
                                         {onTogglePinThread && (
                                           <button
@@ -484,17 +497,42 @@ export function LitgraphSidebar({
                                     {paper.chunks}c · {paper.tables}t · {paper.figures}f
                                   </div>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeletePaper(paper.paper_id);
-                                  }}
-                                  title={`Remove ${paper.paper_id}`}
-                                  className="cursor-pointer text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-primary)] group-hover:opacity-100"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {confirmDeletePaper === paper.paper_id ? (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="flex shrink-0 items-center gap-1"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onDeletePaper(paper.paper_id);
+                                        setConfirmDeletePaper(null);
+                                      }}
+                                      className="cursor-pointer rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] text-rose-300 hover:bg-rose-500/35"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeletePaper(null)}
+                                      className="cursor-pointer rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmDeletePaper(paper.paper_id);
+                                    }}
+                                    title={`Remove ${paper.paper_id}`}
+                                    className="cursor-pointer text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-primary)] group-hover:opacity-100"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                               </div>
                             );
                           })
@@ -550,13 +588,23 @@ export function LitgraphSidebar({
                               key={item.id}
                               onClick={() => {
                                 navigator.clipboard?.writeText(item.answer).catch(() => {});
+                                setCopiedFindingId(item.id);
+                                if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+                                copyTimerRef.current = setTimeout(() => setCopiedFindingId(null), 1500);
                               }}
                               title="Click to copy finding"
                               className="group flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]"
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-[13px] font-medium leading-snug text-[var(--text-primary)]">
-                                  {item.query || "Pinned finding"}
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <div className="truncate text-[13px] font-medium leading-snug text-[var(--text-primary)]">
+                                    {item.query || "Pinned finding"}
+                                  </div>
+                                  {copiedFindingId === item.id && (
+                                    <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] text-emerald-400">
+                                      Copied
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="line-clamp-2 text-[11px] text-[var(--text-muted)]">
                                   {item.answer.slice(0, 120)}
@@ -640,17 +688,42 @@ export function LitgraphSidebar({
                                 </div>
                               </div>
                               {onDeleteExport && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeleteExport(item.filename);
-                                  }}
-                                  title={`Delete ${item.filename}`}
-                                  className="cursor-pointer text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-primary)] group-hover:opacity-100"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                confirmDeleteExport === item.filename ? (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="flex shrink-0 items-center gap-1"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onDeleteExport(item.filename);
+                                        setConfirmDeleteExport(null);
+                                      }}
+                                      className="cursor-pointer rounded bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] text-rose-300 hover:bg-rose-500/35"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteExport(null)}
+                                      className="cursor-pointer rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmDeleteExport(item.filename);
+                                    }}
+                                    title={`Delete ${item.filename}`}
+                                    className="cursor-pointer text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-primary)] group-hover:opacity-100"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )
                               )}
                             </div>
                           ))}
