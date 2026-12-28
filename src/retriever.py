@@ -47,8 +47,12 @@ GENERIC_ACADEMIC_STOP = STOPWORDS | {
 ACRONYM_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9\-]{1,15}\b")
 
 
-def extract_mentioned_papers(query: str, paper_ids: set[str]) -> list[str]:
-    """Detect explicitly named documents (filename or stem) with strict token boundaries."""
+def extract_mentioned_papers(
+    query: str,
+    paper_ids: set[str],
+    aliases: dict[str, list[str]] | None = None,
+) -> list[str]:
+    """Detect explicitly named documents (filename, stem, or unique Page-1 alias) with strict boundaries."""
     q_low = query.lower()
     found: list[tuple[int, str]] = []
     for pid in sorted(paper_ids):
@@ -60,6 +64,16 @@ def extract_mentioned_papers(query: str, paper_ids: set[str]) -> list[str]:
             m_stem = re.search(rf"(?<![a-z0-9]){re.escape(stem_low)}(?![a-z0-9])", q_low)
             if m_stem:
                 pos = m_stem.start()
+        if pos == -1 and aliases:
+            for al in aliases.get(pid) or ():
+                al_str = str(al or "").strip()
+                if len(al_str) < 3:
+                    continue
+                # Match derived Page-1 aliases case-sensitively with strict alphanumeric boundaries
+                m_al = re.search(rf"(?<![A-Za-z0-9]){re.escape(al_str)}(?![A-Za-z0-9])", query)
+                if m_al:
+                    pos = m_al.start()
+                    break
         if pos != -1:
             found.append((pos, pid))
     found.sort(key=lambda x: x[0])
@@ -597,8 +611,13 @@ class LitGraphRetriever:
         all_papers = self.backend.indexed_paper_ids()
         paper_count = len(all_papers)
 
-        # Check explicit paper mentions on the RAW user query FIRST so history can never hijack them
-        raw_mentioned = extract_mentioned_papers(query, all_papers)
+        # Check explicit paper mentions (filename/stem + corpus-unique Page-1 aliases) on RAW query FIRST
+        unique_aliases = (
+            self.backend.unique_page1_aliases()
+            if hasattr(self.backend, "unique_page1_aliases")
+            else None
+        )
+        raw_mentioned = extract_mentioned_papers(query, all_papers, aliases=unique_aliases)
         t_rw0 = time.perf_counter()
         rewrite_meta = _rewrite_query_with_history(query, history, raw_mentioned=raw_mentioned)
         rewrite_ms = round((time.perf_counter() - t_rw0) * 1000, 1)
@@ -607,13 +626,13 @@ class LitGraphRetriever:
         if raw_mentioned:
             mentioned = raw_mentioned
         else:
-            mentioned = extract_mentioned_papers(effective_query, all_papers)
+            mentioned = extract_mentioned_papers(effective_query, all_papers, aliases=unique_aliases)
             if not mentioned and active_paper_ids:
                 mentioned = [pid for pid in active_paper_ids if pid in all_papers]
             if not mentioned and rewrite_meta["continue_prior_docs"] and history:
                 for turn in reversed(history[-4:]):
                     if turn.get("role") == "assistant":
-                        prior_cited = extract_mentioned_papers(str(turn.get("content") or ""), all_papers)
+                        prior_cited = extract_mentioned_papers(str(turn.get("content") or ""), all_papers, aliases=unique_aliases)
                         if prior_cited:
                             mentioned = prior_cited
                             break
@@ -658,7 +677,9 @@ class LitGraphRetriever:
         recall_ms = 0.0
         rerank_ms = 0.0
 
-        # Explicit structural routing only: GRAPH, GLOBAL, or unified score-driven retrieval
+        # Explicit structural routing only: GRAPH, GLOBAL (never when >=2 papers are named), or score-driven LOCAL
+        if len(mentioned) >= 2 and mode == "GLOBAL":
+            mode = "LOCAL"
         if mode not in {"GRAPH", "GLOBAL"}:
             mode = "LOCAL"
 
@@ -730,13 +751,20 @@ class LitGraphRetriever:
                 reranked = candidates[:effective_k]
             records = list(reranked)
             covered = {r.get("paper_id") for r in records}
-            n_cards = max(1, len(cards))
+            uncovered_cards = [
+                card for card in cards
+                if card.get("paper_id") and card.get("paper_id") not in covered
+            ]
+            # Cap summary cards so unrelated summaries never crowd out real retrieved evidence chunks.
+            max_summary_cards = min(len(uncovered_cards), max(0, min(4, 12 - len(records))))
             budget_chars = max(2000, int(get_settings().max_context_chars))
-            per_paper_cap = max(280, (budget_chars // n_cards) - 110)
-            for card in cards:
+            summary_budget = int(budget_chars * 0.30)
+            per_paper_cap = max(220, (summary_budget // max(1, max_summary_cards)) - 80)
+            added_summaries = 0
+            for card in uncovered_cards:
+                if added_summaries >= max_summary_cards:
+                    break
                 pid = card.get("paper_id")
-                if not pid or pid in covered:
-                    continue
                 summary_text = " ".join(
                     f"{lbl}: {card[fld]}"
                     for lbl, fld in (("Findings", "findings"), ("Methodology", "methodology"), ("Benchmarks", "benchmarks"))
@@ -766,6 +794,7 @@ class LitGraphRetriever:
                         "is_summary": True,
                     }
                 )
+                added_summaries += 1
 
         elif mode == "MULTI_PAPER":
             targets = multi_targets if len(multi_targets) >= 2 else (mentioned if len(mentioned) >= 2 else inferred_ids)
@@ -832,18 +861,45 @@ class LitGraphRetriever:
                 cand_k=cand_k,
                 mentioned=mentioned,
             )
+            if len(mentioned) >= 2:
+                seen_cids = {str(r.get("cid") or "") for r in records}
+                for m_pid in mentioned:
+                    per_cnt = sum(1 for r in records if r.get("paper_id") == m_pid)
+                    if per_cnt < 4:
+                        m_hits = self.backend.retrieve_local(
+                            effective_query,
+                            q_emb,
+                            top_k=6,
+                            paper_ids={m_pid},
+                            lexical_query=effective_query,
+                        )
+                        for mh in m_hits:
+                            mcid = str(mh.get("cid") or "")
+                            if mcid and mcid not in seen_cids:
+                                records.append(mh)
+                                seen_cids.add(mcid)
             recall_ms = (time.perf_counter() - t_r0) * 1000
             raw_candidates = list(records)
-            effective_k = min(10, max(k, 8)) if len(sub_queries_raw) >= 2 else min(10, max(k, 8))
+            effective_k = min(10, max(k, 8))
             if use_rerank:
                 t_rr0 = time.perf_counter()
                 rerank_subs = [effective_query] + [sq for sq in sub_queries_raw[1:] if sq.lower() != effective_query.lower()]
-                records = self.reranker.rerank_multi(
-                    rerank_subs,
-                    records,
-                    top_k=effective_k,
-                    score_driven=True,
-                )
+                if len(mentioned) >= 2:
+                    min_per = min(2, max(1, effective_k // len(mentioned)))
+                    records = self.reranker.rerank_multi(
+                        rerank_subs,
+                        records,
+                        top_k=effective_k,
+                        target_papers=list(mentioned),
+                        min_per_paper=min_per,
+                    )
+                else:
+                    records = self.reranker.rerank_multi(
+                        rerank_subs,
+                        records,
+                        top_k=effective_k,
+                        score_driven=True,
+                    )
                 rerank_ms = (time.perf_counter() - t_rr0) * 1000
             else:
                 records = records[:effective_k]

@@ -368,6 +368,92 @@ class SQLiteBackend:
                     out[h] = np.frombuffer(r["vec"], dtype=np.float32).tolist()
             return out
 
+    def unique_page1_aliases(self) -> dict[str, list[str]]:
+        """Return corpus-unique (page1_df == 1) mixed-case/alphanumeric/acronym Page-1 identifiers."""
+        self._ensure_vec_cache()
+        rev = self._cached_revision
+        cached = getattr(self, "_cached_unique_aliases", None)
+        if cached is not None and cached[0] == rev:
+            return cached[1]
+
+        alias_tok_re = re.compile(r"\b([A-Za-z][A-Za-z0-9_-]{2,24})\b")
+        title_case_re = re.compile(r"^[A-Z][a-z]+$")
+        mixed_case_re = re.compile(r"[a-z][A-Z]|[A-Z].*[a-z].*[A-Z]")
+        allcaps_re = re.compile(r"^[A-Z][A-Z0-9_-]{2,15}$")
+        lower_word_re = re.compile(r"\b[a-z]{2,}\b")
+        alpha_word_re = re.compile(r"[A-Za-z]{2,}")
+
+        with self._connect() as conn:
+            docs = conn.execute(
+                "SELECT id, filename, title, aliases_json FROM documents ORDER BY filename ASC"
+            ).fetchall()
+            if not docs:
+                self._cached_unique_aliases = (rev, {})
+                return {}
+            p1_rows = conn.execute(
+                "SELECT doc_id, text FROM units WHERE page_no = 1 AND kind = 'child'"
+            ).fetchall()
+
+        p1_by_doc: dict[int, list[str]] = {}
+        for r in p1_rows:
+            p1_by_doc.setdefault(int(r["doc_id"]), []).append(str(r["text"] or ""))
+
+        # Collect all lowercase words appearing anywhere in Page-1 texts (case-sensitive).
+        # An ALL-CAPS word whose lowercase form exists as ordinary prose is not an acronym.
+        workspace_lower_words: set[str] = set()
+        doc_blobs: dict[str, list[str]] = {}
+        for d in docs:
+            doc_id = int(d["id"])
+            fn = str(d["filename"])
+            blobs = [str(d["title"] or ""), *p1_by_doc.get(doc_id, [])]
+            try:
+                stored_aliases = json.loads(d["aliases_json"] or "[]")
+                if isinstance(stored_aliases, list):
+                    blobs.extend(str(a) for a in stored_aliases if a)
+            except Exception:
+                pass
+            doc_blobs[fn] = blobs
+            for blob in blobs:
+                for lw in lower_word_re.findall(blob):
+                    workspace_lower_words.add(lw)
+
+        per_doc_cands: dict[str, dict[str, str]] = {}  # fn -> {lower: original_case}
+        df_counter: dict[str, int] = {}
+        for fn, blobs in doc_blobs.items():
+            cands: dict[str, str] = {}
+            for blob in blobs:
+                for line in blob.splitlines():
+                    alpha_toks = alpha_word_re.findall(line)
+                    is_allcaps_line = (
+                        bool(alpha_toks)
+                        and (sum(1 for t in alpha_toks if t.isupper()) / len(alpha_toks)) >= 0.50
+                    )
+                    for tok in alias_tok_re.findall(line):
+                        clean = tok.rstrip("_-")
+                        if len(clean) < 3:
+                            continue
+                        if title_case_re.match(clean):
+                            continue
+                        is_mixed = bool(mixed_case_re.search(clean))
+                        has_alpha_and_digit = any(c.isalpha() for c in clean) and any(c.isdigit() for c in clean)
+                        is_allcaps = bool(allcaps_re.match(clean)) and not is_allcaps_line
+                        if not (is_mixed or has_alpha_and_digit or is_allcaps):
+                            continue
+                        low = clean.lower()
+                        if is_allcaps and low in workspace_lower_words:
+                            continue
+                        cands.setdefault(low, clean)
+            per_doc_cands[fn] = cands
+            for low in cands:
+                df_counter[low] = df_counter.get(low, 0) + 1
+
+        unique_map: dict[str, list[str]] = {
+            fn: sorted(orig for low, orig in cands.items() if df_counter.get(low, 0) == 1)
+            for fn, cands in per_doc_cands.items()
+        }
+        self._cached_unique_aliases = (rev, unique_map)
+        return unique_map
+
     def paper_catalog(self) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(
