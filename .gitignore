@@ -36,3 +36,4 @@ bench_rounds_v3.py
 
 models/fastembed_cache/
 heldout_pdfs/
+eval/.cache_*/

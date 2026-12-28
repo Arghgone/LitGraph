@@ -101,6 +101,74 @@ def rewrite_evidence_ids(text: str, evidence_map: dict[str, dict] | None) -> tup
     return _EVID_BRACKET_RE.sub(_repl, text), warnings
 
 
+_TABLE_RULE_UNIT_RE = re.compile(r"^[\s|\-:]+$")
+_CITE_ONE_PAT = r"\[[^\[\],]+?\.pdf,\s*(?:Pages?|pp?\.?)\s*\d+(?:\s*[-–]\s*\d+)?(?:\s*,\s*[^\[\]]+)?\]"
+_ADJ_CITE_RUN_RE = re.compile(rf"{_CITE_ONE_PAT}(?:\s+{_CITE_ONE_PAT})+", re.I)
+
+
+def detect_and_trim_repetition(
+    text: str,
+    *,
+    min_len: int = 4,
+    max_len: int = 60,
+    min_repeats: int = 6,
+) -> tuple[str, bool]:
+    """Detect >= min_repeats consecutive tail copies of a 4..60 char unit and trim to 1 copy."""
+    if not text or len(text) < min_len * min_repeats:
+        return text, False
+    for unit_len in range(min_len, min(max_len, len(text) // min_repeats) + 1):
+        unit = text[-unit_len:]
+        if not unit.strip() or len(set(unit.strip())) <= 1:
+            continue
+        if _TABLE_RULE_UNIT_RE.fullmatch(unit):
+            continue
+        if text.endswith(unit * min_repeats):
+            pos = len(text)
+            while pos >= unit_len and text[pos - unit_len : pos] == unit:
+                pos -= unit_len
+            return text[: pos + unit_len], True
+    return text, False
+
+
+def guard_token_stream(pieces, *, min_len: int = 4, max_len: int = 60, min_repeats: int = 6) -> tuple[str, bool]:
+    """Consume a token stream, stopping immediately on a degenerate repetition loop and trimming the tail."""
+    acc = ""
+    triggered = False
+    for piece in pieces:
+        if not piece:
+            continue
+        acc += piece
+        trimmed, hit = detect_and_trim_repetition(acc, min_len=min_len, max_len=max_len, min_repeats=min_repeats)
+        if hit:
+            acc = trimmed
+            triggered = True
+            break
+    return acc, triggered
+
+
+def collapse_duplicate_citations(text: str) -> str:
+    """Collapse adjacent duplicate citations ([A] [A] -> [A]) and alternating pairs ([A] [B] [A] [B] -> [A] [B])."""
+    if not text:
+        return text
+
+    def _dedup_run(m: re.Match[str]) -> str:
+        run = m.group(0)
+        trailing = run[len(run.rstrip()) :]
+        cites = [cm.group(0) for cm in _CITE_REF_RE.finditer(run)]
+        if len(cites) < 2:
+            return run
+        out: list[str] = []
+        seen_norm: set[str] = set()
+        for c in cites:
+            key = re.sub(r"\s+", " ", c.strip().lower())
+            if key not in seen_norm:
+                seen_norm.add(key)
+                out.append(c)
+        return " ".join(out) + trailing
+
+    return _ADJ_CITE_RUN_RE.sub(_dedup_run, text)
+
+
 def validate_citations(
     answer: str,
     records: list[dict],
@@ -140,6 +208,8 @@ def validate_citations(
         return f"[unverified: {raw_pid}, {page_lbl}]"
 
     cleaned = _CITE_REF_RE.sub(_replace, rewritten)
+    cleaned = collapse_duplicate_citations(cleaned)
+    cleaned, _ = detect_and_trim_repetition(cleaned)
     return cleaned, warnings
 
 
@@ -286,9 +356,12 @@ _VALUE_VERIFY_RE = re.compile(
     re.I,
 )
 _PREMISE_INSTRUCTION = (
-    "\n\n[BEFORE ANSWERING] Output a single line `<premise_check>VERIFIED</premise_check>` or "
-    "`<premise_check>FALSE PREMISE: ...</premise_check>` comparing the question's claimed paper/entity/numbers "
-    "against [E#]. Then write your answer; if FALSE PREMISE, refute it in sentence 1 without repeating the false claim as fact."
+    "\n\n[BEFORE ANSWERING] Verify every factual attribution, direction, pairing, and number in the question "
+    "against the [E#] evidence FIRST. Output a single line `<premise_check>VERIFIED</premise_check>` or "
+    "`<premise_check>FALSE PREMISE: ...</premise_check>`. Then write your answer. "
+    "If ANY claim in the question is false, inverted, swapped, or attributed to the wrong method or paper, "
+    "start sentence 1 immediately with an explicit refutation (e.g., \"No — the evidence contradicts that claim:\") "
+    "and NEVER restate the false premise as fact."
 )
 
 
@@ -298,8 +371,27 @@ def _has_embedded_premise(query: str) -> bool:
     return bool(_PREMISE_QUERY_RE.search(q) or _VALUE_VERIFY_RE.search(q))
 
 
+_BARE_VERDICT_LABELS = (
+    "<premise_check>",
+    "verified",
+    "contradicted",
+    "supported",
+    "refuted",
+    "false premise",
+    "[verified",
+    "[contradicted",
+    "[supported",
+    "[refuted",
+    "[false premise",
+)
+_BARE_VERDICT_RE = re.compile(
+    r"^\s*(?:\[\s*)?(?:VERIFIED|CONTRADICTED|SUPPORTED|REFUTED|FALSE\s+PREMISE(?:\s*:[^\n]*)?)(?:\s*\])?\s*(?:[:.\-–—]\s*|\r?\n)+\s*",
+    re.I,
+)
+
+
 class _PremiseCheckStripper:
-    """Streaming stripper removing `<premise_check>...</premise_check>` with a 400-char safety cap."""
+    """Streaming stripper removing `<premise_check>...</premise_check>` or bare leading verdict labels."""
 
     def __init__(self, max_buf: int = 400) -> None:
         self._buf = ""
@@ -308,6 +400,12 @@ class _PremiseCheckStripper:
         self._max_buf = max_buf
         self._open = "<premise_check>"
         self._close = "</premise_check>"
+
+    def _could_be_bare_verdict(self, stripped_low: str) -> bool:
+        for lbl in _BARE_VERDICT_LABELS[1:]:
+            if lbl.startswith(stripped_low) or stripped_low.startswith(lbl):
+                return True
+        return False
 
     def feed(self, piece: str) -> str:
         if not piece:
@@ -319,11 +417,25 @@ class _PremiseCheckStripper:
             stripped = self._buf.lstrip()
             if not stripped:
                 return ""
-            if stripped.startswith(self._open):
+            stripped_low = stripped.lower()
+            if stripped_low.startswith(self._open):
                 self._in_tag = True
                 self._buf = stripped[len(self._open):]
-            elif self._open.startswith(stripped) and len(stripped) < len(self._open):
+            elif self._open.startswith(stripped_low) and len(stripped_low) < len(self._open):
                 return ""
+            elif self._could_be_bare_verdict(stripped_low):
+                m_verdict = _BARE_VERDICT_RE.match(self._buf)
+                if m_verdict:
+                    remainder = self._buf[m_verdict.end():]
+                    self._buf = ""
+                    self._decided = True
+                    return remainder
+                if "\n" not in stripped and len(stripped) < self._max_buf:
+                    return ""
+                self._decided = True
+                out = self._buf
+                self._buf = ""
+                return out
             else:
                 self._decided = True
                 out = self._buf
@@ -837,7 +949,6 @@ class LitGraphSynthesizer:
             "temperature": float(temperature),
             "top_p": 0.9,
             "max_tokens": 1400,
-            "repeat_penalty": 1.0,
             "cache_prompt": True,
             "stream": True,
         }
@@ -845,6 +956,7 @@ class LitGraphSynthesizer:
         stripper = _PremiseCheckStripper()
 
         async def _iter_with(ac: httpx.AsyncClient):
+            tail_acc = ""
             async with ac.stream(
                 "POST",
                 f"{self.server_root}/v1/chat/completions",
@@ -875,6 +987,11 @@ class LitGraphSynthesizer:
                     if piece:
                         clean_piece = stripper.feed(piece)
                         if clean_piece:
+                            tail_acc = (tail_acc + clean_piece)[-480:]
+                            _, looped = detect_and_trim_repetition(tail_acc)
+                            if looped:
+                                log_event("llm.repetition_guard", "triggered", tail_sample=tail_acc[-120:])
+                                break
                             yield clean_piece
                 tail = stripper.flush()
                 if tail:
@@ -991,7 +1108,7 @@ class LitGraphSynthesizer:
                     temperature=temperature,
                     top_p=0.9,
                     max_tokens=1400,
-                    extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
+                    extra_body={"cache_prompt": True},
                     stream=True,
                 )
             except Exception as first_exc:
@@ -1012,7 +1129,7 @@ class LitGraphSynthesizer:
                         temperature=temperature,
                         top_p=0.9,
                         max_tokens=1400,
-                        extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
+                        extra_body={"cache_prompt": True},
                         stream=True,
                     )
                 else:
@@ -1029,7 +1146,13 @@ class LitGraphSynthesizer:
                         yield piece
 
             gen = _strip_think_stream(_raw_tokens(), think_stats) if strip_think else _raw_tokens()
+            tail_acc = ""
             for piece in gen:
+                tail_acc = (tail_acc + piece)[-480:]
+                _, looped = detect_and_trim_repetition(tail_acc)
+                if looped:
+                    log_event("llm.repetition_guard", "triggered", tail_sample=tail_acc[-120:])
+                    break
                 out_chars += len(piece)
                 yield piece
 

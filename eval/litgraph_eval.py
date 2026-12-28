@@ -469,9 +469,28 @@ def closed_book(gold_path, tag):
     print(f"Dashboard -> {dash}")
 
 
-def run(pdf_dir, offline, tag, gold_path=GOLD):
+def _workspace_has_docs(ws_dir: Path) -> bool:
+    import sqlite3
+
+    db_path = ws_dir / "corpus.db"
+    if not db_path.exists():
+        return False
+    try:
+        con = sqlite3.connect(str(db_path))
+        cnt = int(con.execute("SELECT COUNT(*) FROM documents").fetchone()[0])
+        con.close()
+        return cnt > 0
+    except Exception:
+        return False
+
+
+def run(pdf_dir, offline, tag, gold_path=GOLD, reuse_workspace=None):
     gold = json.loads(Path(gold_path).read_text(encoding="utf-8"))
-    tmp = Path(tempfile.mkdtemp(prefix="litgraph_eval_"))
+    if reuse_workspace:
+        tmp = Path(reuse_workspace).resolve()
+        tmp.mkdir(parents=True, exist_ok=True)
+    else:
+        tmp = Path(tempfile.mkdtemp(prefix="litgraph_eval_"))
     net_log = tmp / "network.log"
     os.environ["LITGRAPH_DATA_DIR"] = str(tmp)
 
@@ -479,7 +498,7 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
 
     for p in (DATA_DIR, RAW_PDFS, LOCAL_GRAPH_DIR, DOCLING_CACHE):
         if not Path(p).resolve().is_relative_to(tmp.resolve()):
-            sys.exit(f"ABORT: {p} is outside the temp dir. Fix src/paths.py first.")
+            sys.exit(f"ABORT: {p} is outside the workspace dir. Fix src/paths.py first.")
 
     env = dict(os.environ)
     env["LITGRAPH_EVAL_INCLUDE_CONTEXT"] = "1"
@@ -508,7 +527,11 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
         b.BASE = f"http://127.0.0.1:{port}"
         if not b.wait_health(60):
             sys.exit(f"server did not start, see {tmp / 'server.log'}")
-        ingest_s = b.upload_batch_sse(sorted(Path(pdf_dir).glob("*.pdf")), mode="auto")[0]
+        if reuse_workspace and _workspace_has_docs(tmp):
+            ingest_s = 0.0
+            print(f"Reusing indexed workspace: {tmp} (skipping PDF ingest)", flush=True)
+        else:
+            ingest_s = b.upload_batch_sse(sorted(Path(pdf_dir).glob("*.pdf")), mode="auto")[0]
 
         from src.retriever import LitGraphRetriever
         from src.synthesizer import LitGraphSynthesizer
@@ -720,6 +743,7 @@ if __name__ == "__main__":
     p_run.add_argument("--offline", action="store_true")
     p_run.add_argument("--tag", default="run")
     p_run.add_argument("--gold", default=str(GOLD))
+    p_run.add_argument("--reuse-workspace", default=None)
     p_cb = sub.add_parser("closed-book")
     p_cb.add_argument("--gold", default=str(GOLD))
     p_cb.add_argument("--tag", default="closed-book")
@@ -731,7 +755,7 @@ if __name__ == "__main__":
     elif args.cmd == "label":
         label(args.pdf_dir, args.gold)
     elif args.cmd == "run":
-        run(args.pdf_dir, args.offline, args.tag, args.gold)
+        run(args.pdf_dir, args.offline, args.tag, args.gold, reuse_workspace=args.reuse_workspace)
     elif args.cmd == "closed-book":
         closed_book(args.gold, args.tag)
     elif args.cmd == "dashboard":
