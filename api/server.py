@@ -1103,24 +1103,24 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                     max_context_chars=req.max_context_chars,
                 )
                 ev_map = prep["evidence_map"]
-                yield _sse(
-                    "meta",
-                    {
-                        "run_id": run_id,
-                        "store": retriever.store_name,
-                        "mode": payload.get("mode"),
-                        "standalone_query": standalone_q,
-                        "low_confidence": low_conf,
-                        "mentioned": payload.get("mentioned") or [],
-                        "inferred": payload.get("inferred") or [],
-                        "sub_queries": payload.get("sub_queries") or [],
-                        "retrieval_ms": ret_ms,
-                        "stage_ms": payload.get("stage_ms") or {},
-                        "prompt_chars": len(prep.get("context") or ""),
-                        "records": deduped_recs,
-                        "evidence_map": ev_map,
-                    },
-                )
+                meta_payload: dict[str, Any] = {
+                    "run_id": run_id,
+                    "store": retriever.store_name,
+                    "mode": payload.get("mode"),
+                    "standalone_query": standalone_q,
+                    "low_confidence": low_conf,
+                    "mentioned": payload.get("mentioned") or [],
+                    "inferred": payload.get("inferred") or [],
+                    "sub_queries": payload.get("sub_queries") or [],
+                    "retrieval_ms": ret_ms,
+                    "stage_ms": payload.get("stage_ms") or {},
+                    "prompt_chars": len(prep.get("context") or ""),
+                    "records": deduped_recs,
+                    "evidence_map": ev_map,
+                }
+                if os.environ.get("LITGRAPH_EVAL_INCLUDE_CONTEXT") == "1":
+                    meta_payload["context_text"] = prep.get("context") or ""
+                yield _sse("meta", meta_payload)
                 tel = payload.get("telemetry") or {}
                 for ev_key in ("query_route", "retrieval_candidates", "rerank_survivors"):
                     ev_obj = tel.get(ev_key)

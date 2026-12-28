@@ -131,6 +131,27 @@ def _cap_per_doc_pool(records: list[dict], max_cands: int = 20, max_per_doc: int
     return picked
 
 
+def _table_data_row_count(md_str: str) -> int:
+    pipe_lines = [ln.strip() for ln in (md_str or "").splitlines() if ln.strip().startswith("|")]
+    if not pipe_lines:
+        return 0
+    sep_found = any(MD_SEP_LINE_RE.match(ln) for ln in pipe_lines[1:3])
+    return max(0, len(pipe_lines) - (2 if sep_found else 1))
+
+
+def _expandable_table_key(item: dict) -> tuple[str, str] | None:
+    """Return (paper_id, table_id) when a row_group will expand to its full table at synthesis time."""
+    if not item.get("is_row_group"):
+        return None
+    t_id = str(item.get("table_id") or "").strip()
+    if not t_id:
+        return None
+    full_md = str(item.get("full_table_md") or "").strip()
+    if not full_md or len(full_md) > 2400 or _table_data_row_count(full_md) > 24:
+        return None
+    return (str(item.get("paper_id") or ""), t_id)
+
+
 def _select_score_driven(
     pool_sorted: list[dict],
     top_k: int,
@@ -161,11 +182,15 @@ def _select_score_driven(
     chosen: list[dict] = []
     seen_ids: set[int] = set()
     page_counts: dict[tuple[str, int], int] = {}
+    selected_expandable_tables: set[tuple[str, str]] = set()
     sel_vecs: list[Counter] = []
     cap = max_per_page if (max_per_page is not None and max_per_page > 0) else 10**6
 
     def _try_add(r: dict) -> bool:
         if id(r) in seen_ids:
+            return False
+        tkey = _expandable_table_key(r)
+        if tkey is not None and tkey in selected_expandable_tables:
             return False
         pk = (str(r.get("paper_id") or ""), int(r.get("page_no") or 0))
         if page_counts.get(pk, 0) >= cap:
@@ -175,6 +200,8 @@ def _select_score_driven(
             return False
         chosen.append(r)
         seen_ids.add(id(r))
+        if tkey is not None:
+            selected_expandable_tables.add(tkey)
         page_counts[pk] = page_counts.get(pk, 0) + 1
         sel_vecs.append(v)
         return True
@@ -226,11 +253,15 @@ def _select_multi_paper_balanced(
     chosen: list[dict] = []
     seen_ids: set[int] = set()
     page_counts: dict[tuple[str, int], int] = {}
+    selected_expandable_tables: set[tuple[str, str]] = set()
     sel_vecs: list[Counter] = []
     cap = max_per_page if (max_per_page is not None and max_per_page > 0) else 10**6
 
     def _try_add(r: dict) -> bool:
         if id(r) in seen_ids:
+            return False
+        tkey = _expandable_table_key(r)
+        if tkey is not None and tkey in selected_expandable_tables:
             return False
         pk = (str(r.get("paper_id") or ""), int(r.get("page_no") or 0))
         if page_counts.get(pk, 0) >= cap:
@@ -240,6 +271,8 @@ def _select_multi_paper_balanced(
             return False
         chosen.append(r)
         seen_ids.add(id(r))
+        if tkey is not None:
+            selected_expandable_tables.add(tkey)
         page_counts[pk] = page_counts.get(pk, 0) + 1
         sel_vecs.append(v)
         return True
@@ -279,11 +312,15 @@ def _select_with_mmr(
     selected_vecs: list[Counter[str]] = []
     skipped_for_page_cap: list[dict] = []
     page_counts: dict[tuple[str, int], int] = {}
+    selected_expandable_tables: set[tuple[str, str]] = set()
     enforce_cap = max_per_page is not None and max_per_page > 0
 
     for rec, vec in zip(scored, tf_vecs):
         if len(selected) >= top_k:
             break
+        tkey = _expandable_table_key(rec)
+        if tkey is not None and tkey in selected_expandable_tables:
+            continue
         if any(_text_cosine(vec, sv) > dup_cosine for sv in selected_vecs):
             continue
         pkey = (str(rec.get("paper_id") or ""), int(rec.get("page_no", 0) or 0))
@@ -292,6 +329,8 @@ def _select_with_mmr(
             continue
         selected.append(rec)
         selected_vecs.append(vec)
+        if tkey is not None:
+            selected_expandable_tables.add(tkey)
         page_counts[pkey] = page_counts.get(pkey, 0) + 1
 
     # Soft fallback: never starve short/single-page PDFs if page cap left slots unfilled
@@ -578,6 +617,7 @@ class LitGraphReranker:
             selected_idxs: set[int] = set()
             selected_vecs: list[Counter[str]] = []
             page_counts: dict[tuple[str, int], int] = {}
+            selected_expandable_tables: set[tuple[str, str]] = set()
             enforce_cap = effective_max_per_page is not None and effective_max_per_page > 0
             cand_vecs = [
                 Counter(_WORD_RE.findall(f"{r.get('text') or ''} {r.get('table_markdown') or ''}".lower()))
@@ -594,6 +634,9 @@ class LitGraphReranker:
                     if idx in selected_idxs:
                         continue
                     cand = enriched_by_idx[idx]
+                    tkey = _expandable_table_key(cand)
+                    if tkey is not None and tkey in selected_expandable_tables:
+                        continue
                     vec = cand_vecs[idx]
                     if any(_text_cosine(vec, sv) > 0.90 for sv in selected_vecs):
                         continue
@@ -603,6 +646,8 @@ class LitGraphReranker:
                     selected.append(cand)
                     selected_idxs.add(idx)
                     selected_vecs.append(vec)
+                    if tkey is not None:
+                        selected_expandable_tables.add(tkey)
                     page_counts[pkey] = page_counts.get(pkey, 0) + 1
                     picked_for_q += 1
                     if picked_for_q >= 2 or len(selected) >= target_k:
@@ -626,6 +671,9 @@ class LitGraphReranker:
                     if len(selected) >= target_k:
                         break
                     cand = enriched_by_idx[idx]
+                    tkey = _expandable_table_key(cand)
+                    if tkey is not None and tkey in selected_expandable_tables:
+                        continue
                     vec = cand_vecs[idx]
                     if any(_text_cosine(vec, sv) > 0.90 for sv in selected_vecs):
                         continue
@@ -636,6 +684,8 @@ class LitGraphReranker:
                     selected.append(cand)
                     selected_idxs.add(idx)
                     selected_vecs.append(vec)
+                    if tkey is not None:
+                        selected_expandable_tables.add(tkey)
                     page_counts[pkey] = page_counts.get(pkey, 0) + 1
                 if enforce_cap and len(selected) < target_k and skipped_cap:
                     for idx in skipped_cap:

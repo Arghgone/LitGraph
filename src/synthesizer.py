@@ -33,7 +33,10 @@ SYSTEM_PROMPT = (
 )
 
 
-_CITE_REF_RE = re.compile(r"\[([^\[\]]+?\.pdf),\s*(?:Page|p\.)\s*(\d+)\]", re.I)
+_CITE_REF_RE = re.compile(
+    r"\[([^\[\],]+?\.pdf),\s*(?:Pages?|pp?\.?)\s*(\d+)(?:\s*[-–]\s*(\d+))?(?:\s*,\s*[^\[\]]+)?\]",
+    re.I,
+)
 _EVID_BRACKET_RE = re.compile(r"\[(\s*E\d+(?:\s*(?:[-–]|,|;|\|)\s*[^\[\]]*)?)\]")
 _EVID_RANGE_RE = re.compile(r"\bE(\d+)\s*[-–]\s*E?(\d+)\b")
 _EVID_TOKEN_RE = re.compile(r"\bE(\d+)\b")
@@ -98,6 +101,74 @@ def rewrite_evidence_ids(text: str, evidence_map: dict[str, dict] | None) -> tup
     return _EVID_BRACKET_RE.sub(_repl, text), warnings
 
 
+_TABLE_RULE_UNIT_RE = re.compile(r"^[\s|\-:]+$")
+_CITE_ONE_PAT = r"\[[^\[\],]+?\.pdf,\s*(?:Pages?|pp?\.?)\s*\d+(?:\s*[-–]\s*\d+)?(?:\s*,\s*[^\[\]]+)?\]"
+_ADJ_CITE_RUN_RE = re.compile(rf"{_CITE_ONE_PAT}(?:\s+{_CITE_ONE_PAT})+", re.I)
+
+
+def detect_and_trim_repetition(
+    text: str,
+    *,
+    min_len: int = 4,
+    max_len: int = 60,
+    min_repeats: int = 6,
+) -> tuple[str, bool]:
+    """Detect >= min_repeats consecutive tail copies of a 4..60 char unit and trim to 1 copy."""
+    if not text or len(text) < min_len * min_repeats:
+        return text, False
+    for unit_len in range(min_len, min(max_len, len(text) // min_repeats) + 1):
+        unit = text[-unit_len:]
+        if not unit.strip() or len(set(unit.strip())) <= 1:
+            continue
+        if _TABLE_RULE_UNIT_RE.fullmatch(unit):
+            continue
+        if text.endswith(unit * min_repeats):
+            pos = len(text)
+            while pos >= unit_len and text[pos - unit_len : pos] == unit:
+                pos -= unit_len
+            return text[: pos + unit_len], True
+    return text, False
+
+
+def guard_token_stream(pieces, *, min_len: int = 4, max_len: int = 60, min_repeats: int = 6) -> tuple[str, bool]:
+    """Consume a token stream, stopping immediately on a degenerate repetition loop and trimming the tail."""
+    acc = ""
+    triggered = False
+    for piece in pieces:
+        if not piece:
+            continue
+        acc += piece
+        trimmed, hit = detect_and_trim_repetition(acc, min_len=min_len, max_len=max_len, min_repeats=min_repeats)
+        if hit:
+            acc = trimmed
+            triggered = True
+            break
+    return acc, triggered
+
+
+def collapse_duplicate_citations(text: str) -> str:
+    """Collapse adjacent duplicate citations ([A] [A] -> [A]) and alternating pairs ([A] [B] [A] [B] -> [A] [B])."""
+    if not text:
+        return text
+
+    def _dedup_run(m: re.Match[str]) -> str:
+        run = m.group(0)
+        trailing = run[len(run.rstrip()) :]
+        cites = [cm.group(0) for cm in _CITE_REF_RE.finditer(run)]
+        if len(cites) < 2:
+            return run
+        out: list[str] = []
+        seen_norm: set[str] = set()
+        for c in cites:
+            key = re.sub(r"\s+", " ", c.strip().lower())
+            if key not in seen_norm:
+                seen_norm.add(key)
+                out.append(c)
+        return " ".join(out) + trailing
+
+    return _ADJ_CITE_RUN_RE.sub(_dedup_run, text)
+
+
 def validate_citations(
     answer: str,
     records: list[dict],
@@ -120,20 +191,25 @@ def validate_citations(
 
     def _replace(m: re.Match[str]) -> str:
         raw_pid = m.group(1).strip()
-        pno = int(m.group(2))
-        if (raw_pid.lower(), pno) in valid_pairs:
+        p_start = int(m.group(2))
+        p_end = int(m.group(3)) if m.group(3) else p_start
+        pages = list(range(p_start, p_end + 1)) if p_start <= p_end and (p_end - p_start) <= 50 else [p_start]
+        if all((raw_pid.lower(), pg) in valid_pairs for pg in pages):
             return m.group(0)
         warnings.append(
             {
                 "citation": m.group(0),
                 "paper_id": raw_pid,
-                "page_no": pno,
+                "page_no": p_start,
                 "reason": "not_in_retrieved_records",
             }
         )
-        return f"[unverified: {raw_pid}, p.{pno}]"
+        page_lbl = f"p.{p_start}-{p_end}" if p_end != p_start else f"p.{p_start}"
+        return f"[unverified: {raw_pid}, {page_lbl}]"
 
     cleaned = _CITE_REF_RE.sub(_replace, rewritten)
+    cleaned = collapse_duplicate_citations(cleaned)
+    cleaned, _ = detect_and_trim_repetition(cleaned)
     return cleaned, warnings
 
 
@@ -271,23 +347,51 @@ def format_tables_for_llm(raw_table_md: str, *, table_cap: int, query: str = "")
 
 
 _PREMISE_QUERY_RE = re.compile(
-    r"\b(?:why\s+(?:did|does|was|were|has|have)|explain\s+why|how\s+did\b.{0,80}\bconclude|didn't|did\s+not\b.{0,60}\bconclude)\b",
+    r"\b(?:why\s+(?:did|does|was|were|has|have)|explain\s+why|how\s+did\b.{0,80}\bconclude"
+    r"|(?:didn't|did\s+not)\b.{0,60}\b(?:conclude|find|report|show|use|achieve|set))\b",
+    re.I,
+)
+_VALUE_VERIFY_RE = re.compile(
+    r"^\s*did\s+[^?]{2,80}\b(?:set|use|achieve|report|reach|find|conclude|obtain|yield)\b[^?]*\d",
     re.I,
 )
 _PREMISE_INSTRUCTION = (
-    "\n\n[BEFORE ANSWERING] Output a single line `<premise_check>VERIFIED</premise_check>` or "
-    "`<premise_check>FALSE PREMISE: ...</premise_check>` comparing the question's claimed paper/entity/numbers "
-    "against [E#]. Then write your answer; if FALSE PREMISE, refute it in sentence 1 without repeating the false claim as fact."
+    "\n\n[BEFORE ANSWERING] Verify every factual attribution, direction, pairing, and number in the question "
+    "against the [E#] evidence FIRST. Output a single line `<premise_check>VERIFIED</premise_check>` or "
+    "`<premise_check>FALSE PREMISE: ...</premise_check>`. Then write your answer. "
+    "If ANY claim in the question is false, inverted, swapped, or attributed to the wrong method or paper, "
+    "start sentence 1 immediately with an explicit refutation (e.g., \"No — the evidence contradicts that claim:\") "
+    "and NEVER restate the false premise as fact."
 )
 
 
 def _has_embedded_premise(query: str) -> bool:
     """Pure syntactic detector for questions carrying an embedded causal/factual premise."""
-    return bool(_PREMISE_QUERY_RE.search(query or ""))
+    q = query or ""
+    return bool(_PREMISE_QUERY_RE.search(q) or _VALUE_VERIFY_RE.search(q))
+
+
+_BARE_VERDICT_LABELS = (
+    "<premise_check>",
+    "verified",
+    "contradicted",
+    "supported",
+    "refuted",
+    "false premise",
+    "[verified",
+    "[contradicted",
+    "[supported",
+    "[refuted",
+    "[false premise",
+)
+_BARE_VERDICT_RE = re.compile(
+    r"^\s*(?:\[\s*)?(?:VERIFIED|CONTRADICTED|SUPPORTED|REFUTED|FALSE\s+PREMISE(?:\s*:[^\n]*)?)(?:\s*\])?\s*(?:[:.\-–—]\s*|\r?\n)+\s*",
+    re.I,
+)
 
 
 class _PremiseCheckStripper:
-    """Streaming stripper removing `<premise_check>...</premise_check>` with a 400-char safety cap."""
+    """Streaming stripper removing `<premise_check>...</premise_check>` or bare leading verdict labels."""
 
     def __init__(self, max_buf: int = 400) -> None:
         self._buf = ""
@@ -296,6 +400,12 @@ class _PremiseCheckStripper:
         self._max_buf = max_buf
         self._open = "<premise_check>"
         self._close = "</premise_check>"
+
+    def _could_be_bare_verdict(self, stripped_low: str) -> bool:
+        for lbl in _BARE_VERDICT_LABELS[1:]:
+            if lbl.startswith(stripped_low) or stripped_low.startswith(lbl):
+                return True
+        return False
 
     def feed(self, piece: str) -> str:
         if not piece:
@@ -307,11 +417,25 @@ class _PremiseCheckStripper:
             stripped = self._buf.lstrip()
             if not stripped:
                 return ""
-            if stripped.startswith(self._open):
+            stripped_low = stripped.lower()
+            if stripped_low.startswith(self._open):
                 self._in_tag = True
                 self._buf = stripped[len(self._open):]
-            elif self._open.startswith(stripped) and len(stripped) < len(self._open):
+            elif self._open.startswith(stripped_low) and len(stripped_low) < len(self._open):
                 return ""
+            elif self._could_be_bare_verdict(stripped_low):
+                m_verdict = _BARE_VERDICT_RE.match(self._buf)
+                if m_verdict:
+                    remainder = self._buf[m_verdict.end():]
+                    self._buf = ""
+                    self._decided = True
+                    return remainder
+                if "\n" not in stripped and len(stripped) < self._max_buf:
+                    return ""
+                self._decided = True
+                out = self._buf
+                self._buf = ""
+                return out
             else:
                 self._decided = True
                 out = self._buf
@@ -505,6 +629,30 @@ class LitGraphSynthesizer:
         }
         seen_tables: dict[str, str] = {}
         seen_parents: set[str] = set()
+        emitted_tables_by_page: dict[tuple[str, int], list[tuple[set[str], set[str]]]] = {}
+
+        def _table_data_row_count(md_str: str) -> int:
+            pipe_lines = [ln.strip() for ln in (md_str or "").splitlines() if ln.strip().startswith("|")]
+            if not pipe_lines:
+                return 0
+            sep_found = any(
+                re.match(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$", ln)
+                for ln in pipe_lines[1:3]
+            )
+            return max(0, len(pipe_lines) - (2 if sep_found else 1))
+
+        def _table_dedup_key(pid: str, pno: int, r: dict, raw_tbl: str) -> str:
+            t_id = str(r.get("table_id") or "").strip()
+            if t_id:
+                return f"{pid}::tid::{t_id}"
+            hdr = next((ln.strip() for ln in raw_tbl.splitlines() if "|" in ln), raw_tbl[:120])
+            hdr_norm = re.sub(r"\s+", " ", hdr.lower()).strip()
+            return f"{pid}::p{pno}::hdr::{hdr_norm}"
+
+        def _record_emitted_table(pid: str, pno: int, md_str: str) -> None:
+            nums = set(re.findall(r"\d+(?:\.\d+)?", md_str or ""))
+            words = set(re.findall(r"[a-z]{3,}", (md_str or "").lower()))
+            emitted_tables_by_page.setdefault((pid, pno), []).append((nums, words))
 
         def _bounded_parent_window(rec: dict, *, max_chars: int = 1600) -> str:
             pt = (rec.get("parent_text") or "").strip()
@@ -543,15 +691,31 @@ class LitGraphSynthesizer:
             if has_table:
                 raw_text = (r.get("text") or "").strip()
                 raw_tbl = r["table_markdown"].strip()
-                norm_key = re.sub(r"\s+", " ", raw_tbl)
-                if raw_text and "| ---" not in raw_text and raw_text != raw_tbl:
-                    parts.append(raw_text)
-                if norm_key in seen_tables:
-                    parts.append(f"[Table on Page {pno} already included in {seen_tables[norm_key]}]")
+                tbl_key = _table_dedup_key(pid, pno, r, raw_tbl)
+                if tbl_key in seen_tables:
+                    return ""
+                full_md = str(r.get("full_table_md") or "").strip()
+                is_rg = bool(r.get("is_row_group"))
+                full_fits = bool(full_md) and len(full_md) <= 2400 and _table_data_row_count(full_md) <= 24
+                if is_rg and full_fits:
+                    cap_txt = str(r.get("caption") or "").strip()
+                    if not cap_txt and raw_text and "| ---" not in raw_text and raw_text.splitlines():
+                        cand_cap = raw_text.splitlines()[0].strip()
+                        if cand_cap and "|" not in cand_cap and cand_cap not in full_md:
+                            cap_txt = cand_cap
+                    tbl_to_emit = f"{cap_txt}\n{full_md}".strip() if cap_txt and cap_txt not in full_md else full_md
+                    seen_tables[tbl_key] = eid
+                    _record_emitted_table(pid, pno, tbl_to_emit)
+                    parts.append(f"[Table | Source: {pid}, Page {pno}]:\n{tbl_to_emit}")
                 else:
-                    seen_tables[norm_key] = eid
+                    if raw_text and "| ---" not in raw_text and raw_text != raw_tbl:
+                        parts.append(raw_text)
+                    # Only suppress subsequent shards when the full table was actually emitted (not a partial row_group).
+                    if not is_rg:
+                        seen_tables[tbl_key] = eid
                     local_tbl_cap = min(table_cap, max(1600, int(max_unit_chars * 0.80))) if max_unit_chars else table_cap
                     tbl = format_tables_for_llm(raw_tbl, table_cap=max(800, local_tbl_cap), query=query)
+                    _record_emitted_table(pid, pno, tbl)
                     parts.append(f"[Table | Source: {pid}, Page {pno}]:\n{tbl}")
             else:
                 parent_id = r.get("parent_id")
@@ -566,6 +730,16 @@ class LitGraphSynthesizer:
                 else:
                     seen_parents.add(parent_key)
                     chunk_body = _build_chunk_body(r, pad_chars=140)
+                page_tables = emitted_tables_by_page.get((pid, pno)) or []
+                if page_tables and chunk_body:
+                    c_nums = set(re.findall(r"\d+(?:\.\d+)?", chunk_body))
+                    c_words = set(re.findall(r"[a-z]{3,}", chunk_body.lower()))
+                    if len(c_nums) >= 3 and c_words:
+                        if any(
+                            c_nums.issubset(t_nums) and (len(c_words & t_words) / len(c_words)) >= 0.70
+                            for t_nums, t_words in page_tables
+                        ):
+                            return ""
                 parts.append(chunk_body)
             if r.get("figure_captions"):
                 caps = "; ".join(r["figure_captions"][:2])
@@ -630,6 +804,9 @@ class LitGraphSynthesizer:
                         eid = f"E{eid_counter + 1}"
                         cap_for_unit = per_paper_floor if _round == 0 else max(1600, budget - used)
                         blk = _render_unit(eid, rec, max_unit_chars=cap_for_unit)
+                        if not blk:
+                            selected_idxs.add(orig_i)
+                            continue
                         if used + len(blk) <= budget or not blocks:
                             _next_eid()
                             blocks.append(blk)
@@ -659,6 +836,9 @@ class LitGraphSynthesizer:
                     continue
                 eid = f"E{eid_counter + 1}"
                 blk = _render_unit(eid, rec, max_unit_chars=rem)
+                if not blk:
+                    selected_idxs.add(orig_i)
+                    continue
                 if used + len(blk) <= budget or not blocks:
                     _next_eid()
                     blocks.append(blk)
@@ -677,6 +857,8 @@ class LitGraphSynthesizer:
                     continue
                 eid = f"E{eid_counter + 1}"
                 block = _render_unit(eid, r)
+                if not block:
+                    continue
                 if used + len(block) > budget and blocks:
                     remaining = budget - used
                     if remaining > 450:
@@ -767,7 +949,6 @@ class LitGraphSynthesizer:
             "temperature": float(temperature),
             "top_p": 0.9,
             "max_tokens": 1400,
-            "repeat_penalty": 1.0,
             "cache_prompt": True,
             "stream": True,
         }
@@ -775,6 +956,7 @@ class LitGraphSynthesizer:
         stripper = _PremiseCheckStripper()
 
         async def _iter_with(ac: httpx.AsyncClient):
+            tail_acc = ""
             async with ac.stream(
                 "POST",
                 f"{self.server_root}/v1/chat/completions",
@@ -805,6 +987,11 @@ class LitGraphSynthesizer:
                     if piece:
                         clean_piece = stripper.feed(piece)
                         if clean_piece:
+                            tail_acc = (tail_acc + clean_piece)[-480:]
+                            _, looped = detect_and_trim_repetition(tail_acc)
+                            if looped:
+                                log_event("llm.repetition_guard", "triggered", tail_sample=tail_acc[-120:])
+                                break
                             yield clean_piece
                 tail = stripper.flush()
                 if tail:
@@ -921,7 +1108,7 @@ class LitGraphSynthesizer:
                     temperature=temperature,
                     top_p=0.9,
                     max_tokens=1400,
-                    extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
+                    extra_body={"cache_prompt": True},
                     stream=True,
                 )
             except Exception as first_exc:
@@ -942,7 +1129,7 @@ class LitGraphSynthesizer:
                         temperature=temperature,
                         top_p=0.9,
                         max_tokens=1400,
-                        extra_body={"repeat_penalty": 1.0, "cache_prompt": True},
+                        extra_body={"cache_prompt": True},
                         stream=True,
                     )
                 else:
@@ -959,7 +1146,13 @@ class LitGraphSynthesizer:
                         yield piece
 
             gen = _strip_think_stream(_raw_tokens(), think_stats) if strip_think else _raw_tokens()
+            tail_acc = ""
             for piece in gen:
+                tail_acc = (tail_acc + piece)[-480:]
+                _, looped = detect_and_trim_repetition(tail_acc)
+                if looped:
+                    log_event("llm.repetition_guard", "triggered", tail_sample=tail_acc[-120:])
+                    break
                 out_chars += len(piece)
                 yield piece
 

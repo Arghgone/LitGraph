@@ -21,7 +21,7 @@ from src.workspaces import get_workspace_paths
 
 EMBED_DIM = 384
 SCHEMA_VERSION = "1"
-CHUNKER_VERSION = "pc-3"  # Word-coordinate booktabs table reconstruction + Child->Parent
+CHUNKER_VERSION = "pc-4"  # Valid headings, deduped headings, table caption + full_table_md hydration
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "did", "do",
@@ -35,7 +35,7 @@ UNICODE_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
 _CORPUS_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta VALUES ('schema_version', '1');
-INSERT OR IGNORE INTO meta VALUES ('chunker_version', 'pc-3');
+INSERT OR IGNORE INTO meta VALUES ('chunker_version', 'pc-4');
 INSERT OR IGNORE INTO meta VALUES ('embed_model', '');
 INSERT OR IGNORE INTO meta VALUES ('corpus_revision', '0');
 
@@ -367,6 +367,92 @@ class SQLiteBackend:
                 if h not in out:
                     out[h] = np.frombuffer(r["vec"], dtype=np.float32).tolist()
             return out
+
+    def unique_page1_aliases(self) -> dict[str, list[str]]:
+        """Return corpus-unique (page1_df == 1) mixed-case/alphanumeric/acronym Page-1 identifiers."""
+        self._ensure_vec_cache()
+        rev = self._cached_revision
+        cached = getattr(self, "_cached_unique_aliases", None)
+        if cached is not None and cached[0] == rev:
+            return cached[1]
+
+        alias_tok_re = re.compile(r"\b([A-Za-z][A-Za-z0-9_-]{2,24})\b")
+        title_case_re = re.compile(r"^[A-Z][a-z]+$")
+        mixed_case_re = re.compile(r"[a-z][A-Z]|[A-Z].*[a-z].*[A-Z]")
+        allcaps_re = re.compile(r"^[A-Z][A-Z0-9_-]{2,15}$")
+        lower_word_re = re.compile(r"\b[a-z]{2,}\b")
+        alpha_word_re = re.compile(r"[A-Za-z]{2,}")
+
+        with self._connect() as conn:
+            docs = conn.execute(
+                "SELECT id, filename, title, aliases_json FROM documents ORDER BY filename ASC"
+            ).fetchall()
+            if not docs:
+                self._cached_unique_aliases = (rev, {})
+                return {}
+            p1_rows = conn.execute(
+                "SELECT doc_id, text FROM units WHERE page_no = 1 AND kind = 'child'"
+            ).fetchall()
+
+        p1_by_doc: dict[int, list[str]] = {}
+        for r in p1_rows:
+            p1_by_doc.setdefault(int(r["doc_id"]), []).append(str(r["text"] or ""))
+
+        # Collect all lowercase words appearing anywhere in Page-1 texts (case-sensitive).
+        # An ALL-CAPS word whose lowercase form exists as ordinary prose is not an acronym.
+        workspace_lower_words: set[str] = set()
+        doc_blobs: dict[str, list[str]] = {}
+        for d in docs:
+            doc_id = int(d["id"])
+            fn = str(d["filename"])
+            blobs = [str(d["title"] or ""), *p1_by_doc.get(doc_id, [])]
+            try:
+                stored_aliases = json.loads(d["aliases_json"] or "[]")
+                if isinstance(stored_aliases, list):
+                    blobs.extend(str(a) for a in stored_aliases if a)
+            except Exception:
+                pass
+            doc_blobs[fn] = blobs
+            for blob in blobs:
+                for lw in lower_word_re.findall(blob):
+                    workspace_lower_words.add(lw)
+
+        per_doc_cands: dict[str, dict[str, str]] = {}  # fn -> {lower: original_case}
+        df_counter: dict[str, int] = {}
+        for fn, blobs in doc_blobs.items():
+            cands: dict[str, str] = {}
+            for blob in blobs:
+                for line in blob.splitlines():
+                    alpha_toks = alpha_word_re.findall(line)
+                    is_allcaps_line = (
+                        bool(alpha_toks)
+                        and (sum(1 for t in alpha_toks if t.isupper()) / len(alpha_toks)) >= 0.50
+                    )
+                    for tok in alias_tok_re.findall(line):
+                        clean = tok.rstrip("_-")
+                        if len(clean) < 3:
+                            continue
+                        if title_case_re.match(clean):
+                            continue
+                        is_mixed = bool(mixed_case_re.search(clean))
+                        has_alpha_and_digit = any(c.isalpha() for c in clean) and any(c.isdigit() for c in clean)
+                        is_allcaps = bool(allcaps_re.match(clean)) and not is_allcaps_line
+                        if not (is_mixed or has_alpha_and_digit or is_allcaps):
+                            continue
+                        low = clean.lower()
+                        if is_allcaps and low in workspace_lower_words:
+                            continue
+                        cands.setdefault(low, clean)
+            per_doc_cands[fn] = cands
+            for low in cands:
+                df_counter[low] = df_counter.get(low, 0) + 1
+
+        unique_map: dict[str, list[str]] = {
+            fn: sorted(orig for low, orig in cands.items() if df_counter.get(low, 0) == 1)
+            for fn, cands in per_doc_cands.items()
+        }
+        self._cached_unique_aliases = (rev, unique_map)
+        return unique_map
 
     def paper_catalog(self) -> list[dict]:
         with self._connect() as conn:
@@ -820,8 +906,8 @@ class SQLiteBackend:
                 try:
                     tbl_rows = conn.execute(
                         f"""
-                        SELECT u.id, u.doc_id, u.page_no, u.section, u.text, d.filename, d.title,
-                               dt.bbox_json
+                        SELECT u.id, u.doc_id, u.table_id, u.page_no, u.section, u.text, d.filename, d.title,
+                               dt.bbox_json, dt.caption AS table_caption, dt.markdown AS full_table_md
                         FROM units_fts f
                         JOIN units u ON u.id = f.rowid
                         JOIN documents d ON d.id = u.doc_id
@@ -877,11 +963,18 @@ class SQLiteBackend:
                 if uid in synth_table_units:
                     sr = synth_table_units[uid]
                     bbox = json.loads(sr["bbox_json"]) if sr.get("bbox_json") else []
+                    cap = str(sr.get("table_caption") or "").strip()
+                    md_body = str(sr.get("text") or "")
+                    full_md = str(sr.get("full_table_md") or "").strip()
+                    t_id_val = f"{sr['filename']}:t{sr['table_id']}" if sr.get("table_id") is not None else ""
+                    tbl_text = f"{cap}\n{md_body}".strip() if cap and cap not in md_body else md_body
                     results.append(
                         {
                             "cid": f"table::{sr['filename']}_u{uid}",
+                            "unit_id": uid,
                             "chunk_index": None,
-                            "text": f"[Table in section '{sr.get('section') or 'General'}']",
+                            "text": tbl_text or f"[Table in section '{sr.get('section') or 'General'}']",
+                            "parent_text": full_md,
                             "prev_text": "",
                             "next_text": "",
                             "page_no": int(sr["page_no"]),
@@ -890,7 +983,10 @@ class SQLiteBackend:
                             "section": str(sr.get("section") or ""),
                             "paper_id": str(sr["filename"]),
                             "paper_title": str(sr["title"] or sr["filename"]),
-                            "table_markdown": "\n\n".join(tables_list[:2]) if tables_list else None,
+                            "table_id": t_id_val,
+                            "full_table_md": full_md,
+                            "is_row_group": True,
+                            "table_markdown": "\n\n".join(tables_list[:2]) if tables_list else (md_body or None),
                             "figure_captions": [],
                             "signals": sorted(sigs),
                             "score": round(float(fused_scores[uid]), 6),
@@ -901,7 +997,7 @@ class SQLiteBackend:
                 u_row = conn.execute(
                     """
                     SELECT u.id, u.doc_id, u.parent_id, u.table_id, u.kind, u.ordinal, u.page_no, u.section, u.text,
-                           d.filename, d.title, dt.caption AS table_caption
+                           d.filename, d.title, dt.caption AS table_caption, dt.markdown AS full_table_md
                     FROM units u
                     JOIN documents d ON d.id = u.doc_id
                     LEFT JOIN doc_tables dt ON dt.id = u.table_id
@@ -921,6 +1017,8 @@ class SQLiteBackend:
                     union_box = bboxes[0] if bboxes else []
                     cap = str(u_row["table_caption"] or "").strip()
                     md_body = str(u_row["text"] or "")
+                    full_md = str(u_row["full_table_md"] or "").strip()
+                    t_id_val = f"{u_row['filename']}:t{u_row['table_id']}" if u_row["table_id"] is not None else ""
                     sigs.add("table")
                     results.append(
                         {
@@ -928,7 +1026,7 @@ class SQLiteBackend:
                             "unit_id": uid,
                             "chunk_index": None,
                             "text": f"{cap}\n{md_body}".strip() if cap and cap not in md_body else md_body,
-                            "parent_text": "",
+                            "parent_text": full_md,
                             "prev_text": "",
                             "next_text": "",
                             "page_no": int(u_row["page_no"]),
@@ -937,6 +1035,9 @@ class SQLiteBackend:
                             "section": str(u_row["section"] or ""),
                             "paper_id": str(u_row["filename"]),
                             "paper_title": str(u_row["title"] or u_row["filename"]),
+                            "table_id": t_id_val,
+                            "full_table_md": full_md,
+                            "is_row_group": True,
                             "table_markdown": md_body,
                             "figure_captions": [],
                             "signals": sorted(sigs),

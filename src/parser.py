@@ -92,7 +92,10 @@ MIN_CHUNK_CHARS = 120
 REF_SECTION_RE = re.compile(r"^\s*(\d+\.?\s*)?(bibliographical\s+)?(references|bibliography|works cited)\b", re.I)
 ABSTRACT_RE = re.compile(r"\babstract\b", re.I)
 FIGURE_CAPTION_RE = re.compile(r"^\s*(?:figure|fig\.?)\s+\d+\s*[:.\-–]", re.I)
-TABLE_CAPTION_RE = re.compile(r"^\s*table\s+(?:\d+|[ivxlc]+)\s*[:.\-–]", re.I)
+TABLE_CAPTION_RE = re.compile(
+    r"^\s*(?:(?:extended\s+data|supplementary)\s+)?table\s+(?:[a-z]\.?\d+|\d+|[ivxlc]+)(?:\.\d+)?(?:\s*[:.\-–—|]|\s+(?-i:[A-Z]{2,})\b)",
+    re.I,
+)
 NUMBERED_SECTION_RE = re.compile(r"^\s*(?:[-•]\s*)?\d{1,2}\s+[A-Z][A-Za-z]")
 BENCHMARK_RE = re.compile(
     r"\b(benchmark|dataset|accuracy|f1|bleu|rouge|teds|latency|throughput|baseline|sota|table\s+\d+|metric|evaluation)\b",
@@ -707,7 +710,8 @@ def _build_ast(odl_doc: dict, pdf_file: Path, heights: dict[int, float], parser_
                     ast_data["title"] = text
                     title_captured = True
                 continue
-            current_section = text
+            if _is_valid_heading(text):
+                current_section = text
             in_abstract = bool(ABSTRACT_RE.search(text))
             in_references = bool(REF_SECTION_RE.search(text))
             continue
@@ -1081,6 +1085,44 @@ def _build_row_index_text(md_text: str) -> str:
     return "\n".join(row_lines)
 
 
+def _is_valid_heading(s: str) -> bool:
+    """Minimal general heading validity check using length, alpha run, and alpha ratio."""
+    text = " ".join((s or "").split()).strip()
+    if not text or len(text) > 120:
+        return False
+    chars = re.sub(r"\s", "", text)
+    if len(chars) < 3:
+        return False
+    if not re.search(r"[A-Za-z]{3}", text):
+        return False
+    return (sum(c.isalpha() for c in chars) / len(chars)) > 0.60
+
+
+_LEADING_SECTION_ID_RE = re.compile(
+    r"^(?:(?:table|annex|appendix|section|part|fig(?:ure)?)\s+[A-Za-z0-9.\-]+(?:\s+of\s+\d+)?|\d+(?:\.\d+)*)\s*[:.\-–—]?\s*",
+    re.I,
+)
+
+
+def _is_heading_only_duplicate(text: str, page_existing_norms: set[str], page_combined_norm: str) -> bool:
+    """True when a recovered PyMuPDF block is a bare heading duplicate rather than real content."""
+    raw = (text or "").strip()
+    if not raw or "\n" in raw:
+        return False
+    s = " ".join(raw.split()).strip()
+    if len(s) > 140:
+        return False
+    remainder = _LEADING_SECTION_ID_RE.sub("", s).strip()
+    if ". " in remainder:
+        return False
+    ns = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s).lower()).strip()
+    if ns in page_existing_norms or (len(ns) >= 12 and ns in page_combined_norm):
+        return True
+    if not re.search(r"\d", remainder) and _is_valid_heading(s):
+        return True
+    return False
+
+
 def _build_table_row_groups(table: dict, *, max_rows: int = 5) -> list[dict]:
     """Split a Markdown table into standalone row-group units repeating caption & header row."""
     md_text = (table.get("markdown") or "").strip()
@@ -1117,6 +1159,8 @@ def _build_table_row_groups(table: dict, *, max_rows: int = 5) -> list[dict]:
         parts.extend(header_lines)
         parts.extend(slice_rows)
         group_md = "\n".join(parts)
+        row_idx_txt = _build_row_index_text("\n".join([*header_lines, *slice_rows]))
+        search_parts = [p for p in (cap, sec, row_idx_txt or group_md) if p]
         groups.append(
             {
                 "page_no": pno,
@@ -1124,7 +1168,7 @@ def _build_table_row_groups(table: dict, *, max_rows: int = 5) -> list[dict]:
                 "caption": cap,
                 "bbox": bbox,
                 "markdown": group_md,
-                "search_text": _build_row_index_text("\n".join([*header_lines, *slice_rows])) or group_md,
+                "search_text": "\n".join(search_parts) if search_parts else group_md,
                 "row_start": start,
                 "row_end": start + len(slice_rows) - 1,
             }
@@ -1342,16 +1386,21 @@ def _build_parent_and_row_groups(ast_data: dict, pdf_file: Path) -> None:
 
     all_row_groups: list[dict] = []
     for t_idx, tbl in enumerate(tables):
+        t_id = f"{pdf_file.name}:p{int(tbl.get('page_no') or 1)}:t{t_idx}"
+        tbl["table_id"] = t_id
+        full_md = (tbl.get("markdown") or "").strip()
         rgs = _build_table_row_groups(tbl, max_rows=5)
         for rg in rgs:
             rg["table_index"] = t_idx
+            rg["table_id"] = t_id
+            rg["full_table_md"] = full_md
         tbl["row_groups"] = rgs
         all_row_groups.extend(rgs)
 
     ast_data["text_chunks"] = children
     ast_data["parent_chunks"] = parents
     ast_data["table_row_groups"] = all_row_groups
-    ast_data["chunker_version"] = "pc-3"
+    ast_data["chunker_version"] = "pc-4"
 
 
 def _sort_blocks_column_aware(blocks: list[tuple], page_width: float) -> list[tuple]:
@@ -1727,6 +1776,18 @@ def _extract_booktabs_tables_pymupdf(
         if len(grid) < 2:
             continue
 
+        # Merge a 2-line spanning booktabs header (e.g. "Greedy | Daily foresight" above "Input | Exact | Surrogate")
+        if (
+            len(grid) >= 3
+            and any(not h for h in headers)
+            and not any(any(ch.isdigit() for ch in c) for c in grid[0])
+        ):
+            headers = [
+                f"{h} {sub}".strip() if (h and sub) else (h or sub)
+                for h, sub in zip(headers, grid[0])
+            ]
+            grid = grid[1:]
+
         # 6. Strict geometric quality gate
         all_body = [c for r in grid for c in r]
         non_empty = [c for c in all_body if c]
@@ -1796,12 +1857,26 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
     def _norm_toks(s: str) -> list[str]:
         return tok_re.findall(unicodedata.normalize("NFKC", s or "").lower())
 
+    def _norm_str(s: str) -> str:
+        return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").lower()).strip()
+
+    existing_norms_by_page: dict[int, set[str]] = {}
+    existing_blob_by_page: dict[int, str] = {}
+
     for c in chunks:
         pno = int(c.get("page_no") or 1)
         ts = set(_norm_toks(c.get("text") or ""))
         existing_by_page.setdefault(pno, set()).update(ts)
         bb = c.get("bbox") if (isinstance(c.get("bbox"), list) and len(c["bbox"]) == 4) else None
         existing_items_by_page.setdefault(pno, []).append((bb, ts))
+        c_norm = _norm_str(c.get("text") or "")
+        s_norm = _norm_str(c.get("section") or "")
+        if c_norm:
+            existing_norms_by_page.setdefault(pno, set()).add(c_norm)
+            existing_blob_by_page[pno] = (existing_blob_by_page.get(pno, "") + " " + c_norm).strip()
+        if s_norm:
+            existing_norms_by_page.setdefault(pno, set()).add(s_norm)
+            existing_blob_by_page[pno] = (existing_blob_by_page.get(pno, "") + " " + s_norm).strip()
     for t in tables:
         pno = int(t.get("page_no") or 1)
         tbl_pages.add(pno)
@@ -1809,6 +1884,10 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
         existing_by_page.setdefault(pno, set()).update(ts)
         bb = t.get("bbox") if (isinstance(t.get("bbox"), list) and len(t["bbox"]) == 4) else None
         existing_items_by_page.setdefault(pno, []).append((bb, ts))
+        cap_norm = _norm_str(t.get("caption") or "")
+        if cap_norm:
+            existing_norms_by_page.setdefault(pno, set()).add(cap_norm)
+            existing_blob_by_page[pno] = (existing_blob_by_page.get(pno, "") + " " + cap_norm).strip()
     for f in figures:
         pno = int(f.get("page_no") or 1)
         ts = set(_norm_toks(f.get("caption") or ""))
@@ -1817,6 +1896,10 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
         existing_items_by_page.setdefault(pno, []).append((bb, ts))
         if bb is not None:
             fig_boxes_by_page.setdefault(pno, []).append(bb)
+        cap_norm = _norm_str(f.get("caption") or "")
+        if cap_norm:
+            existing_norms_by_page.setdefault(pno, set()).add(cap_norm)
+            existing_blob_by_page[pno] = (existing_blob_by_page.get(pno, "") + " " + cap_norm).strip()
     for r in references:
         pno = int(r.get("page_no") or 1)
         existing_by_page.setdefault(pno, set()).update(_norm_toks(r.get("text") or ""))
@@ -1827,8 +1910,12 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
         page_toks = existing_by_page.get(pno, set())
         page_items = existing_items_by_page.setdefault(pno, [])
         fig_boxes = fig_boxes_by_page.get(pno, [])
+        page_norms = existing_norms_by_page.get(pno, set())
+        page_blob = existing_blob_by_page.get(pno, "")
         missing_blks: list[dict] = []
         for blk in sorted(p_blocks, key=lambda b: (b["bbox"][1], b["bbox"][0])):
+            if _is_heading_only_duplicate(blk["text"], page_norms, page_blob):
+                continue
             b_toks = set(_norm_toks(blk["text"]))
             # Skip numeric/axis/tick noise (< 4 alphabetic words)
             if len(b_toks) < 4:
@@ -2024,21 +2111,67 @@ def _apply_coverage_guard_and_links(ast_data: dict, pdf_file: Path) -> dict:
                 dist = ty0 - float(cbb[3])
                 if -8.0 <= dist <= 120.0:
                     txt = (c.get("text") or "").strip()
-                    first_line = txt.splitlines()[0].strip()[:220] if txt else ""
+                    lines_c = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+                    cap_line = next((ln[:220] for ln in lines_c if TABLE_CAPTION_RE.match(ln)), "")
+                    pick_line = cap_line or (lines_c[0][:220] if lines_c else "")
                     sec_lbl = (c.get("section") or "").strip()
-                    if first_line and (TABLE_CAPTION_RE.match(first_line) or len(first_line) <= 140):
+                    if pick_line and (cap_line or len(pick_line) <= 140):
                         # Prefer explicit caption lines over generic body lines at similar distance
-                        bias = -40.0 if TABLE_CAPTION_RE.match(first_line) else 0.0
-                        candidates.append((dist + bias, first_line, sec_lbl))
+                        bias = -40.0 if cap_line else 0.0
+                        candidates.append((dist + bias, pick_line, sec_lbl))
             if candidates:
                 candidates.sort(key=lambda x: x[0])
                 _, inherited_cap, inherited_sec = candidates[0]
                 cap = inherited_cap
                 if not (t.get("section") or "").strip() or (t.get("section") or "").strip().startswith("Page "):
-                    t["section"] = inherited_sec or inherited_cap[:120]
+                    if cap:
+                        t["section"] = cap[:120]
+                    elif _is_valid_heading(inherited_sec):
+                        t["section"] = inherited_sec
+                    else:
+                        t["section"] = f"Page {pno}"
+        elif cap and (not (t.get("section") or "").strip() or (t.get("section") or "").strip().startswith("Page ")):
+            t["section"] = cap[:120]
 
         t["caption"] = cap
         t["row_index_text"] = _build_row_index_text(md)
+
+    # Fallback: for any table still missing a caption, scan PyMuPDF text blocks directly above y_top
+    uncaptioned = [
+        t for t in tables
+        if not (t.get("caption") or "").strip()
+        and isinstance(t.get("bbox"), list)
+        and len(t["bbox"]) == 4
+    ]
+    if uncaptioned and pdf_file.exists():
+        try:
+            with pymupdf.open(str(pdf_file)) as cap_doc:
+                for t in uncaptioned:
+                    pno = int(t.get("page_no") or 1)
+                    if pno < 1 or pno > len(cap_doc):
+                        continue
+                    page = cap_doc[pno - 1]
+                    tb = t["bbox"]
+                    ty0 = float(tb[1])
+                    raw_cands: list[tuple[float, str]] = []
+                    for blk in (page.get_text("blocks") or []):
+                        if len(blk) < 7 or int(blk[6]) != 0:
+                            continue
+                        cbb = [float(blk[0]), float(blk[1]), float(blk[2]), float(blk[3])]
+                        if not _caption_horizontally_aligned(cbb, tb):
+                            continue
+                        dist = ty0 - cbb[3]
+                        if -10.0 <= dist <= 120.0:
+                            blk_txt = " ".join(str(blk[4]).split()).strip()[:220]
+                            if blk_txt and TABLE_CAPTION_RE.match(blk_txt):
+                                raw_cands.append((dist, blk_txt))
+                    if raw_cands:
+                        raw_cands.sort(key=lambda x: x[0])
+                        t["caption"] = raw_cands[0][1]
+                        if not (t.get("section") or "").strip() or (t.get("section") or "").strip().startswith("Page "):
+                            t["section"] = raw_cands[0][1][:120]
+        except Exception:
+            pass
 
     # 2. Hyperlink injection: append real embedded PDF URI annotations per page
     for pno, link_lines in sorted(links_by_page.items()):
