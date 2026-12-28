@@ -111,6 +111,9 @@ export function LitgraphSidebar({
 }: LitgraphSidebarProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [peekOpen, setPeekOpen] = useState(false);
+  const [latched, setLatched] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [chatSearch, setChatSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -121,9 +124,37 @@ export function LitgraphSidebar({
   const [copiedFindingId, setCopiedFindingId] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const isPinnedOpen = Boolean(pinned || open);
+  const isPeekMode = !isPinnedOpen && peekOpen;
+  const effectiveOpen = isPinnedOpen || peekOpen;
+
+  const cancelCloseTimer = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const schedulePeekClose = () => {
+    cancelCloseTimer();
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setPeekOpen(false);
+      setLatched(false);
+    }, 200);
+  };
+
+  const latchIfPeeking = () => {
+    if (isPeekMode && !latched) {
+      cancelCloseTimer();
+      setLatched(true);
+    }
+  };
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, []);
   const [threadsOpen, setThreadsOpen] = useState(true);
@@ -140,17 +171,29 @@ export function LitgraphSidebar({
       if (!wrapperRef.current) return;
       if (!wrapperRef.current.contains(e.target as Node)) {
         setOpenMenuId(null);
+        if (isPeekMode && latched) {
+          cancelCloseTimer();
+          setLatched(false);
+          setPeekOpen(false);
+        }
       }
     };
     document.addEventListener("pointerdown", onDocDown);
     return () => document.removeEventListener("pointerdown", onDocDown);
-  }, []);
+  }, [isPeekMode, latched]);
 
-  const effectiveOpen = Boolean(pinned || open);
   const toggleSidebar = () => {
-    const next = !effectiveOpen;
+    cancelCloseTimer();
+    if (isPeekMode) {
+      setPeekOpen(false);
+      setLatched(false);
+      return;
+    }
+    const next = !isPinnedOpen;
     setPinned(next);
     setOpen(next);
+    setPeekOpen(false);
+    setLatched(false);
   };
 
   const filteredThreads = useMemo(() => {
@@ -202,10 +245,27 @@ export function LitgraphSidebar({
     <aside
       ref={wrapperRef as React.RefObject<HTMLElement>}
       aria-label="Workspace sidebar"
-      className={`lg-glass-panel relative flex h-full shrink-0 flex-col justify-between overflow-x-hidden border-r px-2.5 py-3 transition-[width] duration-300 ease-out ${
-        effectiveOpen ? "w-[272px] max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40" : "w-12"
+      onMouseEnter={cancelCloseTimer}
+      onMouseLeave={() => {
+        if (isPeekMode && !latched) {
+          schedulePeekClose();
+        }
+      }}
+      onPointerDownCapture={latchIfPeeking}
+      onFocusCapture={latchIfPeeking}
+      onKeyDownCapture={latchIfPeeking}
+      onInputCapture={latchIfPeeking}
+      className={`relative h-full shrink-0 transition-[width] duration-300 ease-out ${
+        isPinnedOpen ? "w-[272px] max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40" : "w-12"
       }`}
     >
+      <div
+        className={`flex h-full flex-col justify-between overflow-x-hidden border-r px-2.5 py-3 transition-[width,box-shadow,background-color] duration-200 ease-out ${
+          isPeekMode
+            ? "lg-glass-drawer absolute inset-y-0 left-0 z-40 w-[272px]"
+            : "lg-glass-panel relative w-full"
+        }`}
+      >
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
             {effectiveOpen ? (
               <>
@@ -224,7 +284,11 @@ export function LitgraphSidebar({
                   </button>
                 </div>
                 {/* Scrollable Middle: Chats + Corpus + Exported PDFs (when non-empty) */}
-                <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+                <div
+                  onScroll={latchIfPeeking}
+                  onWheel={latchIfPeeking}
+                  className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5"
+                >
                   {/* Chat History */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-1.5">
                     <button
@@ -747,6 +811,13 @@ export function LitgraphSidebar({
               <div className="flex flex-col items-center gap-3 pt-1 text-[var(--text-muted)]">
                 <button
                   type="button"
+                  onMouseEnter={() => {
+                    cancelCloseTimer();
+                    if (!isPinnedOpen) setPeekOpen(true);
+                  }}
+                  onMouseLeave={() => {
+                    if (isPeekMode && !latched) schedulePeekClose();
+                  }}
                   onClick={toggleSidebar}
                   title="Expand sidebar"
                   aria-label="Expand sidebar"
@@ -834,6 +905,7 @@ export function LitgraphSidebar({
               </div>
             )}
           </div>
+      </div>
     </aside>
   );
 }

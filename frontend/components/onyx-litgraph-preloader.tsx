@@ -623,7 +623,7 @@ export function OnyxLitgraphPreloader({
   onComplete,
   onPhaseChange,
   onHandoffStart,
-  minOrbitMs = 1200,
+  minOrbitMs = 5100,
   dissolveInPlace = false,
   className = "",
 }: OnyxLitgraphPreloaderProps) {
@@ -640,6 +640,7 @@ export function OnyxLitgraphPreloader({
   const tileRefs = React.useRef<(HTMLDivElement | null)[]>([]);
   const pointerRef = React.useRef<{ x: number; y: number } | null>(null);
   const rushRef = React.useRef(false);
+  const fastConvergeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLitCountRef = React.useRef(0);
   const progressRef = React.useRef(progress);
   progressRef.current = progress;
@@ -659,6 +660,10 @@ export function OnyxLitgraphPreloader({
 
   React.useEffect(() => {
     if (forceOpen) {
+      if (fastConvergeTimerRef.current) {
+        clearTimeout(fastConvergeTimerRef.current);
+        fastConvergeTimerRef.current = null;
+      }
       rushRef.current = false;
       lastLitCountRef.current = 0;
       setOrbDissolve(false);
@@ -667,6 +672,15 @@ export function OnyxLitgraphPreloader({
       setPhase("load");
     }
   }, [forceOpen]);
+
+  React.useEffect(() => {
+    return () => {
+      if (fastConvergeTimerRef.current) {
+        clearTimeout(fastConvergeTimerRef.current);
+        fastConvergeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   React.useEffect(() => {
     if (litCount > lastLitCountRef.current && phase === "load") {
@@ -799,37 +813,48 @@ export function OnyxLitgraphPreloader({
 
   React.useEffect(() => {
     if (phase === "unify") {
-      const t = setTimeout(() => setPhase("reveal"), UNIFY_MS);
+      const waitMs = rushRef.current ? 220 : UNIFY_MS;
+      const t = setTimeout(() => setPhase("reveal"), waitMs);
       return () => clearTimeout(t);
     }
     if (phase === "reveal") {
-      const t = setTimeout(() => beginHandoff(), REVEAL_MS);
+      const waitMs = rushRef.current ? 180 : REVEAL_MS;
+      const t = setTimeout(() => beginHandoff(), waitMs);
       return () => clearTimeout(t);
     }
     if (phase === "handoff") {
       // Never fade the preloader orb to 0 before reaching the target anchor; reveal real orb seamlessly on arrival
+      const waitMs = rushRef.current ? 220 : HANDOFF_MS;
       const tDone = setTimeout(() => {
         setPhase("done");
         onCompleteRef.current?.();
-      }, HANDOFF_MS);
+      }, waitMs);
       return () => {
         clearTimeout(tDone);
       };
     }
   }, [phase, beginHandoff]);
 
-  const onActivate = React.useCallback(() => {
+  const triggerFastConverge = React.useCallback(() => {
+    if (phase === "done" || phase === "handoff") return;
+    rushRef.current = true;
     if (phase === "load") {
-      // Smoothly advance into unify at normal unhurried pacing so tiles combine into the orb
       soundFX.playOrbUnify();
+      setPct(100);
       setPhase("unify");
     } else if (phase === "unify") {
-      // Let convergence complete naturally without rushing or snapping
-      return;
+      if (fastConvergeTimerRef.current) clearTimeout(fastConvergeTimerRef.current);
+      fastConvergeTimerRef.current = setTimeout(() => {
+        beginHandoff();
+      }, 200);
     } else if (phase === "reveal") {
       beginHandoff();
     }
   }, [phase, beginHandoff]);
+
+  const onActivate = React.useCallback(() => {
+    triggerFastConverge();
+  }, [triggerFastConverge]);
 
   React.useEffect(() => {
     if (phase === "done") return;
@@ -837,11 +862,11 @@ export function OnyxLitgraphPreloader({
     const onKey = (e: KeyboardEvent) => {
       if (IGNORED_KEYS.has(e.key)) return;
       e.preventDefault();
-      onActivate();
+      triggerFastConverge();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, onActivate]);
+  }, [phase, triggerFastConverge]);
 
   if (phase === "done") return null;
 

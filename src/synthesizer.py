@@ -576,6 +576,7 @@ class LitGraphSynthesizer:
         *,
         query: str = "",
         mode: str = "",
+        paper_catalog: list[dict] | None = None,
     ) -> tuple[str, dict]:
         t0 = time.perf_counter()
         base_budget = budget_override or min(self.settings.max_context_chars, 11000)
@@ -629,6 +630,12 @@ class LitGraphSynthesizer:
         }
         seen_tables: dict[str, str] = {}
         seen_parents: set[str] = set()
+        seen_author_papers: set[str] = set()
+        cat_by_id: dict[str, dict] = {
+            str(e.get("paper_id") or ""): e
+            for e in (paper_catalog or [])
+            if e.get("paper_id")
+        }
         emitted_tables_by_page: dict[tuple[str, int], list[tuple[set[str], set[str]]]] = {}
 
         def _table_data_row_count(md_str: str) -> int:
@@ -684,9 +691,16 @@ class LitGraphSynthesizer:
                     f"</graph_notes>"
                 )
 
-            title_short = str(r.get("paper_title") or pid).replace("\n", " ").strip()[:65]
-            sec_lbl = f" | section: {r['section']}" if r.get("section") else ""
-            parts = [f"[{eid}] (paper: {pid} | title: {title_short} | page: {pno}{sec_lbl})"]
+            cat_entry = cat_by_id.get(pid) or {}
+            title_short = str(cat_entry.get("title") or r.get("paper_title") or pid).replace("\n", " ").strip()[:65]
+            authors_lbl = ""
+            if pid not in seen_author_papers:
+                cat_authors = [str(a).strip() for a in (cat_entry.get("authors") or []) if str(a).strip()]
+                if cat_authors:
+                    authors_lbl = f" | authors: {', '.join(cat_authors)[:90]}"
+                    seen_author_papers.add(pid)
+            sec_lbl = f" | section (not a paper title): {r['section']}" if r.get("section") else ""
+            parts = [f"[{eid}] (paper: {pid} | title: {title_short}{authors_lbl} | page: {pno}{sec_lbl})"]
             has_table = bool(r.get("table_markdown"))
             if has_table:
                 raw_text = (r.get("text") or "").strip()
@@ -874,6 +888,21 @@ class LitGraphSynthesizer:
                 used += len(block) + 2
                 _register_ev(eid, r)
 
+        if str(mode or "").upper() == "GLOBAL" and paper_catalog:
+            total_n = len(paper_catalog)
+            cat_lines = [
+                f"WORKSPACE CATALOG (exact total: {total_n} paper{'s' if total_n != 1 else ''} — section headings inside chunks are NOT separate papers):"
+            ]
+            for entry in paper_catalog[:30]:
+                fn = str(entry.get("paper_id") or "").strip()
+                t_str = str(entry.get("title") or fn or "Untitled").replace("\n", " ").strip()
+                a_list = [str(a).strip() for a in (entry.get("authors") or []) if str(a).strip()]
+                a_str = ", ".join(a_list) if a_list else "not detected"
+                cat_lines.append(f"- {fn} | Title: {t_str} | Authors: {a_str}")
+            if total_n > 30:
+                cat_lines.append(f"... ({total_n - 30} more paper(s) omitted)")
+            blocks.insert(0, "\n".join(cat_lines))
+
         context = "\n\n".join(blocks) or "(no retrieved context)"
         meta = {
             "context_build_ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -893,6 +922,7 @@ class LitGraphSynthesizer:
         payload: dict,
         *,
         max_context_chars: int | None = None,
+        paper_catalog: list[dict] | None = None,
     ) -> dict:
         """Build the exact prompt context & prompt-synchronized evidence_map before streaming."""
         records = payload.get("records") or []
@@ -903,6 +933,7 @@ class LitGraphSynthesizer:
             budget_override=max_context_chars,
             query=standalone_q,
             mode=q_mode,
+            paper_catalog=paper_catalog,
         )
         return {"context": ctx_text, "meta": meta, "evidence_map": meta.get("evidence_map") or {}}
 

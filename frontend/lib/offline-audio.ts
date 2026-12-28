@@ -1,5 +1,7 @@
 "use client";
 
+import { getApiBase, transcribeAudioOffline } from "@/lib/api";
+
 /**
  * 100% offline real-time microphone streamer.
  * - Captures raw mono PCM (echoCancellation/noiseSuppression disabled so Edge never gates voice)
@@ -84,12 +86,34 @@ function downsampleRangeTo16k(
   const ratio = inputRate / targetRate;
   const outLen = Math.max(1, Math.floor(sliceLen / ratio));
   const out = new Float32Array(outLen);
-  for (let i = 0; i < outLen; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(sliceLen, Math.max(start + 1, Math.floor((i + 1) * ratio)));
-    let sum = 0;
-    for (let j = start; j < end; j++) sum += merged[j];
-    out[i] = sum / (end - start);
+  if (Math.abs(ratio - Math.round(ratio)) < 1e-6) {
+    // Exact integer decimation (e.g. 48kHz -> 16kHz): box-average each ratio-wide block
+    const step = Math.round(ratio);
+    for (let i = 0; i < outLen; i++) {
+      const start = i * step;
+      const end = Math.min(sliceLen, start + step);
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += merged[j];
+      out[i] = sum / Math.max(1, end - start);
+    }
+  } else {
+    // Non-integer ratio (e.g. 44.1kHz -> 16kHz): exact fractional area averaging (anti-aliased)
+    for (let i = 0; i < outLen; i++) {
+      const fStart = i * ratio;
+      const fEnd = Math.min(sliceLen, (i + 1) * ratio);
+      const iStart = Math.floor(fStart);
+      const iEnd = Math.min(sliceLen - 1, Math.floor(fEnd));
+      let sum = 0;
+      let weight = 0;
+      for (let j = iStart; j <= iEnd; j++) {
+        const w = Math.min(fEnd, j + 1) - Math.max(fStart, j);
+        if (w > 0) {
+          sum += merged[j] * w;
+          weight += w;
+        }
+      }
+      out[i] = weight > 0 ? sum / weight : 0;
+    }
   }
   return out;
 }
@@ -131,8 +155,8 @@ export async function startOfflineMicRecorder(
     typeof optionsOrOnLevel === "function" ? { onLevel: optionsOrOnLevel } : (optionsOrOnLevel ?? {});
 
   const audioConstraints: MediaTrackConstraints = {
-    echoCancellation: false,
-    noiseSuppression: false,
+    echoCancellation: true,
+    noiseSuppression: true,
     autoGainControl: true,
     channelCount: 1,
     ...(opts.deviceId && opts.deviceId !== "default" ? { deviceId: { ideal: opts.deviceId } } : {}),
@@ -156,8 +180,8 @@ export async function startOfflineMicRecorder(
   const pcmChunks: Float32Array[] = [];
   const maxDurationSec = opts.maxDurationSec ?? 60;
   const maxSamples = Math.floor(inputRate * maxDurationSec);
-  const tailWindowSamples = Math.floor(inputRate * 8.0);
-  const commitThresholdSamples = Math.floor(inputRate * 7.5);
+  const tailWindowSamples = Math.floor(inputRate * 15.0);
+  const commitThresholdSamples = Math.floor(inputRate * 14.5);
   const overlapSamples = Math.floor(inputRate * 0.4);
   let totalSamples = 0;
   let windowStartSample = 0;
@@ -259,7 +283,7 @@ export async function startOfflineMicRecorder(
 
   let pollTimer: number | null = null;
   if (opts.onPartialAudio) {
-    const intervalMs = Math.max(450, opts.partialIntervalMs ?? 650);
+    const intervalMs = Math.max(600, opts.partialIntervalMs ?? 1200);
     const tickPartial = async () => {
       if (stopped) return;
       const windowSamples = totalSamples - windowStartSample;
@@ -345,18 +369,548 @@ export async function startOfflineMicRecorder(
 
   return {
     stop: async () => {
-      const startSample = Math.max(windowStartSample, totalSamples - tailWindowSamples);
-      const finalSamples = downsampleRangeTo16k(pcmChunks, inputRate, startSample, totalSamples);
-      const durationSec = finalSamples.length / 16000;
+      // Export the entire recorded utterance (0..totalSamples) for one clean final pass
+      const capturedEnd = Math.min(totalSamples, maxSamples);
       const peak = maxPeakOverall;
       const prefix = committedPrefix.trim();
       cleanup();
+      const finalSamples = downsampleRangeTo16k(pcmChunks, inputRate, 0, capturedEnd);
+      const durationSec = finalSamples.length / 16000;
       return { wav: encodeWav16k(finalSamples, 16000), durationSec, peak, committedPrefix: prefix };
     },
     cancel: () => {
       cleanup();
     },
   };
+}
+
+export interface WebSocketStreamingRecorderHandle {
+  stop: () => Promise<{ text: string; zipformerText: string; polished: boolean; durationSec: number; peak: number }>;
+  cancel: () => void;
+}
+
+export interface WebSocketStreamingRecorderOptions {
+  activePaperId?: string | null;
+  deviceId?: string;
+  finalPolishModel?: string | null;
+  onPolishing?: (zipformerFinal: string) => void;
+  onLevel?: (rms01: number) => void;
+  onPartial?: (text: string, endpoint: boolean) => void;
+  onError?: (message: string) => void;
+  connectTimeoutMs?: number;
+  maxDurationSec?: number;
+  onMaxDuration?: () => void;
+}
+
+function buildVoiceStreamWsUrl(sampleRate: number, activePaperId?: string | null): string {
+  let base = getApiBase();
+  if (!base && typeof window !== "undefined") {
+    base = window.location.origin;
+  }
+  const wsBase = base
+    .replace(/^http:/i, "ws:")
+    .replace(/^https:/i, "wss:")
+    .replace(/\/$/, "");
+  const params = new URLSearchParams();
+  params.set("sample_rate", String(Math.round(sampleRate)));
+  if (activePaperId) params.set("active_paper_id", activePaperId);
+  return `${wsBase}/ws/voice/stream?${params.toString()}`;
+}
+
+/**
+ * True low-latency WebSocket streaming microphone recorder backed by Sherpa Zipformer.
+ * - Starts mic capture IMMEDIATELY and buffers native-rate Int16 PCM until the server sends
+ *   {"type": "ready"}, so the very first spoken words are never lost.
+ * - Sends Int16 PCM at the AudioContext's native sample rate (passed in the WS query string)
+ *   so sherpa-onnx performs proper anti-aliased resampling.
+ * - Guarantees mic tracks and AudioContext are stopped before rejecting on connect failure,
+ *   so falling back to Whisper never leaves a second mic stream open.
+ * - Drives live mic RMS callbacks via onLevel for the waveform / glyph-mound animation.
+ */
+export async function startWebSocketStreamingRecorder(
+  opts: WebSocketStreamingRecorderOptions = {}
+): Promise<WebSocketStreamingRecorderHandle> {
+  const audioConstraints: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    channelCount: 1,
+    ...(opts.deviceId && opts.deviceId !== "default" ? { deviceId: { ideal: opts.deviceId } } : {}),
+  };
+
+  // 1. Start mic capture immediately so first words are captured while WS connects
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx();
+  if (ctx.state === "suspended") {
+    await ctx.resume().catch(() => {});
+  }
+
+  const inputRate = Math.round(ctx.sampleRate || 48000);
+  const frameSamples = Math.max(160, Math.round(inputRate * 0.1)); // ~100ms at native rate
+  const maxDurationSec = opts.maxDurationSec ?? 60;
+  const maxSamples = Math.floor(inputRate * maxDurationSec);
+  const MAX_PRE_READY_CHUNKS = 50; // <= ~5s buffered while waiting for "ready"
+
+  const source = ctx.createMediaStreamSource(stream);
+  const dummySink = ctx.createMediaStreamDestination();
+
+  const pendingPcm16: number[] = [];
+  const preReadyQueue: ArrayBuffer[] = [];
+  const finalPolishModel = opts.finalPolishModel?.trim() || null;
+  const polishChunks16k: Float32Array[] = [];
+  const MAX_POLISH_SAMPLES_16K = 16000 * 60;
+  let polishSamples16k = 0;
+  let polishCarry: Float32Array<ArrayBufferLike> = new Float32Array(0);
+  let polishResamplePos = 0;
+  const polishRatio = inputRate / 16000;
+  let cancelled = false;
+  let polishAbortCtrl: AbortController | null = null;
+  let totalSamples = 0;
+  let maxPeakOverall = 0;
+  let smoothedLevel = 0;
+  let stopped = false;
+  let maxHitFired = false;
+  let wsReady = false;
+  let lastPartial = "";
+  let finalResolve: ((text: string) => void) | null = null;
+
+  let workletNode: AudioWorkletNode | null = null;
+  let scriptNode: ScriptProcessorNode | null = null;
+  let workletBlobUrl: string | null = null;
+  let watchdogTimer: number | null = null;
+  let sawAnyFrame = false;
+  let socket: WebSocket | null = null;
+
+  const cleanupAudio = () => {
+    stopped = true;
+    if (watchdogTimer !== null) {
+      window.clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
+    try {
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.disconnect();
+        workletNode = null;
+      }
+      if (scriptNode) {
+        scriptNode.onaudioprocess = null;
+        scriptNode.disconnect();
+        scriptNode = null;
+      }
+      source.disconnect();
+      dummySink.disconnect();
+    } catch {}
+    if (workletBlobUrl) {
+      URL.revokeObjectURL(workletBlobUrl);
+      workletBlobUrl = null;
+    }
+    stream.getTracks().forEach((t) => t.stop());
+    ctx.close().catch(() => {});
+  };
+
+  const closeSocket = () => {
+    if (!socket) return;
+    try {
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+        socket.close();
+      }
+    } catch {}
+  };
+
+  const emitChunk = (buf: ArrayBuffer) => {
+    if (wsReady && socket && socket.readyState === WebSocket.OPEN) {
+      try {
+        socket.send(buf);
+      } catch {
+        /* socket closing */
+      }
+    } else if (!wsReady) {
+      if (preReadyQueue.length >= MAX_PRE_READY_CHUNKS) {
+        preReadyQueue.shift();
+      }
+      preReadyQueue.push(buf);
+    }
+  };
+
+  const flushPendingSamples = (sampleCount: number) => {
+    if (sampleCount <= 0) return;
+    const out = new Int16Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
+      out[i] = pendingPcm16[i];
+    }
+    pendingPcm16.splice(0, sampleCount);
+    emitChunk(out.buffer);
+  };
+
+  const pushFrame = (samples: Float32Array) => {
+    if (stopped || samples.length === 0) return;
+    let sum = 0;
+    let framePeak = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > framePeak) framePeak = a;
+      sum += samples[i] * samples[i];
+    }
+    const rms = Math.sqrt(sum / samples.length);
+    if (framePeak > maxPeakOverall) maxPeakOverall = framePeak;
+
+    const visual = Math.min(1, Math.pow(rms * 14.0, 0.85));
+    smoothedLevel = smoothedLevel * 0.6 + visual * 0.4;
+    opts.onLevel?.(smoothedLevel);
+
+    if (totalSamples >= maxSamples) {
+      if (!maxHitFired) {
+        maxHitFired = true;
+        opts.onMaxDuration?.();
+      }
+      return;
+    }
+
+    for (let i = 0; i < samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      pendingPcm16.push(s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff));
+      totalSamples += 1;
+    }
+
+    if (finalPolishModel && polishSamples16k < MAX_POLISH_SAMPLES_16K) {
+      if (Math.abs(polishRatio - 1.0) < 1e-6) {
+        const take = Math.min(samples.length, MAX_POLISH_SAMPLES_16K - polishSamples16k);
+        if (take > 0) {
+          const copy = new Float32Array(take);
+          copy.set(samples.subarray(0, take));
+          polishChunks16k.push(copy);
+          polishSamples16k += take;
+        }
+      } else {
+        let merged: Float32Array<ArrayBufferLike>;
+        if (polishCarry.length > 0) {
+          merged = new Float32Array(polishCarry.length + samples.length);
+          merged.set(polishCarry, 0);
+          merged.set(samples, polishCarry.length);
+        } else {
+          merged = samples;
+        }
+        const outTemp: number[] = [];
+        while (polishResamplePos + polishRatio <= merged.length && polishSamples16k + outTemp.length < MAX_POLISH_SAMPLES_16K) {
+          const fStart = polishResamplePos;
+          const fEnd = polishResamplePos + polishRatio;
+          const iStart = Math.floor(fStart);
+          const iEnd = Math.min(merged.length - 1, Math.floor(fEnd));
+          let acc = 0;
+          let weight = 0;
+          for (let j = iStart; j <= iEnd; j++) {
+            const w = Math.min(fEnd, j + 1) - Math.max(fStart, j);
+            if (w > 0) {
+              acc += merged[j] * w;
+              weight += w;
+            }
+          }
+          outTemp.push(weight > 0 ? acc / weight : 0);
+          polishResamplePos = fEnd;
+        }
+        if (outTemp.length > 0) {
+          polishChunks16k.push(new Float32Array(outTemp));
+          polishSamples16k += outTemp.length;
+        }
+        const consumed = Math.floor(polishResamplePos);
+        if (consumed > 0 && consumed <= merged.length) {
+          polishCarry = merged.slice(consumed);
+          polishResamplePos -= consumed;
+        } else {
+          polishCarry = merged;
+        }
+      }
+    }
+
+    while (pendingPcm16.length >= frameSamples) {
+      flushPendingSamples(frameSamples);
+    }
+  };
+
+  const attachScriptFallback = () => {
+    if (stopped || scriptNode) return;
+    try {
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.disconnect();
+        workletNode = null;
+      }
+    } catch {}
+    scriptNode = ctx.createScriptProcessor(2048, 1, 1);
+    scriptNode.onaudioprocess = (ev) => {
+      sawAnyFrame = true;
+      const ch = ev.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(ch.length);
+      copy.set(ch);
+      pushFrame(copy);
+    };
+    source.connect(scriptNode);
+    scriptNode.connect(dummySink);
+  };
+
+  let usedWorklet = false;
+  if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
+    try {
+      workletBlobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+      await ctx.audioWorklet.addModule(workletBlobUrl);
+      workletNode = new AudioWorkletNode(ctx, "litgraph-pcm-processor");
+      workletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+        if (ev.data) {
+          sawAnyFrame = true;
+          pushFrame(ev.data);
+        }
+      };
+      source.connect(workletNode);
+      workletNode.connect(dummySink);
+      usedWorklet = true;
+      watchdogTimer = window.setTimeout(() => {
+        if (!stopped && !sawAnyFrame) attachScriptFallback();
+      }, 350);
+    } catch {
+      usedWorklet = false;
+    }
+  }
+
+  if (!usedWorklet) {
+    attachScriptFallback();
+  }
+
+  // 2. Connect WebSocket with native AudioContext sample rate & flush buffered pre-ready PCM on "ready"
+  const wsUrl = buildVoiceStreamWsUrl(inputRate, opts.activePaperId);
+  const connectTimeoutMs = opts.connectTimeoutMs ?? 1500;
+  let readySettled = false;
+
+  const ws = await new Promise<WebSocket>((resolve, reject) => {
+    try {
+      socket = new WebSocket(wsUrl);
+    } catch (err) {
+      cleanupAudio();
+      reject(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+    socket.binaryType = "arraybuffer";
+
+    const fail = (reason: string) => {
+      if (!readySettled) {
+        readySettled = true;
+        window.clearTimeout(timer);
+        cleanupAudio();
+        closeSocket();
+        reject(new Error(reason));
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      fail("WebSocket STT connect timeout");
+    }, connectTimeoutMs);
+
+    socket.onmessage = (ev) => {
+      if (typeof ev.data !== "string") return;
+      let msg: { type?: string; text?: string; endpoint?: boolean; detail?: string };
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (msg.type === "ready") {
+        if (!readySettled) {
+          readySettled = true;
+          window.clearTimeout(timer);
+          wsReady = true;
+          while (preReadyQueue.length > 0 && socket && socket.readyState === WebSocket.OPEN) {
+            const chunk = preReadyQueue.shift()!;
+            try {
+              socket.send(chunk);
+            } catch {
+              break;
+            }
+          }
+          resolve(socket!);
+        }
+        return;
+      }
+      if (msg.type === "error") {
+        const detail = msg.detail || "Streaming STT unavailable";
+        if (!readySettled) {
+          fail(detail);
+        } else {
+          opts.onError?.(detail);
+        }
+        return;
+      }
+      if (msg.type === "partial" && typeof msg.text === "string") {
+        lastPartial = msg.text;
+        opts.onPartial?.(msg.text, Boolean(msg.endpoint));
+        return;
+      }
+      if (msg.type === "final" && typeof msg.text === "string") {
+        lastPartial = msg.text;
+        if (finalResolve) {
+          const r = finalResolve;
+          finalResolve = null;
+          r(msg.text);
+        }
+      }
+    };
+
+    socket.onerror = () => {
+      fail("WebSocket STT connection failed");
+    };
+
+    socket.onclose = () => {
+      if (!readySettled) {
+        fail("WebSocket STT closed before ready");
+      } else if (finalResolve) {
+        const r = finalResolve;
+        finalResolve = null;
+        r(lastPartial);
+      }
+    };
+  });
+
+  return {
+    stop: async () => {
+      const peak = maxPeakOverall;
+      const durationSec = totalSamples / inputRate;
+      cleanupAudio();
+
+      if (pendingPcm16.length > 0 && ws.readyState === WebSocket.OPEN) {
+        flushPendingSamples(pendingPcm16.length);
+      }
+
+      let finalText = lastPartial;
+      if (ws.readyState === WebSocket.OPEN) {
+        finalText = await new Promise<string>((resolve) => {
+          const timer = window.setTimeout(() => {
+            if (finalResolve) {
+              finalResolve = null;
+              resolve(lastPartial);
+            }
+          }, 1500);
+          finalResolve = (txt: string) => {
+            window.clearTimeout(timer);
+            resolve(txt);
+          };
+          try {
+            ws.send(JSON.stringify({ type: "stop" }));
+          } catch {
+            window.clearTimeout(timer);
+            finalResolve = null;
+            resolve(lastPartial);
+          }
+        });
+      }
+      closeSocket();
+      const zipformerFinal = finalText.trim();
+      if (cancelled || !finalPolishModel || polishSamples16k < Math.floor(16000 * 0.35)) {
+        polishChunks16k.length = 0;
+        return { text: zipformerFinal, zipformerText: zipformerFinal, polished: false, durationSec, peak };
+      }
+
+      // Hybrid polish pass: keep Zipformer final visible while Whisper refines punctuation & domain terms
+      opts.onPolishing?.(zipformerFinal);
+      const merged16k = new Float32Array(polishSamples16k);
+      let writeOff = 0;
+      for (let i = 0; i < polishChunks16k.length; i++) {
+        const c = polishChunks16k[i];
+        merged16k.set(c, writeOff);
+        writeOff += c.length;
+      }
+      polishChunks16k.length = 0;
+      const wavBlob = encodeWav16k(merged16k, 16000);
+
+      const ctrl = new AbortController();
+      polishAbortCtrl = ctrl;
+      try {
+        const res = await transcribeAudioOffline(wavBlob, {
+          partial: false,
+          model: finalPolishModel,
+          activePaperId: opts.activePaperId ?? undefined,
+          signal: ctrl.signal,
+        });
+        if (!cancelled && !ctrl.signal.aborted && !res?.skipped && res?.text?.trim()) {
+          const polishedText = res.text.trim();
+          return { text: polishedText, zipformerText: zipformerFinal, polished: true, durationSec, peak };
+        }
+      } catch (err) {
+        if (!cancelled && !ctrl.signal.aborted) {
+          console.warn("[LitGraph STT polish] Falling back to Zipformer final:", err);
+        }
+      } finally {
+        if (polishAbortCtrl === ctrl) polishAbortCtrl = null;
+      }
+      return { text: zipformerFinal, zipformerText: zipformerFinal, polished: false, durationSec, peak };
+    },
+    cancel: () => {
+      cancelled = true;
+      polishAbortCtrl?.abort();
+      polishAbortCtrl = null;
+      cleanupAudio();
+      preReadyQueue.length = 0;
+      polishChunks16k.length = 0;
+      if (finalResolve) {
+        const r = finalResolve;
+        finalResolve = null;
+        r("");
+      }
+      closeSocket();
+    },
+  };
+}
+
+/**
+ * LocalAgreement / trailing-word stabilization for live STT previews.
+ * - Longest common word prefix across consecutive polls = confirmed stable text.
+ * - While speech is still ongoing (no pause yet) and the latest transcript extends
+ *   past the confirmed prefix, hold back the very last 1 unfinished word so mid-syllable
+ *   Whisper guesses do not flash across the screen.
+ */
+export function stabilizePartialTranscript(
+  prevRaw: string,
+  currRaw: string,
+  opts?: { isFinal?: boolean; hasPause?: boolean; prevDisplayed?: string }
+): string {
+  const currClean = (currRaw || "").trim();
+  const prevDisplayedClean = (opts?.prevDisplayed ?? prevRaw ?? "").trim();
+  if (!currClean) {
+    return opts?.isFinal ? "" : prevDisplayedClean;
+  }
+  if (opts?.isFinal || opts?.hasPause) return currClean;
+
+  const currWords = currClean.split(/\s+/).filter(Boolean);
+  const prevClean = (prevRaw || "").trim();
+  if (!prevClean) {
+    return currWords.length > 1 ? currWords.slice(0, -1).join(" ") : currClean;
+  }
+
+  const prevWords = prevClean.split(/\s+/).filter(Boolean);
+  const prevDispWords = prevDisplayedClean ? prevDisplayedClean.split(/\s+/).filter(Boolean) : prevWords;
+  const norm = (w: string) => w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, "");
+
+  let prefixLen = 0;
+  const maxCheck = Math.min(prevWords.length, currWords.length);
+  while (prefixLen < maxCheck && norm(prevWords[prefixLen]) === norm(currWords[prefixLen])) {
+    prefixLen += 1;
+  }
+
+  const candidateWords =
+    currWords.length > prefixLen && currWords.length > 1 ? currWords.slice(0, -1) : currWords;
+
+  // Guard against backwards shrink caused by minor mid-sentence fluctuations (e.g. "a" vs "the")
+  // or transient Whisper partial drops.
+  if (candidateWords.length < prevDispWords.length - 2) {
+    if (currWords.length >= prevDispWords.length - 2) {
+      return (currWords.length > 1 ? currWords.slice(0, -1) : currWords).join(" ");
+    }
+    return prevDispWords.join(" ");
+  }
+
+  return candidateWords.join(" ");
 }
 
 /** Align speech cleaning with backend src/voice_engine.py clean_text_for_speech() and chunk without truncating. */

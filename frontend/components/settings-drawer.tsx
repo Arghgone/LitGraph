@@ -55,7 +55,7 @@ export function SettingsDrawer({
   onOpenDiagnostics,
   ttsVoice = "af_heart",
   onChangeTtsVoice,
-  sttModel = "auto",
+  sttModel = "tiny.en",
   onChangeSttModel,
   autoReadReplies = false,
   onToggleAutoRead,
@@ -259,9 +259,27 @@ export function SettingsDrawer({
                     <Mic className="h-3.5 w-3.5 text-[#949cfe]" />
                     Voice (100% Offline)
                   </span>
-                  <span className="text-[10px]">
+                  <span
+                    className="shrink-0 whitespace-nowrap text-[10px]"
+                    title={
+                      voiceStatus?.streaming_stt_available && sttModel === "auto"
+                        ? "Zipformer live + base.en polish"
+                        : undefined
+                    }
+                  >
                     {voiceStatus
-                      ? `STT ${voiceStatus.stt_tier} · TTS ${voiceStatus.tts_tier}`
+                      ? (() => {
+                          const streamingOk = Boolean(voiceStatus.streaming_stt_available);
+                          const sttLabel =
+                            sttModel === "zipformer" && streamingOk
+                              ? "ZIPFORMER"
+                              : sttModel === "auto" && streamingOk
+                                ? "HYBRID"
+                                : sttModel === "tiny.en" || sttModel === "base.en" || sttModel === "small.en"
+                                  ? sttModel.toUpperCase()
+                                  : (voiceStatus.stt_tier || "TINY.EN").toUpperCase();
+                          return `STT: ${sttLabel} · TTS ${voiceStatus.tts_tier}`;
+                        })()
                       : "Checking…"}
                   </span>
                 </div>
@@ -292,6 +310,7 @@ export function SettingsDrawer({
 
                 {onChangeSttModel && (() => {
                   const cachedList = voiceStatus?.cached_stt_tiers ?? voiceStatus?.stt?.cached_tiers;
+                  const streamingAvailable = voiceStatus?.streaming_stt_available;
                   const tierOpts: Array<{ id: string; label: string }> = [
                     { id: "tiny.en", label: "tiny.en (Fastest)" },
                     { id: "base.en", label: "base.en (Balanced)" },
@@ -305,7 +324,14 @@ export function SettingsDrawer({
                         onChange={(e) => onChangeSttModel(e.target.value)}
                         className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
                       >
-                        <option value="auto">Auto (Memory-Aware)</option>
+                        <option value="auto">
+                          {streamingAvailable
+                            ? "Auto (Instant Live + Accurate Polish)"
+                            : "Auto (Memory-Aware)"}
+                        </option>
+                        <option value="zipformer" disabled={streamingAvailable === false}>
+                          zipformer (Instant Live){streamingAvailable === false ? " (unavailable)" : ""}
+                        </option>
                         {tierOpts.map((opt) => {
                           const isCached = !cachedList || cachedList.includes(opt.id);
                           return (

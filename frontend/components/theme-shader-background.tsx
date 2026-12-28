@@ -42,13 +42,17 @@ export default function ThemeShaderBackground() {
           <div className="absolute inset-0 opacity-[0.52]">
             <Velaris bg="#04050c" className="h-full w-full" colors={DARK_OBSIDIAN_BLUE} height="100%" speed={0.9} />
           </div>
+          <div className="absolute inset-0 bg-[#070918]/28 backdrop-blur-2xl" />
           <div
             className="absolute inset-0 opacity-[0.04] mix-blend-overlay"
             style={{ backgroundImage: STATIC_GRAIN_SVG, backgroundRepeat: "repeat" }}
           />
         </>
       ) : (
-        <ElmireBackground className="h-full w-full" />
+        <>
+          <ElmireBackground className="h-full w-full" />
+          <div className="absolute inset-0 bg-[#f6f7ff]/30 backdrop-blur-2xl" />
+        </>
       )}
     </div>
   );

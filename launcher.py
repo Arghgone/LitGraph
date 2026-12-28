@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import socket
@@ -60,6 +61,71 @@ def _wait_for_health(url: str, timeout: int = 30) -> bool:
             pass
         time.sleep(0.35)
     return False
+
+
+def _clear_stale_window_placement(profile_dir: Path) -> None:
+    """Remove cached non-fullscreen window bounds so --start-fullscreen always wins."""
+    prefs_path = profile_dir / "Default" / "Preferences"
+    if not prefs_path.exists():
+        return
+    try:
+        data = json.loads(prefs_path.read_text(encoding="utf-8"))
+        changed = False
+        browser_cfg = data.get("browser")
+        if isinstance(browser_cfg, dict) and "window_placement" in browser_cfg:
+            browser_cfg.pop("window_placement", None)
+            changed = True
+        if "window_placement" in data:
+            data.pop("window_placement", None)
+            changed = True
+        if changed:
+            prefs_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _focus_litgraph_window(pid: int, timeout: float = 12.0) -> None:
+    """On Windows, locate the newly spawned LitGraph window and bring it to foreground."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        SW_SHOW = 5
+        deadline = time.time() + timeout
+
+        while time.time() < deadline:
+            matched: list[int] = []
+
+            def _enum_cb(hwnd: int, _lparam: int) -> bool:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                win_pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(win_pid))
+                length = user32.GetWindowTextLengthW(hwnd)
+                title = ""
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    title = buf.value
+                if win_pid.value == pid or "LitGraph" in title:
+                    matched.append(int(hwnd))
+                    return False
+                return True
+
+            user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
+            if matched:
+                hwnd = matched[0]
+                user32.ShowWindow(hwnd, SW_SHOW)
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+                return
+            time.sleep(0.15)
+    except Exception:
+        pass
 
 
 def _find_app_browser() -> Path | None:
@@ -346,20 +412,22 @@ def main() -> int:
                 local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".litgraph")
                 profile_dir = Path(local_app_data) / "LitGraph" / "app_profile"
                 profile_dir.mkdir(parents=True, exist_ok=True)
+                _clear_stale_window_placement(profile_dir)
                 app_proc = subprocess.Popen(
                     [
                         str(browser),
                         f"--app={app_url}",
-                        "--window-size=1320,840",
+                        "--start-fullscreen",
+                        "--start-maximized",
                         f"--user-data-dir={profile_dir}",
                         "--no-first-run",
                         "--no-default-browser-check",
                     ],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    **win_kw,
                 )
                 _assign_to_job(job_handle, app_proc)
+                _focus_litgraph_window(app_proc.pid)
                 app_proc.wait()
             else:
                 webbrowser.open(app_url)

@@ -454,11 +454,21 @@ class SQLiteBackend:
         self._cached_unique_aliases = (rev, unique_map)
         return unique_map
 
+    def update_document_authors(self, filename: str, authors: list[str]) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE documents SET authors_json = ? WHERE filename = ?",
+                    (json.dumps(authors or [], ensure_ascii=False), filename),
+                )
+
     def paper_catalog(self) -> list[dict]:
+        from src.authors import sanitize_paper_title
+
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT filename, title, summary_json, aliases_json, urls_json, doi
+                SELECT filename, title, authors_json, summary_json, aliases_json, urls_json, doi
                 FROM documents
                 ORDER BY filename ASC
                 """
@@ -466,10 +476,18 @@ class SQLiteBackend:
             out: list[dict] = []
             for r in rows:
                 summary = json.loads(r["summary_json"] or "{}")
+                try:
+                    authors = json.loads(r["authors_json"] or "[]")
+                    if not isinstance(authors, list):
+                        authors = []
+                except Exception:
+                    authors = []
+                fname = str(r["filename"])
                 out.append(
                     {
-                        "paper_id": str(r["filename"]),
-                        "title": str(r["title"] or r["filename"]),
+                        "paper_id": fname,
+                        "title": sanitize_paper_title(str(r["title"] or ""), fname),
+                        "authors": [str(a) for a in authors if str(a).strip()],
                         "findings": str(summary.get("findings") or ""),
                         "aliases": json.loads(r["aliases_json"] or "[]"),
                         "urls": json.loads(r["urls_json"] or "[]"),
@@ -512,11 +530,12 @@ class SQLiteBackend:
             )
 
     def index_json(self, data: dict, *, save: bool = True) -> None:
+        from src.authors import sanitize_paper_title
         from src.kg import ARXIV_ID_RE, detect_internal_paper_citations, extract_citations, extract_concepts
 
         incoming_model = str(data.get("embed_model") or "").strip() or self.embed_model
         file_name = str(data["file_name"])
-        title = str(data.get("title") or file_name)
+        title = sanitize_paper_title(str(data.get("title") or ""), file_name)
         chunks = data.get("text_chunks") or []
         tables = [t for t in (data.get("tables") or []) if (t.get("markdown") or "").strip()]
         figures = [f for f in (data.get("figures") or []) if (f.get("caption") or "").strip()]

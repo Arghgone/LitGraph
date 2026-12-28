@@ -80,7 +80,7 @@ export function StagedFigurineShelf({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -12 }}
           transition={{ type: "spring", stiffness: 360, damping: 30 }}
-          className="z-20 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-5 py-3 backdrop-blur-xl"
+          className="lg-glass-panel z-20 shrink-0 border-b px-5 py-3"
         >
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
             {/* Horizontal Row of True-Size (36x46px) Dormant 3D Paper Figurines */}

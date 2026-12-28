@@ -13,6 +13,8 @@ models/*.zip
 models/*.dll
 models/*.exe
 models/*.bat
+models/*.onnx
+models/sherpa-onnx-streaming-zipformer-en-2023-06-26/
 *.log
 # Data & Caches
 data/
@@ -43,3 +45,5 @@ eval/.cache_*/
 eval/report_*.json
 eval/dashboard.html
 _review_bundle/
+_scratch/
+*.wav

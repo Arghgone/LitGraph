@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ChevronDown,
@@ -205,16 +205,27 @@ export default function LitgraphWorkbench() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("af_heart");
-  const [sttModel, setSttModel] = useState("auto");
+  const [sttModel, setSttModel] = useState("tiny.en");
   const [autoReadReplies, setAutoReadReplies] = useState(false);
 
   useEffect(() => {
     try {
       const v = window.localStorage.getItem("litgraph_tts_voice");
       const m = window.localStorage.getItem("litgraph_stt_model");
+      const migrated = window.localStorage.getItem("litgraph_stt_default_tiny_v1");
       const a = window.localStorage.getItem("litgraph_auto_read");
       if (v) setTtsVoice(v);
-      if (m) setSttModel(m);
+      if (!migrated) {
+        window.localStorage.setItem("litgraph_stt_default_tiny_v1", "1");
+        if (!m || m === "auto") {
+          window.localStorage.setItem("litgraph_stt_model", "tiny.en");
+          setSttModel("tiny.en");
+        } else {
+          setSttModel(m);
+        }
+      } else if (m) {
+        setSttModel(m);
+      }
       if (a === "1") setAutoReadReplies(true);
     } catch {
       /* ignore */
@@ -330,6 +341,20 @@ export default function LitgraphWorkbench() {
   const [queryTelemetry, setQueryTelemetry] = useState<QueryTelemetryState>({});
   const [ingestTelemetry, setIngestTelemetry] = useState<IngestTelemetryState>(EMPTY_INGEST);
   const [composerDocked, setComposerDocked] = useState(true);
+  const [liveMessageIds, setLiveMessageIds] = useState<Set<string>>(() => new Set());
+  const [libraryMessageIds, setLibraryMessageIds] = useState<Set<string>>(() => new Set());
+
+  const paperTitleMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const c of corpus) {
+      const pid = c.paper_id.trim().toLowerCase();
+      const title = (c.title || "").trim();
+      if (pid && title && title.toLowerCase() !== pid && title.toLowerCase() !== pid.replace(/\.pdf$/i, "")) {
+        map[pid] = title;
+      }
+    }
+    return map;
+  }, [corpus]);
 
   const chatAbortRef = useRef<AbortController | null>(null);
   const composerShellRef = useRef<HTMLDivElement | null>(null);
@@ -715,23 +740,38 @@ export default function LitgraphWorkbench() {
                     .catch(() => {});
                 }
               } else if (ev.type === "paper_progress") {
-                setIngestTelemetry((prev) => ({
-                  ...prev,
-                  papers: {
-                    ...prev.papers,
-                    [ev.paper_id]: {
-                      paper_id: ev.paper_id,
-                      phase: ev.phase,
-                      completed: ev.completed,
-                      total: ev.total,
-                      stats: ev.stats,
+                const phaseRank: Record<string, number> = {
+                  ast_build: 1,
+                  parsed: 2,
+                  embed_index: 3,
+                  delta_skip: 3,
+                };
+                setIngestTelemetry((prev) => {
+                  const existing = prev.papers[ev.paper_id];
+                  const nextRank = phaseRank[ev.phase] ?? 0;
+                  const prevRank = existing ? (phaseRank[existing.phase] ?? 0) : 0;
+                  const keepPhase = existing && prevRank > nextRank ? existing.phase : ev.phase;
+                  return {
+                    ...prev,
+                    papers: {
+                      ...prev.papers,
+                      [ev.paper_id]: {
+                        paper_id: ev.paper_id,
+                        phase: keepPhase,
+                        completed: Math.max(existing?.completed ?? 0, ev.completed),
+                        total: Math.max(existing?.total ?? 0, ev.total),
+                        stats: ev.stats,
+                      },
                     },
-                  },
-                }));
+                  };
+                });
               }
             },
             onDone: (done) => {
               setCorpus(done.corpus ?? []);
+              getStatus()
+                .then((st) => setStatus(st))
+                .catch(() => {});
               setIngestTelemetry((prev) => ({
                 ...prev,
                 active: false,
@@ -889,6 +929,11 @@ export default function LitgraphWorkbench() {
         .slice(-16)
         .map((m) => ({ role: m.role, content: m.content }));
 
+      setLiveMessageIds((prev) => {
+        const next = new Set(prev);
+        next.add(asstId);
+        return next;
+      });
       setMessages((prev) => {
         const source = historyOverride ?? prev;
         return [
@@ -903,6 +948,7 @@ export default function LitgraphWorkbench() {
       let streamedAnswer = "";
       let streamedRecords: EvidenceRecord[] = [];
       let hadAbstain = false;
+      let receivedFollowups = false;
       let streamMode = "";
 
       const applyTelemetry = (ev: ChatTelemetryEvent) => {
@@ -951,6 +997,15 @@ export default function LitgraphWorkbench() {
             onTelemetry: applyTelemetry,
             onMeta: (meta) => {
               streamMode = String(meta.mode || "").toUpperCase();
+              const isLib =
+                streamMode === "LIBRARY" || Boolean((meta as unknown as Record<string, unknown>).is_library);
+              if (isLib) {
+                setLibraryMessageIds((prev) => {
+                  const next = new Set(prev);
+                  next.add(asstId);
+                  return next;
+                });
+              }
               streamedRecords = meta.records ?? [];
               setMessages((prev) =>
                 prev.map((m) =>
@@ -964,6 +1019,14 @@ export default function LitgraphWorkbench() {
               streamedAnswer += tok;
               setMessages((prev) =>
                 prev.map((m) => (m.id === asstId ? { ...m, content: m.content + tok } : m))
+              );
+            },
+            onFollowups: (list) => {
+              const cleaned = list.filter(Boolean).slice(0, 3);
+              if (!cleaned.length) return;
+              receivedFollowups = true;
+              setMessages((prev) =>
+                prev.map((m) => (m.id === asstId ? { ...m, followups: cleaned } : m))
               );
             },
             onDone: (done) => {
@@ -985,7 +1048,7 @@ export default function LitgraphWorkbench() {
               );
               const trimmed = streamedAnswer.trim();
               const isRefusal = REFUSAL_TEXT_RE.test(trimmed);
-              if (trimmed.length > 40 && !hadAbstain && !isRefusal && streamMode !== "CHAT") {
+              if (!receivedFollowups && trimmed.length > 40 && !hadAbstain && !isRefusal && streamMode !== "CHAT") {
                 getFollowups({ query, answer: trimmed, records: streamedRecords })
                   .then((res) => {
                     const list = (res.followups ?? []).filter(Boolean).slice(0, 3);
@@ -2034,7 +2097,7 @@ export default function LitgraphWorkbench() {
           </AnimatePresence>
 
           <main
-            className={`relative flex min-h-0 flex-1 ${
+            className={`relative flex min-h-0 flex-1 bg-transparent ${
               balloonStageActive || composerStandby ? "overflow-visible" : "overflow-hidden"
             }`}
           >
@@ -2042,20 +2105,24 @@ export default function LitgraphWorkbench() {
               <ChatPanel
                 messages={messages}
                 isStreaming={isStreaming}
+                liveMessageIds={liveMessageIds}
+                libraryMessageIds={libraryMessageIds}
                 corpusCount={corpus.length}
                 corpus={corpus}
                 bootPhase={bootPhase}
                 activePdfPaperId={pdfOpen || rightPinned ? pdfTarget?.paperId ?? null : null}
                 activePdfPage={pdfOpen || rightPinned ? pdfTarget?.page ?? null : null}
                 composerDocked={composerDocked}
-                composerAirborne={balloonStageActive}
+                composerAirborne={balloonStageActive && !ingestBackgrounded}
                 composerStandby={composerStandby}
+                hideComposerForBgIngest={ingestTelemetry.active && ingestBackgrounded}
                 composerShellRef={composerShellRef}
                 llmActive={Boolean(status?.llm_online)}
                 wakingLlm={wakingLlm}
                 backendReady={backendReady}
                 onWakeLlm={handleWakeLlm}
-                hideEmptyState={balloonStageActive || ingestTelemetry.active}
+                hideEmptyState={(balloonStageActive || ingestTelemetry.active) && !ingestBackgrounded}
+                ingestBackgrounded={ingestBackgrounded}
                 hideTopRightPill={menuOpen}
                 hideOrb={bootPhase !== "done"}
                 orbFromRectRef={orbFromRectRef}
@@ -2081,7 +2148,10 @@ export default function LitgraphWorkbench() {
             <BalloonArcheryIngest
               ingest={ingestTelemetry}
               backgrounded={ingestBackgrounded}
+              hiddenInBackground={ingestBackgrounded}
               onBackground={() => setIngestBackgrounded(true)}
+              onClearBackground={() => setIngestBackgrounded(false)}
+              deepScientific={ingestTelemetry.deepScientific}
               llmOnline={Boolean(status?.llm_online)}
               statusLoaded={statusLoaded}
               workbenchActive={false}
@@ -2095,7 +2165,7 @@ export default function LitgraphWorkbench() {
             <div
               className={
                 pdfExpanded
-                  ? "absolute inset-0 z-40 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
+                  ? "lg-glass-drawer absolute inset-0 z-40 flex h-full w-full flex-col overflow-hidden"
                   : rightPinned
                     ? "lg-glass-panel relative flex h-full w-[48%] min-w-[460px] max-w-[820px] shrink-0 flex-col overflow-hidden border-l transition-[width] duration-300 ease-out"
                     : "lg-glass-panel relative flex h-full w-[44px] shrink-0 flex-col items-center gap-2 overflow-hidden border-l py-3 transition-[width] duration-300 ease-out"
@@ -2145,6 +2215,7 @@ export default function LitgraphWorkbench() {
                         target={pdfTarget}
                         openTabs={openPdfTabs}
                         availablePapers={corpus.map((c) => c.paper_id)}
+                        paperTitleMap={paperTitleMap}
                         sparkLandedId={sparkLandedId}
                         expanded={pdfExpanded}
                         hideHeader
@@ -2153,6 +2224,14 @@ export default function LitgraphWorkbench() {
                           setRightTab("graph");
                           setRightPinned(true);
                           refreshGraph();
+                        }}
+                        onOpenPaper={(pid, pg = 1) => {
+                          const t: ActivePdfTarget = { paperId: pid, page: pg };
+                          upsertPdfTab(t);
+                          setPdfTarget(t);
+                          setRightTab("pdf");
+                          setRightPinned(true);
+                          setPdfOpen(true);
                         }}
                         onSelectTab={handleSelectPdfTab}
                         onCloseTab={handleClosePdfTab}

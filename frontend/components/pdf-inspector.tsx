@@ -31,9 +31,11 @@ export interface PdfInspectorProps {
   target: ActivePdfTarget | null;
   openTabs?: ActivePdfTarget[];
   availablePapers?: string[];
+  paperTitleMap?: Record<string, string>;
   sparkLandedId: number;
   expanded: boolean;
   onToggleExpand: () => void;
+  onOpenPaper?: (paperId: string, page?: number) => void;
   onSelectTab?: (paperId: string) => void;
   onCloseTab?: (paperId: string) => void;
   onAskFromSelection?: (formattedQuote: string) => void;
@@ -227,9 +229,11 @@ export function PdfInspector({
   target,
   openTabs = [],
   availablePapers = [],
+  paperTitleMap,
   sparkLandedId,
   expanded,
   onToggleExpand,
+  onOpenPaper,
   onSelectTab,
   onCloseTab,
   onAskFromSelection,
@@ -248,6 +252,10 @@ export function PdfInspector({
   const flipShadowRef = useRef<HTMLDivElement | null>(null);
   const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const underCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const spreadUnderRef = useRef<HTMLCanvasElement | null>(null);
+  const spreadLeafFrontRef = useRef<HTMLCanvasElement | null>(null);
+  const spreadLeafBackRef = useRef<HTMLCanvasElement | null>(null);
+  const skipSpreadRenderKeyRef = useRef<string | null>(null);
   const flipLockRef = useRef(false);
   const renderedPageRef = useRef<number | null>(null);
   const renderedUrlRef = useRef<string>("");
@@ -319,12 +327,46 @@ export function PdfInspector({
   const [compareMode, setCompareMode] = useState(false);
   const [comparePaperId, setComparePaperId] = useState<string | null>(null);
   const [comparePage, setComparePage] = useState(1);
-  const [compareDims, setCompareDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [comparePtSize, setComparePtSize] = useState<{ w: number; h: number }>({ w: 612, h: 792 });
   const [compareNumPages, setCompareNumPages] = useState(0);
+  const [activeCompareSide, setActiveCompareSide] = useState<"left" | "right">("left");
+  const activeCompareSideRef = useRef<"left" | "right">("left");
+  const compareNumPagesRef = useRef(0);
+  compareNumPagesRef.current = compareNumPages;
+  const leftComparePaneRef = useRef<HTMLDivElement | null>(null);
+  const rightComparePaneRef = useRef<HTMLDivElement | null>(null);
+  const leftWheelCooldownRef = useRef(0);
+  const rightWheelCooldownRef = useRef(0);
+  const leftWheelAccumRef = useRef(0);
+  const rightWheelAccumRef = useRef(0);
   const compareDocRef = useRef<PdfDocLike | null>(null);
   const compareCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const compareTaskRef = useRef<RenderTaskLike | null>(null);
   const compareSeqRef = useRef(0);
+
+  const focusCompareSide = useCallback((side: "left" | "right") => {
+    activeCompareSideRef.current = side;
+    setActiveCompareSide((prev) => (prev === side ? prev : side));
+  }, []);
+
+  const stepCompareRightPage = useCallback((delta: -1 | 1) => {
+    setComparePage((p) => {
+      const max = Math.max(1, compareNumPagesRef.current || 1);
+      const next = Math.max(1, Math.min(max, p + delta));
+      if (next !== p) soundFX.playPageTurn();
+      return next;
+    });
+  }, []);
+
+  // Two-sided 3D book spread page-turn overlay state
+  const [spreadFlip, setSpreadFlip] = useState<{
+    dir: "next" | "prev";
+    oldLeft: number;
+    oldRight: number | null;
+    newLeft: number;
+    newRight: number | null;
+    phase: "ready" | "turning";
+  } | null>(null);
 
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
@@ -351,6 +393,8 @@ export function PdfInspector({
   const dragRef = useRef<{
     active: boolean;
     axis: "undecided" | "turn" | "pan";
+    compareSide: "left" | "right";
+    inCanvasBody: boolean;
     startX: number;
     startY: number;
     scrollTopStart: number;
@@ -360,6 +404,8 @@ export function PdfInspector({
   }>({
     active: false,
     axis: "undecided",
+    compareSide: "left",
+    inCanvasBody: false,
     startX: 0,
     startY: 0,
     scrollTopStart: 0,
@@ -382,19 +428,73 @@ export function PdfInspector({
     for (const p of availablePapers) set.add(p);
     return Array.from(set);
   }, [openTabs, availablePapers]);
-  const canCompare = expanded && compareChoices.length >= 2;
-  const activeCompare = canCompare && compareMode;
+
+  const formatPaperShortTitle = useCallback(
+    (id: string, maxLen = 38) => {
+      const cleanKey = id.trim().toLowerCase();
+      const rawTitle = paperTitleMap?.[cleanKey]?.trim();
+      const base = rawTitle || id.replace(/\.pdf$/i, "");
+      return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base;
+    },
+    [paperTitleMap]
+  );
+
+  const getPaperFullTooltip = useCallback(
+    (id: string) => {
+      const cleanKey = id.trim().toLowerCase();
+      const rawTitle = paperTitleMap?.[cleanKey]?.trim();
+      return rawTitle ? `${rawTitle} · ${id}` : id;
+    },
+    [paperTitleMap]
+  );
+
+  const openPaperInReader = useCallback(
+    (id: string, pg = 1) => {
+      if (!id) return;
+      if (onOpenPaper) {
+        onOpenPaper(id, pg);
+      } else if (onSelectTab) {
+        onSelectTab(id);
+      }
+    },
+    [onOpenPaper, onSelectTab]
+  );
+
+  const canCompare = compareChoices.length >= 1;
+  const activeCompare = expanded && compareMode && canCompare && Boolean(paperId);
   const isSpreadMode = expanded && !activeCompare && numPages > 1;
   const leftPage = isSpreadMode ? (page % 2 === 1 ? page : page - 1) : page;
   const rightPage = isSpreadMode && leftPage + 1 <= numPages ? leftPage + 1 : null;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  const COMPARE_HEADER_H = 36;
 
-  // Auto-pick default comparison paper when Compare is enabled
+  const enterOrToggleCompare = useCallback(() => {
+    if (!canCompare) return;
+    if (activeCompare) {
+      setCompareMode(false);
+      return;
+    }
+    const leftId = paperId ?? compareChoices[0];
+    const rightId =
+      comparePaperId && compareChoices.includes(comparePaperId) && (compareChoices.length < 2 || comparePaperId !== leftId)
+        ? comparePaperId
+        : (compareChoices.find((id) => id !== leftId) ?? leftId);
+    if (!paperId) {
+      openPaperInReader(leftId, 1);
+    }
+    setComparePaperId(rightId);
+    setComparePage(1);
+    setCompareMode(true);
+    focusCompareSide("left");
+    if (!expanded) onToggleExpand();
+  }, [canCompare, activeCompare, paperId, compareChoices, comparePaperId, openPaperInReader, focusCompareSide, expanded, onToggleExpand]);
+
+  // Auto-pick default comparison paper only when unset (allow user to deliberately compare same paper)
   useEffect(() => {
     if (!activeCompare) return;
-    if (!comparePaperId || comparePaperId === paperId) {
-      const next = compareChoices.find((id) => id !== paperId) ?? null;
+    if (!comparePaperId || !compareChoices.includes(comparePaperId)) {
+      const next = compareChoices.find((id) => id !== paperId) ?? compareChoices[0] ?? null;
       if (next) {
         setComparePaperId(next);
         setComparePage(1);
@@ -517,8 +617,15 @@ export function PdfInspector({
         if (mySeq !== compareSeqRef.current || cancelled) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const cssVp = pdfPage.getViewport({ scale: 1 });
-        setCompareDims({ w: Math.round(cssVp.width), h: Math.round(cssVp.height) });
-        const hiVp = pdfPage.getViewport({ scale: debouncedZoom * dpr });
+        setComparePtSize((prev) =>
+          Math.abs(prev.w - cssVp.width) > 0.5 || Math.abs(prev.h - cssVp.height) > 0.5
+            ? { w: cssVp.width, h: cssVp.height }
+            : prev
+        );
+        // Scale comparison PDF to the exact same visual height as the primary left PDF
+        const targetH = pagePtSize.h * debouncedZoom;
+        const rightScale = targetH / Math.max(1, cssVp.height);
+        const hiVp = pdfPage.getViewport({ scale: rightScale * dpr });
         canvas.width = Math.floor(hiVp.width);
         canvas.height = Math.floor(hiVp.height);
         const ctx = canvas.getContext("2d");
@@ -558,7 +665,7 @@ export function PdfInspector({
     return () => {
       cancelled = true;
     };
-  }, [activeCompare, comparePaperId, comparePage, debouncedZoom]);
+  }, [activeCompare, comparePaperId, comparePage, debouncedZoom, pagePtSize.h]);
 
   // Observe outer non-scrolling container via offsetWidth/offsetHeight so scrollbars never alter fitZoom
   useEffect(() => {
@@ -579,14 +686,23 @@ export function PdfInspector({
   }, [paperId, expanded]);
 
   const fitZoom = useMemo(() => {
-    if ((isSpreadMode && rightPage !== null || activeCompare) && viewportSize.w > 40 && viewportSize.h > 40) {
+    if (activeCompare && viewportSize.w > 40 && viewportSize.h > 40) {
+      const leftAspect = pagePtSize.w / Math.max(1, pagePtSize.h);
+      const rightAspect = comparePtSize.w / Math.max(1, comparePtSize.h);
+      const availW = Math.max(100, viewportSize.w - 32);
+      const availH = Math.max(100, viewportSize.h - COMPARE_HEADER_H - 20);
+      const maxHByWidth = availW / Math.max(0.2, leftAspect + rightAspect);
+      const fitTargetH = Math.min(availH, maxHByWidth);
+      return +(fitTargetH / Math.max(1, pagePtSize.h)).toFixed(4);
+    }
+    if (isSpreadMode && rightPage !== null && viewportSize.w > 40 && viewportSize.h > 40) {
       return +Math.min(
         (viewportSize.w - 32) / (pagePtSize.w * 2 + 8),
         (viewportSize.h - 20) / pagePtSize.h
       ).toFixed(4);
     }
     return computeFitZoom(viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h);
-  }, [isSpreadMode, rightPage, activeCompare, viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h]);
+  }, [isSpreadMode, rightPage, activeCompare, viewportSize.w, viewportSize.h, pagePtSize.w, pagePtSize.h, comparePtSize.w, comparePtSize.h]);
   const maxZoom = Math.max(3.0, fitZoom * 3);
   const prevFitZoomRef = useRef(fitZoom);
 
@@ -684,12 +800,58 @@ export function PdfInspector({
     []
   );
 
-  // Cursor-Anchored Mouse Wheel Zoom (floor locked to dynamic fitZoom)
+  // Cursor-Anchored Mouse Wheel Zoom (or independent per-pane page turn in Compare mode)
   useEffect(() => {
     const el = scrollWrapRef.current;
     if (!el || !paperId) return;
     const onWheel = (e: WheelEvent) => {
       if (e.shiftKey) return;
+
+      if (activeCompare && !(e.ctrlKey || e.metaKey)) {
+        const targetNode = e.target as Node | null;
+        const inRight = Boolean(targetNode && rightComparePaneRef.current?.contains(targetNode));
+        const inLeft = Boolean(targetNode && leftComparePaneRef.current?.contains(targetNode));
+        const side: "left" | "right" = inRight
+          ? "right"
+          : inLeft
+            ? "left"
+            : activeCompareSideRef.current;
+        focusCompareSide(side);
+
+        // Always prevent leaking right-pane wheel gestures onto the left PDF or outer scroll
+        const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (Math.abs(rawDelta) < 0.5) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const now = performance.now();
+        if (side === "right") {
+          if (now < rightWheelCooldownRef.current) return;
+          rightWheelAccumRef.current += rawDelta;
+          if (Math.abs(rightWheelAccumRef.current) >= 28) {
+            const dir: -1 | 1 = rightWheelAccumRef.current > 0 ? 1 : -1;
+            rightWheelAccumRef.current = 0;
+            rightWheelCooldownRef.current = now + 260;
+            stepCompareRightPage(dir);
+          }
+        } else {
+          if (now < leftWheelCooldownRef.current) return;
+          leftWheelAccumRef.current += rawDelta;
+          if (Math.abs(leftWheelAccumRef.current) >= 28) {
+            const dir: -1 | 1 = leftWheelAccumRef.current > 0 ? 1 : -1;
+            leftWheelAccumRef.current = 0;
+            leftWheelCooldownRef.current = now + 260;
+            const maxLeft = Math.max(1, numPages || 1);
+            const nextLeft = Math.max(1, Math.min(maxLeft, page + dir));
+            if (nextLeft !== page) {
+              soundFX.playPageTurn();
+              onPageChange(nextLeft);
+            }
+          }
+        }
+        return;
+      }
+
       e.preventDefault();
       const pageEl = pageWrapRef.current;
       if (pageEl) {
@@ -710,11 +872,15 @@ export function PdfInspector({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [paperId, fitZoom, maxZoom]);
+  }, [paperId, fitZoom, maxZoom, activeCompare, focusCompareSide, stepCompareRightPage, numPages, page, onPageChange]);
 
   const liveScale = renderedZoom > 0 ? zoom / renderedZoom : 1;
   const displayW = pageDims.w ? Math.round(pageDims.w * liveScale) : undefined;
   const displayH = pageDims.h ? Math.round(pageDims.h * liveScale) : undefined;
+  const compareDisplayW = displayH
+    ? Math.round(displayH * (comparePtSize.w / Math.max(1, comparePtSize.h)))
+    : displayW;
+  const compareDisplayH = displayH;
 
   const activeMatchRects = useMemo(() => {
     const q = findQuery.trim().toLowerCase();
@@ -895,7 +1061,16 @@ export function PdfInspector({
     if (!doc || !canvas || numPages === 0) return;
 
     const currentUrl = pdfUrlOverride ?? (paperId ? pdfUrl(paperId) : "");
-    // Skip redundant double-paint if a flipCanvas turn already painted this exact page onto baseCanvas
+    const spreadKey = `${currentUrl}:${leftPage}:${rightPage ?? "blank"}:${debouncedZoom}`;
+    // Skip redundant double-paint if a flipCanvas or spreadFlip turn already blitted the exact target canvases
+    if (
+      isSpreadMode &&
+      skipSpreadRenderKeyRef.current === spreadKey &&
+      canvas.width > 0
+    ) {
+      skipSpreadRenderKeyRef.current = null;
+      return;
+    }
     if (
       !isSpreadMode &&
       renderedPageRef.current === leftPage &&
@@ -968,7 +1143,7 @@ export function PdfInspector({
 
         const under = underCanvasRef.current;
         const preloadPage = isSpreadMode ? leftPage + 2 : leftPage + 1;
-        if (under && preloadPage <= numPages) {
+        if (under && preloadPage <= numPages && !isSpreadMode) {
           renderPageToCanvas(doc, preloadPage, under, debouncedZoom, "under").catch(() => {});
         }
       } catch (err) {
@@ -1131,17 +1306,119 @@ export function PdfInspector({
         return;
       }
 
+      // True 2-sided 3D book spread turn with pre-rendered targets and zero-snap handoff
+      if (isSpreadMode && isPdfDocAlive(doc)) {
+        const oldLeft = leftPage;
+        const oldRight = rightPage;
+        const newLeft = next % 2 === 1 ? next : next - 1;
+        const newRight = newLeft + 1 <= numPages ? newLeft + 1 : null;
+        if (newLeft === oldLeft) return;
+
+        const dir: "next" | "prev" = delta > 0 ? "next" : "prev";
+        const currentUrl = pdfUrlOverride ?? (paperId ? pdfUrl(paperId) : "");
+        const leftCanvas = canvasRef.current;
+        const rightCanvas = rightCanvasRef.current;
+        const underCanvas = spreadUnderRef.current;
+        const frontCanvas = spreadLeafFrontRef.current;
+        const backCanvas = spreadLeafBackRef.current;
+        if (!leftCanvas || !underCanvas || !frontCanvas || !backCanvas || leftCanvas.width === 0) {
+          onPageChange(newLeft);
+          return;
+        }
+
+        flipLockRef.current = true;
+        setAnimatingTurn(true);
+        soundFX.playPageTurn();
+
+        const paintBlankSheet = (c: HTMLCanvasElement, refW: number, refH: number) => {
+          c.width = refW;
+          c.height = refH;
+          const ctx = c.getContext("2d");
+          if (ctx) {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, refW, refH);
+          }
+        };
+
+        const copyCanvas = (src: HTMLCanvasElement | null, dst: HTMLCanvasElement, refW: number, refH: number) => {
+          if (src && src.width > 0 && src.height > 0) {
+            dst.width = src.width;
+            dst.height = src.height;
+            const dctx = dst.getContext("2d");
+            dctx?.clearRect(0, 0, dst.width, dst.height);
+            dctx?.drawImage(src, 0, 0);
+          } else {
+            paintBlankSheet(dst, refW, refH);
+          }
+        };
+
+        const refW = leftCanvas.width;
+        const refH = leftCanvas.height;
+
+        try {
+          if (dir === "next") {
+            // Forward: Static Left = oldLeft | Static Right (under) = newRight
+            // Leaf (right side, origin left center, 0 -> -180deg): Front = oldRight | Back = newLeft
+            copyCanvas(rightCanvas, frontCanvas, refW, refH);
+            await Promise.all([
+              renderPageToCanvas(doc, newLeft, backCanvas, debouncedZoom, "under").catch(() => null),
+              newRight !== null
+                ? renderPageToCanvas(doc, newRight, underCanvas, debouncedZoom, "right").catch(() => null)
+                : Promise.resolve().then(() => paintBlankSheet(underCanvas, refW, refH)),
+            ]);
+          } else {
+            // Backward: Static Left (under) = newLeft | Static Right = oldRight
+            // Leaf (left side, origin right center, 0 -> +180deg): Front = oldLeft | Back = newRight
+            copyCanvas(leftCanvas, frontCanvas, refW, refH);
+            await Promise.all([
+              renderPageToCanvas(doc, newLeft, underCanvas, debouncedZoom, "under").catch(() => null),
+              newRight !== null
+                ? renderPageToCanvas(doc, newRight, backCanvas, debouncedZoom, "right").catch(() => null)
+                : Promise.resolve().then(() => paintBlankSheet(backCanvas, refW, refH)),
+            ]);
+          }
+
+          setSpreadFlip({ dir, oldLeft, oldRight, newLeft, newRight, phase: "ready" });
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          );
+          setSpreadFlip({ dir, oldLeft, oldRight, newLeft, newRight, phase: "turning" });
+          await new Promise<void>((resolve) => setTimeout(resolve, 370));
+
+          // Zero-snap handoff: blit pre-rendered target pages directly onto the real static canvases
+          if (dir === "next") {
+            copyCanvas(backCanvas, leftCanvas, refW, refH);
+            if (rightCanvas && newRight !== null) {
+              copyCanvas(underCanvas, rightCanvas, refW, refH);
+            }
+          } else {
+            copyCanvas(underCanvas, leftCanvas, refW, refH);
+            if (rightCanvas && newRight !== null) {
+              copyCanvas(backCanvas, rightCanvas, refW, refH);
+            }
+          }
+          renderedPageRef.current = newLeft;
+          renderedUrlRef.current = currentUrl;
+          skipSpreadRenderKeyRef.current = `${currentUrl}:${newLeft}:${newRight ?? "blank"}:${debouncedZoom}`;
+          onPageChange(newLeft);
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          );
+        } finally {
+          setSpreadFlip(null);
+          flipLockRef.current = false;
+          setAnimatingTurn(false);
+        }
+        return;
+      }
+
       setAnimatingTurn(true);
       soundFX.playPageTurn();
       const under = underCanvasRef.current;
-      const revealPage = isSpreadMode
-        ? delta > 0
-          ? Math.min(numPages, next + 1)
-          : next
-        : next;
+      const revealPage = next;
       const startFlip = () => {
         setCurlProgress(delta > 0 ? -1 : 1);
-        setTimeout(() => finalizeTurn(next), isSpreadMode ? 280 : 270);
+        setTimeout(() => finalizeTurn(next), 270);
       };
       if (under && isPdfDocAlive(doc)) {
         renderPageToCanvas(doc, revealPage, under, debouncedZoom, "under").then(startFlip).catch(startFlip);
@@ -1152,12 +1429,19 @@ export function PdfInspector({
     [numPages, page, leftPage, isSpreadMode, debouncedZoom, animatingTurn, paperId, pdfUrlOverride, onPageChange, renderPageToCanvas, finalizeTurn]
   );
 
-  // Keyboard ArrowLeft / ArrowRight turn pages when not typing in an input/textarea
+  // Keyboard ArrowLeft / ArrowRight / PageUp / PageDown turn the active page (per-pane in Compare mode)
   useEffect(() => {
-    if (!paperId || numPages <= 1) return;
+    if (!paperId || (numPages <= 1 && (!activeCompare || compareNumPages <= 1))) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (
+        e.key !== "ArrowLeft" &&
+        e.key !== "ArrowRight" &&
+        e.key !== "PageUp" &&
+        e.key !== "PageDown"
+      ) {
+        return;
+      }
       const active = document.activeElement as HTMLElement | null;
       if (
         active &&
@@ -1169,12 +1453,20 @@ export function PdfInspector({
         return;
       }
       e.preventDefault();
-      if (e.key === "ArrowRight") triggerPageTurn(1);
-      else triggerPageTurn(-1);
+      const delta: -1 | 1 = e.key === "ArrowRight" || e.key === "PageDown" ? 1 : -1;
+      if (activeCompare) {
+        if (activeCompareSideRef.current === "right") {
+          stepCompareRightPage(delta);
+        } else {
+          triggerPageTurn(delta);
+        }
+        return;
+      }
+      triggerPageTurn(delta);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [paperId, numPages, triggerPageTurn]);
+  }, [paperId, numPages, activeCompare, compareNumPages, stepCompareRightPage, triggerPageTurn]);
 
   const fitWidth = useCallback(() => {
     setZoom(fitZoom);
@@ -1182,10 +1474,29 @@ export function PdfInspector({
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || animatingTurn || flipLockRef.current || textSelectActive) return;
+    const targetEl = e.target as HTMLElement | null;
+    // Never capture clicks meant for interactive header dropdowns or stepper buttons
+    if (
+      targetEl?.closest("select, option, button, input, textarea, [data-compare-header='true']")
+    ) {
+      return;
+    }
+    const targetNode = e.target as Node | null;
+    const inRight = Boolean(activeCompare && targetNode && rightComparePaneRef.current?.contains(targetNode));
+    const inLeft = Boolean(activeCompare && targetNode && leftComparePaneRef.current?.contains(targetNode));
+    const side: "left" | "right" = inRight
+      ? "right"
+      : inLeft
+        ? "left"
+        : activeCompareSideRef.current;
+    if (activeCompare) focusCompareSide(side);
+
     const wrap = scrollWrapRef.current;
     dragRef.current = {
       active: true,
       axis: "undecided",
+      compareSide: side,
+      inCanvasBody: inRight || inLeft,
       startX: e.clientX,
       startY: e.clientY,
       scrollTopStart: wrap?.scrollTop ?? 0,
@@ -1218,12 +1529,17 @@ export function PdfInspector({
       const overflows = wrap
         ? wrap.scrollWidth > wrap.clientWidth + 2 || wrap.scrollHeight > wrap.clientHeight + 2
         : false;
-      if (atFitZoom && !textSelectActive && !expanded && Math.abs(dx) > Math.abs(dy) * 1.1 && numPages > 1) {
+      const canTurnThisSide = activeCompare
+        ? d.compareSide === "right"
+          ? compareNumPages > 1
+          : numPages > 1
+        : numPages > 1;
+      if (atFitZoom && !textSelectActive && Math.abs(dx) > Math.abs(dy) * 1.1 && canTurnThisSide) {
         d.axis = "turn";
       } else if (!atFitZoom && overflows) {
         d.axis = "pan";
       } else {
-        d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1 ? "turn" : "pan";
+        d.axis = Math.abs(dx) > Math.abs(dy) * 1.15 && canTurnThisSide ? "turn" : "pan";
       }
     }
 
@@ -1237,6 +1553,10 @@ export function PdfInspector({
     }
 
     if (d.axis === "turn") {
+      // In Compare mode, keep drag turns isolated to their own pane without curling the left PDF
+      if (activeCompare) {
+        return;
+      }
       // Interactive flipCanvas drag-turn in collapsed single-page mode
       if (!isSpreadMode && !expanded && atFitZoom) {
         const dt = dragTurnRef.current;
@@ -1332,11 +1652,41 @@ export function PdfInspector({
     } catch {
       /* ignore */
     }
-    if (d.axis !== "turn") return;
-
     const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
     const elapsed = Math.max(16, performance.now() - d.startTime);
     const vel = Math.abs(dx) / elapsed;
+
+    // In Compare mode, handle isolated per-pane edge-clicks and horizontal drag/swipe turns
+    if (activeCompare) {
+      if (d.axis === "undecided" && d.inCanvasBody && Math.hypot(dx, dy) < 8 && elapsed < 350) {
+        const paneEl =
+          d.compareSide === "right" ? rightComparePaneRef.current : leftComparePaneRef.current;
+        if (paneEl) {
+          const r = paneEl.getBoundingClientRect();
+          const frac = (e.clientX - r.left) / Math.max(1, r.width);
+          if (frac <= 0.28) {
+            if (d.compareSide === "right") stepCompareRightPage(-1);
+            else triggerPageTurn(-1);
+          } else if (frac >= 0.72) {
+            if (d.compareSide === "right") stepCompareRightPage(1);
+            else triggerPageTurn(1);
+          }
+        }
+        return;
+      }
+      if (d.axis !== "turn") return;
+      if (dx < -45 || (dx < -22 && vel > 0.4)) {
+        if (d.compareSide === "right") stepCompareRightPage(1);
+        else triggerPageTurn(1);
+      } else if (dx > 45 || (dx > 22 && vel > 0.4)) {
+        if (d.compareSide === "right") stepCompareRightPage(-1);
+        else triggerPageTurn(-1);
+      }
+      return;
+    }
+
+    if (d.axis !== "turn") return;
 
     // Complete or spring back interactive single-page flipCanvas drag-turn
     if (!isSpreadMode && !expanded && dt.dir !== 0) {
@@ -1435,6 +1785,19 @@ export function PdfInspector({
         }
       };
       void finish();
+      return;
+    }
+
+    if (isSpreadMode) {
+      if ((dx < -55 || (dx < -25 && vel > 0.45)) && (rightPage ?? leftPage) < numPages) {
+        setCurlProgress(0);
+        void triggerPageTurn(1);
+      } else if ((dx > 55 || (dx > 25 && vel > 0.45)) && leftPage > 1) {
+        setCurlProgress(0);
+        void triggerPageTurn(-1);
+      } else {
+        setCurlProgress(0);
+      }
       return;
     }
 
@@ -1615,18 +1978,23 @@ export function PdfInspector({
           {openTabs.length > 0 ? (
             openTabs.map((tab) => {
               const isActive = paperId?.toLowerCase() === tab.paperId.toLowerCase();
-              const shortName = tab.paperId.replace(/\.pdf$/i, "");
+              const cleanKey = tab.paperId.trim().toLowerCase();
+              const fullTitle = paperTitleMap?.[cleanKey];
+              const baseLabel = fullTitle && fullTitle.trim()
+                ? fullTitle.trim()
+                : tab.paperId.replace(/\.pdf$/i, "");
+              const shortName = baseLabel.length > 26 ? `${baseLabel.slice(0, 24)}…` : baseLabel;
               return (
                 <div
                   key={tab.paperId}
                   data-active-pdf-tab={isActive ? "true" : undefined}
                   onClick={() => onSelectTab?.(tab.paperId)}
-                  className={`group flex max-w-[165px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                  className={`group flex max-w-[205px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-2.5 py-1 font-mono text-[11px] transition-colors ${
                     isActive
                       ? "border-[#949cfe] bg-[var(--bg-surface)] text-[var(--text-primary)]"
                       : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-surface)]/60 hover:text-[var(--text-secondary)]"
                   }`}
-                  title={`${tab.paperId} · Page ${tab.page}`}
+                  title={fullTitle ? `${fullTitle} · ${tab.paperId} · Page ${tab.page}` : `${tab.paperId} · Page ${tab.page}`}
                 >
                   <span className="truncate">{shortName}</span>
                   <span className="shrink-0 text-[10px] opacity-70">p.{tab.page}</span>
@@ -1687,40 +2055,61 @@ export function PdfInspector({
       {/* Ultra-Slim Controls Bar (no duplicate paper title) */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          {onHighlightedPage && target?.matchScore !== undefined && target.matchScore > 0 && (
+          {!activeCompare && onHighlightedPage && target?.matchScore !== undefined && target.matchScore > 0 && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 font-mono text-[10.5px] text-blue-200">
               <Sparkles className="h-2.5 w-2.5" />
               Exact · {Math.round(target.matchScore * 100)}%
             </span>
+          )}
+          {compareChoices.length > 0 && !paperId && (
+            <select
+              aria-label="Open a PDF"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) openPaperInReader(e.target.value, 1);
+              }}
+              className="max-w-[210px] cursor-pointer truncate rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+            >
+              <option value="">Open PDF…</option>
+              {compareChoices.map((id) => (
+                <option key={id} value={id}>
+                  {formatPaperShortTitle(id, 44)}
+                </option>
+              ))}
+            </select>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
           {paperId && numPages > 0 && (
             <>
-              <button
-                type="button"
-                onClick={() => triggerPageTurn(-1)}
-                disabled={leftPage <= 1 || animatingTurn}
-                className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                title="Previous page (← key)"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <span className="min-w-[54px] text-center font-mono text-xs text-[var(--text-secondary)]">
-                {isSpreadMode && rightPage !== null ? `${leftPage}–${rightPage} / ${numPages}` : `${page} / ${numPages}`}
-              </span>
-              <button
-                type="button"
-                onClick={() => triggerPageTurn(1)}
-                disabled={(isSpreadMode ? (rightPage ?? leftPage) : page) >= numPages || animatingTurn}
-                className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                title="Next page (→ key)"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+              {!activeCompare && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => triggerPageTurn(-1)}
+                    disabled={leftPage <= 1 || animatingTurn}
+                    className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                    title="Previous page (← key)"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="min-w-[54px] text-center font-mono text-xs text-[var(--text-secondary)]">
+                    {isSpreadMode && rightPage !== null ? `${leftPage}–${rightPage} / ${numPages}` : `${page} / ${numPages}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => triggerPageTurn(1)}
+                    disabled={(isSpreadMode ? (rightPage ?? leftPage) : page) >= numPages || animatingTurn}
+                    className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                    title="Next page (→ key)"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
 
-              <div className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" />
+                  <div className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" />
+                </>
+              )}
 
               <button
                 type="button"
@@ -1788,39 +2177,39 @@ export function PdfInspector({
               >
                 <Search className="h-3.5 w-3.5" />
               </button>
-
-              {canCompare && (
-                <button
-                  type="button"
-                  onClick={() => setCompareMode((v) => !v)}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                    activeCompare
-                      ? "border-[#949cfe]/65 bg-[#4949fe]/20 text-[var(--text-primary)]"
-                      : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                  title="Compare two papers side by side"
-                >
-                  <Columns2 className="h-3 w-3" />
-                  Compare
-                </button>
-              )}
-
-              {hasBbox && (
-                <button
-                  type="button"
-                  onClick={() => setSpotlightPinned((s) => !s)}
-                  className={`ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs transition-colors ${
-                    spotlightPinned
-                      ? "border-blue-400/50 bg-blue-500/15 text-blue-200"
-                      : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  }`}
-                  title={spotlightPinned ? "Unpin dark spotlight" : "Pin dark spotlight"}
-                >
-                  {spotlightPinned ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                  Spotlight
-                </button>
-              )}
             </>
+          )}
+
+          {canCompare && (
+            <button
+              type="button"
+              onClick={enterOrToggleCompare}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                activeCompare
+                  ? "border-[#949cfe]/65 bg-[#4949fe]/20 text-[var(--text-primary)]"
+                  : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+              title="Compare two PDFs side by side"
+            >
+              <Columns2 className="h-3 w-3" />
+              Compare
+            </button>
+          )}
+
+          {paperId && hasBbox && !activeCompare && (
+            <button
+              type="button"
+              onClick={() => setSpotlightPinned((s) => !s)}
+              className={`ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs transition-colors ${
+                spotlightPinned
+                  ? "border-blue-400/50 bg-blue-500/15 text-blue-200"
+                  : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+              title={spotlightPinned ? "Unpin dark spotlight" : "Pin dark spotlight"}
+            >
+              {spotlightPinned ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+              Spotlight
+            </button>
           )}
 
           {!hideHeader && (
@@ -1976,14 +2365,76 @@ export function PdfInspector({
         }`}
       >
         {!paperId ? (
-          <div className="m-auto max-w-xs text-center">
-            <FileText className="mx-auto mb-3 h-8 w-8 text-[var(--text-muted)] opacity-50" />
-            <p className="text-xs font-medium text-[var(--text-secondary)]">
-              Click any citation pill, source chip, or paper in the rail
-            </p>
-            <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-              Wheel to zoom at cursor · ← / → keys to turn page
-            </p>
+          <div className="m-auto flex w-full max-w-sm flex-col items-center gap-4 px-4 py-6 text-center">
+            <div className="flex flex-col items-center">
+              <FileText className="mb-2.5 h-8 w-8 text-[#949cfe]/70" />
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                {compareChoices.length > 0 ? "Open a PDF" : "No PDFs loaded yet"}
+              </p>
+              <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                {compareChoices.length > 0
+                  ? "Pick any workspace paper below or compare two side by side"
+                  : "Upload PDFs to browse, search, and compare them here"}
+              </p>
+            </div>
+
+            {compareChoices.length > 0 && (
+              <>
+                <select
+                  aria-label="Choose a workspace PDF"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) openPaperInReader(e.target.value, 1);
+                  }}
+                  className="w-full cursor-pointer rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none transition-colors focus:border-[#949cfe]/65"
+                >
+                  <option value="">Select a PDF to open…</option>
+                  {compareChoices.map((id) => (
+                    <option key={id} value={id}>
+                      {formatPaperShortTitle(id, 52)}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="max-h-56 w-full space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-1.5 text-left">
+                  {compareChoices.map((id) => {
+                    const shortTitle = formatPaperShortTitle(id, 46);
+                    const rawId = id.replace(/\.pdf$/i, "");
+                    const showSub = shortTitle.toLowerCase() !== rawId.toLowerCase();
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => openPaperInReader(id, 1)}
+                        title={getPaperFullTooltip(id)}
+                        className="flex w-full cursor-pointer items-start gap-2 rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors hover:border-[#949cfe]/45 hover:bg-[#4949fe]/12"
+                      >
+                        <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#949cfe]" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium text-[var(--text-primary)]">
+                            {shortTitle}
+                          </span>
+                          {showSub && (
+                            <span className="block truncate font-mono text-[10px] text-[var(--text-muted)]">
+                              {rawId}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={enterOrToggleCompare}
+                  className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#949cfe]/55 bg-[#4949fe]/18 px-3.5 py-2 font-mono text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[#4949fe]/28"
+                >
+                  <Columns2 className="h-3.5 w-3.5 text-[#949cfe]" />
+                  Compare Two PDFs
+                </button>
+              </>
+            )}
           </div>
         ) : error ? (
           <div className="m-auto rounded-xl border border-[#949cfe]/35 bg-[#4949fe]/12 px-4 py-3 text-xs text-[#cedffc]">
@@ -1993,10 +2444,17 @@ export function PdfInspector({
           <div
             ref={pageWrapRef}
             style={{
-              width: (isSpreadMode && rightPage !== null || activeCompare) && displayW ? displayW * 2 + 8 : displayW,
-              height: displayH,
+              width: activeCompare && displayW && compareDisplayW
+                ? displayW + compareDisplayW + 12
+                : isSpreadMode && displayW
+                  ? displayW * 2 + 8
+                  : displayW,
+              height: activeCompare && displayH ? displayH + COMPARE_HEADER_H : displayH,
+              perspective: isSpreadMode ? "1800px" : undefined,
             }}
-            className="relative mx-auto flex shrink-0 items-start justify-center gap-2"
+            className={`relative mx-auto flex shrink-0 items-start justify-center ${
+              activeCompare ? "gap-3" : "gap-2"
+            }`}
           >
             {(loadingDoc || pageDims.w === 0) && (
               <div className="mx-auto flex aspect-[210/297] h-[min(78vh,820px)] max-w-full flex-col items-center justify-center gap-3 rounded-lg border border-white/10 bg-white/[0.06] px-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-md">
@@ -2027,29 +2485,88 @@ export function PdfInspector({
 
             {/* Left Page (steady baseCanvas in single-page mode, with dedicated flipCanvas overlay) */}
             <div
+              ref={leftComparePaneRef}
+              onPointerEnter={activeCompare ? () => focusCompareSide("left") : undefined}
+              onPointerDown={activeCompare ? () => focusCompareSide("left") : undefined}
               style={{
                 width: displayW,
-                height: displayH,
-                perspective: "1400px",
-                transformOrigin: isSpreadMode && rightPage !== null ? "right center" : "left center",
-                transform:
-                  isSpreadMode && rightPage !== null
-                    ? !peelingForward && absCurl > 0.01
-                      ? `rotateY(${curlProgress * 170}deg)`
-                      : "none"
-                    : "none",
-                transition:
-                  dragRef.current.active || snapInstant
-                    ? "none"
-                    : isSpreadMode
-                      ? "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)"
-                      : "none",
-                backfaceVisibility: "hidden",
+                height: activeCompare && displayH ? displayH + COMPARE_HEADER_H : displayH,
               }}
-              className={`relative shrink-0 overflow-visible rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
-                loadingDoc || pageDims.w === 0 ? "pointer-events-none absolute opacity-0" : ""
+              className={`relative flex shrink-0 flex-col overflow-visible ${
+                loadingDoc || pageDims.w === 0 ? "pointer-events-none absolute opacity-0" : "pointer-events-auto"
               }`}
             >
+              {activeCompare && (
+                <div
+                  data-compare-header="true"
+                  style={{ height: COMPARE_HEADER_H }}
+                  className={`flex shrink-0 items-center justify-between gap-2 rounded-t-lg border border-b-0 border-t-2 bg-[var(--bg-elevated)]/95 px-2.5 transition-colors ${
+                    activeCompareSide === "left"
+                      ? "border-[#949cfe]/75 border-t-[#949cfe]"
+                      : "border-[var(--border-subtle)] border-t-transparent"
+                  }`}
+                >
+                  <select
+                    aria-label="Left comparison PDF"
+                    value={paperId ?? ""}
+                    title={paperId ? getPaperFullTooltip(paperId) : undefined}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      if (nextId) {
+                        focusCompareSide("left");
+                        openPaperInReader(nextId, 1);
+                      }
+                    }}
+                    className="min-w-0 flex-1 cursor-pointer truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
+                  >
+                    {compareChoices.map((id) => (
+                      <option key={id} value={id} title={getPaperFullTooltip(id)}>
+                        {formatPaperShortTitle(id, 42)}
+                      </option>
+                    ))}
+                  </select>
+                  {numPages > 0 && (
+                    <div className="flex shrink-0 items-center gap-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                      <button
+                        type="button"
+                        disabled={page <= 1 || animatingTurn}
+                        onClick={() => {
+                          focusCompareSide("left");
+                          triggerPageTurn(-1);
+                        }}
+                        className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                        title="Previous page (left PDF)"
+                      >
+                        <ChevronLeft className="h-3 w-3" />
+                      </button>
+                      <span className="min-w-[34px] text-center">{page}/{numPages}</span>
+                      <button
+                        type="button"
+                        disabled={page >= numPages || animatingTurn}
+                        onClick={() => {
+                          focusCompareSide("left");
+                          triggerPageTurn(1);
+                        }}
+                        className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                        title="Next page (left PDF)"
+                      >
+                        <ChevronRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div
+                style={{
+                  width: displayW,
+                  height: displayH,
+                  perspective: "1400px",
+                  backfaceVisibility: "hidden",
+                }}
+                className={`relative shrink-0 overflow-visible shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
+                  activeCompare ? "rounded-b-lg" : "rounded-lg"
+                }`}
+              >
               <canvas
                 ref={canvasRef}
                 style={{
@@ -2232,29 +2749,44 @@ export function PdfInspector({
                   ))}
                 </div>
               )}
+              </div>
             </div>
 
             {/* Comparison Paper Pane (when Compare mode is active in expanded view) */}
             {activeCompare && (
               <div
+                ref={rightComparePaneRef}
+                onPointerEnter={() => focusCompareSide("right")}
+                onPointerDown={() => focusCompareSide("right")}
                 style={{
-                  width: compareDims.w ? Math.round(compareDims.w * liveScale) : displayW,
-                  height: compareDims.h ? Math.round(compareDims.h * liveScale) : displayH,
+                  width: compareDisplayW,
+                  height: compareDisplayH && compareDisplayH + COMPARE_HEADER_H,
                 }}
-                className="relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
+                className="pointer-events-auto relative flex shrink-0 flex-col overflow-hidden"
               >
-                <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 px-2.5 py-1.5 backdrop-blur-md">
+                <div
+                  data-compare-header="true"
+                  style={{ height: COMPARE_HEADER_H }}
+                  className={`flex shrink-0 items-center justify-between gap-2 rounded-t-lg border border-b-0 border-t-2 bg-[var(--bg-elevated)]/95 px-2.5 transition-colors ${
+                    activeCompareSide === "right"
+                      ? "border-[#949cfe]/75 border-t-[#949cfe]"
+                      : "border-[var(--border-subtle)] border-t-transparent"
+                  }`}
+                >
                   <select
+                    aria-label="Right comparison PDF"
                     value={comparePaperId ?? ""}
+                    title={comparePaperId ? getPaperFullTooltip(comparePaperId) : undefined}
                     onChange={(e) => {
+                      focusCompareSide("right");
                       setComparePaperId(e.target.value);
                       setComparePage(1);
                     }}
-                    className="min-w-0 flex-1 truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+                    className="min-w-0 flex-1 cursor-pointer truncate rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
                   >
                     {compareChoices.map((id) => (
-                      <option key={id} value={id}>
-                        {id.replace(/\.pdf$/i, "")}
+                      <option key={id} value={id} title={getPaperFullTooltip(id)}>
+                        {formatPaperShortTitle(id, 42)}
                       </option>
                     ))}
                   </select>
@@ -2263,52 +2795,58 @@ export function PdfInspector({
                       <button
                         type="button"
                         disabled={comparePage <= 1}
-                        onClick={() => setComparePage((p) => Math.max(1, p - 1))}
+                        onClick={() => {
+                          focusCompareSide("right");
+                          stepCompareRightPage(-1);
+                        }}
                         className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                        title="Previous page (right PDF)"
                       >
                         <ChevronLeft className="h-3 w-3" />
                       </button>
-                      <span>{comparePage}/{compareNumPages}</span>
+                      <span className="min-w-[34px] text-center">{comparePage}/{compareNumPages}</span>
                       <button
                         type="button"
                         disabled={comparePage >= compareNumPages}
-                        onClick={() => setComparePage((p) => Math.min(compareNumPages, p + 1))}
+                        onClick={() => {
+                          focusCompareSide("right");
+                          stepCompareRightPage(1);
+                        }}
                         className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-subtle)] disabled:opacity-30"
+                        title="Next page (right PDF)"
                       >
                         <ChevronRight className="h-3 w-3" />
                       </button>
                     </div>
                   )}
                 </div>
-                <canvas
-                  ref={compareCanvasRef}
+                <div
                   style={{
-                    width: compareDims.w ? Math.round(compareDims.w * liveScale) : (displayW ?? "auto"),
-                    height: compareDims.h ? Math.round(compareDims.h * liveScale) : (displayH ?? "auto"),
+                    width: compareDisplayW,
+                    height: compareDisplayH,
                   }}
-                  className="block bg-white"
-                />
+                  className="pointer-events-auto relative shrink-0 overflow-hidden rounded-b-lg bg-white shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
+                >
+                  <canvas
+                    ref={compareCanvasRef}
+                    style={{
+                      width: compareDisplayW ?? "auto",
+                      height: compareDisplayH ?? "auto",
+                    }}
+                    className="pointer-events-auto block bg-white"
+                  />
+                </div>
               </div>
             )}
 
-            {/* Right Page (2-page book spread when expanded) */}
-            {isSpreadMode && rightPage !== null && (
+            {/* Right Page (2-page book spread when expanded; blank sheet if odd last page) */}
+            {isSpreadMode && (
               <div
                 style={{
                   width: displayW,
                   height: displayH,
-                  transformOrigin: "left center",
-                  transform:
-                    peelingForward && absCurl > 0.01
-                      ? `rotateY(${curlProgress * 170}deg)`
-                      : "none",
-                  transition:
-                    dragRef.current.active || snapInstant
-                      ? "none"
-                      : "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)",
-                  backfaceVisibility: "hidden",
                 }}
-                className={`relative shrink-0 overflow-hidden rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
+                className={`relative shrink-0 overflow-hidden rounded-lg bg-white shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10 ${
                   loadingDoc || pageDims.w === 0 ? "pointer-events-none absolute opacity-0" : ""
                 }`}
               >
@@ -2317,6 +2855,7 @@ export function PdfInspector({
                   style={{
                     width: displayW ?? "auto",
                     height: displayH ?? "auto",
+                    opacity: rightPage !== null ? 1 : 0,
                   }}
                   className="block bg-white"
                 />
@@ -2327,17 +2866,7 @@ export function PdfInspector({
                       "linear-gradient(90deg, rgba(5,4,16,0.22) 0%, rgba(5,4,16,0.06) 45%, transparent 100%)",
                   }}
                 />
-                {peelingForward && absCurl > 0.015 && (
-                  <div
-                    style={{
-                      opacity: Math.min(0.85, absCurl * 1.15),
-                      background:
-                        "linear-gradient(270deg, rgba(5,4,16,0.46) 0%, rgba(255,255,255,0.26) 11%, rgba(148,156,254,0.16) 24%, transparent 60%)",
-                    }}
-                    className="pointer-events-none absolute inset-0"
-                  />
-                )}
-                {hasBbox && highlightOnRight && bboxVisible && (
+                {hasBbox && highlightOnRight && bboxVisible && rightPage !== null && (
                   <svg
                     className="pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-300 ease-out"
                     viewBox={`0 0 ${pageDims.w} ${pageDims.h}`}
@@ -2366,6 +2895,77 @@ export function PdfInspector({
                     })}
                   </svg>
                 )}
+              </div>
+            )}
+
+            {/* Physically accurate 2-sided 3D turning leaf overlay for book spread mode */}
+            {isSpreadMode && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 ${
+                  spreadFlip ? "z-30 opacity-100" : "-z-10 opacity-0"
+                }`}
+                style={{ perspective: "1800px" }}
+              >
+                {/* Static target page revealed underneath the turning leaf */}
+                <canvas
+                  ref={spreadUnderRef}
+                  style={{
+                    width: displayW ?? "auto",
+                    height: displayH ?? "auto",
+                    left: spreadFlip?.dir === "prev" ? 0 : (displayW ? displayW + 8 : 0),
+                    top: 0,
+                  }}
+                  className="pointer-events-none absolute block rounded-lg bg-white shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10"
+                />
+
+                {/* Two-sided turning leaf hinged on the center spine */}
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: spreadFlip?.dir === "prev" ? 0 : (displayW ? displayW + 8 : 0),
+                    width: displayW,
+                    height: displayH,
+                    transformStyle: "preserve-3d",
+                    transformOrigin: spreadFlip?.dir === "prev" ? "right center" : "left center",
+                    transform:
+                      spreadFlip?.phase === "turning"
+                        ? spreadFlip.dir === "prev"
+                          ? "rotateY(180deg)"
+                          : "rotateY(-180deg)"
+                        : "rotateY(0deg)",
+                    transition:
+                      spreadFlip?.phase === "turning"
+                        ? "transform 360ms cubic-bezier(0.22, 1, 0.36, 1)"
+                        : "none",
+                    willChange: "transform",
+                  }}
+                >
+                  {/* Front face: oldRight (next) or oldLeft (prev) */}
+                  <canvas
+                    ref={spreadLeafFrontRef}
+                    style={{
+                      width: displayW ?? "auto",
+                      height: displayH ?? "auto",
+                      backfaceVisibility: "hidden",
+                      WebkitBackfaceVisibility: "hidden",
+                    }}
+                    className="absolute inset-0 block rounded-lg bg-white shadow-2xl ring-1 ring-white/10"
+                  />
+                  {/* Back face: newLeft (next) or newRight (prev) */}
+                  <canvas
+                    ref={spreadLeafBackRef}
+                    style={{
+                      width: displayW ?? "auto",
+                      height: displayH ?? "auto",
+                      transform: "rotateY(180deg)",
+                      backfaceVisibility: "hidden",
+                      WebkitBackfaceVisibility: "hidden",
+                    }}
+                    className="absolute inset-0 block rounded-lg bg-white shadow-2xl ring-1 ring-white/10"
+                  />
+                </div>
               </div>
             )}
           </div>

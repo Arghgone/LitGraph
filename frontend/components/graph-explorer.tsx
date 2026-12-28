@@ -81,15 +81,17 @@ export function GraphExplorer({
     let minY = Infinity;
     let maxY = -Infinity;
     for (const n of nodes) {
-      minX = Math.min(minX, n.x - 60);
-      maxX = Math.max(maxX, n.x + 60);
-      minY = Math.min(minY, n.y - 40);
-      maxY = Math.max(maxY, n.y + 40);
+      const padX = n.raw.type === "paper" ? 96 : 64;
+      const padY = n.raw.type === "paper" ? 56 : 42;
+      minX = Math.min(minX, n.x - padX);
+      maxX = Math.max(maxX, n.x + padX);
+      minY = Math.min(minY, n.y - padY);
+      maxY = Math.max(maxY, n.y + padY);
     }
-    const spanX = Math.max(120, maxX - minX);
-    const spanY = Math.max(120, maxY - minY);
+    const spanX = Math.max(160, maxX - minX);
+    const spanY = Math.max(160, maxY - minY);
     const { w, h } = viewportRef.current;
-    const zoom = Math.max(0.35, Math.min(1.6, Math.min((w * 0.72) / spanX, (h * 0.72) / spanY)));
+    const zoom = Math.max(0.32, Math.min(1.45, Math.min((w * 0.80) / spanX, (h * 0.78) / spanY)));
     const cx = (minX + maxX) * 0.5;
     const cy = (minY + maxY) * 0.5;
     camRef.current = { x: -cx * zoom, y: -cy * zoom, zoom };
@@ -418,15 +420,21 @@ export function GraphExplorer({
           ctx.stroke();
         }
 
-        // Crisp labels on paper nodes; non-paper labels shown only when hovered or selected
+        // Crisp ellipsized labels on paper nodes; non-paper labels shown only when hovered or selected
         if (isPaper || isHovered || n.id === sel) {
-          const label = (n.raw.label || n.id).replace(/\.pdf$/i, "");
-          const short = label.length > 26 ? `${label.slice(0, 24)}…` : label;
+          const rawLabel = (n.raw.label || n.id).replace(/\.pdf$/i, "").trim();
+          const maxChars = isHovered || n.id === sel ? 34 : 22;
+          const short = rawLabel.length > maxChars ? `${rawLabel.slice(0, maxChars - 1)}…` : rawLabel;
           ctx.font = `${isPaper ? 500 : 400} ${isPaper ? 11 : 10}px Switzer, system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          const tw = ctx.measureText(short).width;
+          if (tw > 4) {
+            ctx.fillStyle = isDark ? "rgba(8, 8, 22, 0.55)" : "rgba(248, 249, 255, 0.72)";
+            ctx.fillRect(n.x - tw * 0.5 - 3, n.y + r + 4, tw + 6, 13);
+          }
           ctx.fillStyle = isDark
             ? `rgba(232, 231, 255, ${(nodeAlpha * 0.94).toFixed(2)})`
             : `rgba(24, 23, 43, ${(nodeAlpha * 0.92).toFixed(2)})`;
-          ctx.textAlign = "center";
           ctx.fillText(short, n.x, n.y + r + 14);
         }
         ctx.globalAlpha = 1;

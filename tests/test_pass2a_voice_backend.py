@@ -170,6 +170,62 @@ class TestPass2AVoiceBackend(unittest.TestCase):
         self.assertEqual(res["text"], "word0")
         self.assertEqual(len(seen), 2)
 
+    def test_select_stt_tier_prefers_cached_small_en_when_ram_sufficient(self):
+        from src import voice_engine
+
+        old_env = os.environ.pop("LITGRAPH_STT_MODEL", None)
+        try:
+            with (
+                mock.patch.object(voice_engine, "available_ram_gb", return_value=4.5),
+                mock.patch.object(voice_engine, "_is_stt_cached", side_effect=lambda t: t in {"small.en", "base.en", "tiny.en"}),
+            ):
+                self.assertEqual(voice_engine.select_stt_tier(), "small.en")
+
+            with (
+                mock.patch.object(voice_engine, "available_ram_gb", return_value=2.8),
+                mock.patch.object(voice_engine, "_is_stt_cached", side_effect=lambda t: t in {"small.en", "base.en", "tiny.en"}),
+            ):
+                self.assertEqual(voice_engine.select_stt_tier(), "base.en")
+
+            with (
+                mock.patch.object(voice_engine, "available_ram_gb", return_value=4.5),
+                mock.patch.object(voice_engine, "_is_stt_cached", side_effect=lambda t: t == "tiny.en"),
+            ):
+                self.assertEqual(voice_engine.select_stt_tier(), "tiny.en")
+        finally:
+            if old_env is not None:
+                os.environ["LITGRAPH_STT_MODEL"] = old_env
+
+    def test_transcribe_final_uses_beam_size_3_and_partial_uses_2(self):
+        import io
+        import wave
+        from src import voice_engine
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            t = np.linspace(0.0, 1.0, 16000, endpoint=False)
+            pcm = (np.sin(2 * np.pi * 220 * t) * 12000).astype(np.int16)
+            wf.writeframes(pcm.tobytes())
+        wav_bytes = buf.getvalue()
+
+        seen_beams: list[int] = []
+
+        def _fake_transcribe(*_a, **kw):
+            seen_beams.append(int(kw.get("beam_size", 0)))
+            return (iter([SimpleNamespace(text="hello", no_speech_prob=0.01, avg_logprob=-0.1, compression_ratio=1.0)]), None)
+
+        fake_model = SimpleNamespace(transcribe=_fake_transcribe)
+        with (
+            mock.patch.object(voice_engine, "trim_speech_edges_silero", return_value=(True, np.ones(16000, dtype=np.float32) * 0.2)),
+            mock.patch.object(voice_engine, "_ensure_stt_loaded", return_value=(fake_model, "small.en")),
+        ):
+            voice_engine.transcribe_wav_bytes(wav_bytes, partial=True)
+            voice_engine.transcribe_wav_bytes(wav_bytes, partial=False)
+        self.assertEqual(seen_beams, [2, 3])
+
 
 if __name__ == "__main__":
     unittest.main()

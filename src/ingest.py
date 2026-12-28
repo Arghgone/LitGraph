@@ -189,6 +189,37 @@ def run_ingest_pipeline(
                     pending_stats.append((fname, stats))
 
                 if pending_json_paths:
+                    # Populate authors_json from PDF metadata (split on ';') or verified Page-1 LLM extraction
+                    from src.authors import extract_authors_from_pdf
+                    from src.paths import RAW_PDFS
+                    from src.server_manager import get_active_model_id, is_server_online
+                    from src.synthesizer import LitGraphSynthesizer
+
+                    raw_dir = Path(pdf_paths[0]).parent if pdf_paths else RAW_PDFS
+                    llm_client = None
+                    llm_model = ""
+                    if is_server_online():
+                        try:
+                            llm_client = LitGraphSynthesizer().client
+                            llm_model = get_active_model_id()
+                        except Exception:
+                            llm_client = None
+                    for jp_str in pending_json_paths:
+                        jp = Path(jp_str)
+                        try:
+                            ast_obj = json.loads(jp.read_text(encoding="utf-8"))
+                        except Exception:
+                            continue
+                        if ast_obj.get("authors"):
+                            continue
+                        fname = str(ast_obj.get("file_name") or f"{jp.stem}.pdf")
+                        pdf_cand = raw_dir / fname
+                        if pdf_cand.exists():
+                            authors = extract_authors_from_pdf(pdf_cand, client=llm_client, model=llm_model)
+                            if authors:
+                                ast_obj["authors"] = authors
+                                jp.write_text(json.dumps(ast_obj, ensure_ascii=False), encoding="utf-8")
+
                     _emit(
                         f"[Ingest] Batch-embedding & indexing {len(pending_json_paths)} file(s) -> {indexer.backend.name} "
                         f"(provider={'cuda' if indexer._use_cuda else 'cpu'}, skipped={skipped_delta})...",

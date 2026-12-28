@@ -22,8 +22,12 @@ export interface GlyphMoundVoiceInputProps {
   onTranscript?: (text: string) => void;
   /** Live dictation integration mode (used by LitGraph ChatPanel). */
   liveMode?: boolean;
-  livePhase?: "idle" | "listening" | "thinking" | "done";
+  livePhase?: "idle" | "listening" | "thinking" | "polishing" | "settling" | "done";
   liveTranscript?: string;
+  /** Polished final transcript to morph into in-place during livePhase="settling". */
+  polishedTranscript?: string | null;
+  /** Called once the in-place settling morph completes (or immediately when reduced motion / unchanged). */
+  onSettleComplete?: () => void;
   liveAudioLevel?: number;
   liveAudioLevelRef?: React.MutableRefObject<number>;
   onLiveButtonPress?: () => void;
@@ -33,7 +37,7 @@ export interface GlyphMoundVoiceInputProps {
   embedded?: boolean;
 }
 
-type Phase = "idle" | "listening" | "thinking" | "done" | "clearing";
+type Phase = "idle" | "listening" | "thinking" | "polishing" | "settling" | "done" | "clearing";
 
 export const T = {
   firstWord: 1.4,
@@ -108,6 +112,14 @@ const smooth = (v: number) => {
   const x = clamp01(v);
   return x * x * (3 - 2 * x);
 };
+const easeOutCubic = (v: number) => {
+  const x = clamp01(v);
+  return 1 - (1 - x) ** 3;
+};
+const easeInOutCubic = (v: number) => {
+  const x = clamp01(v);
+  return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
+};
 
 const TIER_FAINT = ".,:;~-=+'";
 const TIER_LOW = "()/|1?ijltfrxvnuczj";
@@ -118,6 +130,8 @@ function pickChar(v: number) {
   const tier = v < 0.12 ? TIER_FAINT : v < 0.38 ? TIER_LOW : v < 0.62 ? TIER_MID : TIER_HIGH;
   return tier[(Math.random() * tier.length) | 0];
 }
+
+const SCRAMBLE_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789.,:;~-+=*/#";
 
 interface Particle {
   word: number;
@@ -132,6 +146,360 @@ interface Particle {
   size: number;
 }
 
+interface WordSpan {
+  word: string;
+  startChar: number;
+  endChar: number;
+}
+
+interface CharBox {
+  ch: string;
+  x: number;
+  y: number; // baseline-aligned center y relative to card
+  w: number;
+  h: number;
+}
+
+type MorphKind = "glide" | "punct_in" | "dissolve" | "replace";
+
+interface MorphGlyph {
+  kind: MorphKind;
+  ch: string;
+  fromCh: string;
+  delay: number;
+  dur: number;
+  x0: number;
+  y0: number;
+  cx: number;
+  cy: number;
+  x1: number;
+  y1: number;
+  ox: number; // local swirl origin for dissolve
+  oy: number;
+  angle: number;
+  radius: number;
+  seed: number;
+}
+
+interface MorphState {
+  active: boolean;
+  startClock: number;
+  totalDur: number;
+  unchanged: boolean;
+  font: string;
+  clipTop: number;
+  clipBottom: number;
+  clipLeft: number;
+  clipRight: number;
+  glyphs: MorphGlyph[];
+  reported: boolean;
+  forText: string;
+}
+
+function tokenizeSpans(text: string): WordSpan[] {
+  const spans: WordSpan[] = [];
+  const re = /\S+/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    spans.push({ word: m[0], startChar: m.index, endChar: m.index + m[0].length });
+  }
+  return spans;
+}
+
+function normWordToken(w: string): string {
+  return w.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, "");
+}
+
+function lcsWordMatches(oldSpans: WordSpan[], newSpans: WordSpan[]): Array<[number, number]> {
+  const n = oldSpans.length;
+  const m = newSpans.length;
+  const oldNorm = oldSpans.map((s) => normWordToken(s.word));
+  const newNorm = newSpans.map((s) => normWordToken(s.word));
+
+  const dp: Int32Array[] = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      if (oldNorm[i] && oldNorm[i] === newNorm[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+  }
+
+  const matches: Array<[number, number]> = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (oldNorm[i] && oldNorm[i] === newNorm[j]) {
+      matches.push([i, j]);
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return matches;
+}
+
+function measureWordCharBoxes(
+  wordEls: (HTMLSpanElement | null)[],
+  spans: WordSpan[],
+  cardRect: DOMRect
+): CharBox[][] {
+  const result: CharBox[][] = [];
+  for (let wi = 0; wi < spans.length; wi++) {
+    const word = spans[wi].word;
+    const el = wordEls[wi];
+    const boxes: CharBox[] = [];
+    if (!el) {
+      result.push(boxes);
+      continue;
+    }
+    const wordRect = el.getBoundingClientRect();
+    const textNode = el.firstChild;
+    const canUseRange = textNode && textNode.nodeType === Node.TEXT_NODE && word.length > 0;
+    const range = canUseRange ? document.createRange() : null;
+
+    for (let ci = 0; ci < word.length; ci++) {
+      let rect: DOMRect | null = null;
+      if (range && textNode) {
+        try {
+          range.setStart(textNode, ci);
+          range.setEnd(textNode, Math.min(textNode.textContent?.length ?? ci + 1, ci + 1));
+          const rects = range.getClientRects();
+          if (rects.length > 0 && rects[0].width > 0) rect = rects[0];
+        } catch {
+          rect = null;
+        }
+      }
+      if (rect) {
+        boxes.push({
+          ch: word[ci],
+          x: rect.left - cardRect.left,
+          y: rect.top - cardRect.top + rect.height / 2,
+          w: rect.width,
+          h: rect.height,
+        });
+      } else {
+        const approxW = wordRect.width / Math.max(1, word.length);
+        boxes.push({
+          ch: word[ci],
+          x: wordRect.left - cardRect.left + ci * approxW,
+          y: wordRect.top - cardRect.top + wordRect.height / 2,
+          w: approxW,
+          h: wordRect.height,
+        });
+      }
+    }
+    result.push(boxes);
+  }
+  return result;
+}
+
+function buildInPlaceMorph(
+  oldText: string,
+  newText: string,
+  oldEls: (HTMLSpanElement | null)[],
+  newEls: (HTMLSpanElement | null)[],
+  cardRect: DOMRect
+): MorphGlyph[] {
+  const oldSpans = tokenizeSpans(oldText);
+  const newSpans = tokenizeSpans(newText);
+  const oldBoxes = measureWordCharBoxes(oldEls, oldSpans, cardRect);
+  const newBoxes = measureWordCharBoxes(newEls, newSpans, cardRect);
+
+  const matches = lcsWordMatches(oldSpans, newSpans);
+  // Sentinel end match to flush trailing edit hunk
+  const sentinels: Array<[number, number]> = [...matches, [oldSpans.length, newSpans.length]];
+
+  const glyphs: MorphGlyph[] = [];
+  let prevO = 0;
+  let prevN = 0;
+  let seedIdx = 0;
+
+  for (const [oi, ni] of sentinels) {
+    // 1. Handle unmatched replaced/corrected word hunk: [prevO, oi) -> [prevN, ni)
+    const oldRunChars: CharBox[] = [];
+    for (let k = prevO; k < oi; k++) oldRunChars.push(...(oldBoxes[k] ?? []));
+    const newRunChars: CharBox[] = [];
+    for (let k = prevN; k < ni; k++) newRunChars.push(...(newBoxes[k] ?? []));
+
+    if (oldRunChars.length > 0 || newRunChars.length > 0) {
+      // Local mould origin = centroid of the old misheard span RIGHT ON THE TEXT LINE
+      const refChars = oldRunChars.length > 0 ? oldRunChars : newRunChars;
+      let ox = 0;
+      let oy = 0;
+      for (const b of refChars) {
+        ox += b.x + b.w / 2;
+        oy += b.y;
+      }
+      ox /= Math.max(1, refChars.length);
+      oy /= Math.max(1, refChars.length);
+
+      // Old discarded glyphs swirl tight locally (±10..18px) and dissolve over first ~180ms
+      for (let k = 0; k < oldRunChars.length; k++) {
+        const b = oldRunChars[k];
+        const s = hn(seedIdx++, k, 1.3);
+        const angle = s * Math.PI * 2;
+        const radius = 10 + hn(seedIdx, k, 2.7) * 8;
+        glyphs.push({
+          kind: "dissolve",
+          ch: b.ch,
+          fromCh: b.ch,
+          delay: (k / Math.max(1, oldRunChars.length)) * 0.03,
+          dur: 0.16 + hn(seedIdx, k, 3.1) * 0.04,
+          x0: b.x,
+          y0: b.y,
+          cx: b.x,
+          cy: b.y,
+          x1: b.x,
+          y1: b.y,
+          ox,
+          oy,
+          angle,
+          radius,
+          seed: seedIdx * 13 + k,
+        });
+      }
+
+      // Corrected replacement glyphs emerge directly from old span glyph coordinates
+      // along a tight local curved bezier arc (±12..22px vertically — NEVER from bottom mound)
+      for (let k = 0; k < newRunChars.length; k++) {
+        const target = newRunChars[k];
+        const src =
+          oldRunChars.length > 0
+            ? oldRunChars[Math.min(oldRunChars.length - 1, Math.floor((k / Math.max(1, newRunChars.length)) * oldRunChars.length))]
+            : null;
+        const x0 = src ? src.x : ox + (hn(seedIdx++, k, 4.1) - 0.5) * 14;
+        const y0 = src ? src.y : oy + (hn(seedIdx, k, 5.2) - 0.5) * 8;
+        const dir = k % 2 === 0 ? -1 : 1;
+        const arcOffset = dir * (12 + hn(seedIdx, k, 6.4) * 10);
+        const cx = (x0 + target.x) / 2 + (hn(seedIdx, k, 7.2) - 0.5) * 10;
+        const cy = (y0 + target.y) / 2 + arcOffset;
+        glyphs.push({
+          kind: "replace",
+          ch: target.ch,
+          fromCh: src ? src.ch : target.ch,
+          delay: 0.02 + Math.min(0.06, k * 0.008),
+          dur: 0.34 + hn(seedIdx, k, 8.9) * 0.04,
+          x0,
+          y0,
+          cx,
+          cy,
+          x1: target.x,
+          y1: target.y,
+          ox,
+          oy,
+          angle: 0,
+          radius: 0,
+          seed: seedIdx * 17 + k,
+        });
+      }
+    }
+
+    // 2. Handle matched unchanged word: glide smoothly in-place over ~260ms
+    if (oi < oldSpans.length && ni < newSpans.length) {
+      const oWord = oldSpans[oi].word;
+      const nWord = newSpans[ni].word;
+      const oChars = oldBoxes[oi] ?? [];
+      const nChars = newBoxes[ni] ?? [];
+
+      // Locate normalized alphanumeric core within both words so added/removed punctuation aligns cleanly
+      const findCore = (w: string) => {
+        const m = w.match(/[a-z0-9]+(?:['’-][a-z0-9]+)*/i);
+        return m && m.index !== undefined ? { start: m.index, end: m.index + m[0].length } : { start: 0, end: w.length };
+      };
+      const oc = findCore(oWord);
+      const nc = findCore(nWord);
+      const oLead = oc.start;
+      const nLead = nc.start;
+      const coreLen = Math.min(oc.end - oc.start, nc.end - nc.start);
+
+      // Matched core letters glide cleanly in-place
+      for (let k = 0; k < coreLen; k++) {
+        const ob = oChars[oLead + k];
+        const nb = nChars[nLead + k];
+        if (!nb) continue;
+        glyphs.push({
+          kind: "glide",
+          ch: nb.ch,
+          fromCh: ob ? ob.ch : nb.ch,
+          delay: 0,
+          dur: 0.26,
+          x0: ob ? ob.x : nb.x,
+          y0: ob ? ob.y : nb.y,
+          cx: ob ? (ob.x + nb.x) / 2 : nb.x,
+          cy: ob ? (ob.y + nb.y) / 2 : nb.y,
+          x1: nb.x,
+          y1: nb.y,
+          ox: nb.x,
+          oy: nb.y,
+          angle: 0,
+          radius: 0,
+          seed: seedIdx++,
+        });
+      }
+
+      // Extra leading/trailing chars in new word (e.g. added punctuation ".") materialize with tiny 6px micro-swirl
+      for (let k = 0; k < nChars.length; k++) {
+        if (k >= nLead && k < nLead + coreLen) continue;
+        const nb = nChars[k];
+        const angle = hn(seedIdx++, k, 9.1) * Math.PI * 2;
+        glyphs.push({
+          kind: "punct_in",
+          ch: nb.ch,
+          fromCh: nb.ch,
+          delay: 0.05,
+          dur: 0.22,
+          x0: nb.x + Math.cos(angle) * 6,
+          y0: nb.y + Math.sin(angle) * 6,
+          cx: nb.x,
+          cy: nb.y,
+          x1: nb.x,
+          y1: nb.y,
+          ox: nb.x,
+          oy: nb.y,
+          angle,
+          radius: 6,
+          seed: seedIdx * 7 + k,
+        });
+      }
+
+      // Extra leading/trailing chars in old word that were removed dissolve locally
+      for (let k = 0; k < oChars.length; k++) {
+        if (k >= oLead && k < oLead + coreLen) continue;
+        const ob = oChars[k];
+        glyphs.push({
+          kind: "dissolve",
+          ch: ob.ch,
+          fromCh: ob.ch,
+          delay: 0,
+          dur: 0.16,
+          x0: ob.x,
+          y0: ob.y,
+          cx: ob.x,
+          cy: ob.y,
+          x1: ob.x,
+          y1: ob.y,
+          ox: ob.x + ob.w / 2,
+          oy: ob.y,
+          angle: hn(seedIdx++, k, 11.4) * Math.PI * 2,
+          radius: 7,
+          seed: seedIdx * 5 + k,
+        });
+      }
+    }
+
+    prevO = oi + 1;
+    prevN = ni + 1;
+  }
+
+  return glyphs;
+}
+
 export default function GlyphMoundVoiceInput({
   variant = "glyph",
   phrase = "Remind me to send Client\u00a01 the case study, then book a quiet call with Client\u00a02 on Friday.",
@@ -144,6 +512,8 @@ export default function GlyphMoundVoiceInput({
   liveMode = false,
   livePhase = "idle",
   liveTranscript = "",
+  polishedTranscript = null,
+  onSettleComplete,
   liveAudioLevel = 0,
   liveAudioLevelRef,
   onLiveButtonPress,
@@ -152,12 +522,17 @@ export default function GlyphMoundVoiceInput({
 }: GlyphMoundVoiceInputProps) {
   const activeText = liveMode ? liveTranscript : phrase;
   const words = useMemo(() => activeText.trim().split(/[ \t\r\n]+/).filter(Boolean), [activeText]);
+  const polishedWords = useMemo(
+    () => (polishedTranscript ? polishedTranscript.trim().split(/[ \t\r\n]+/).filter(Boolean) : []),
+    [polishedTranscript]
+  );
   const [isDark, setIsDark] = useState(true);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const textWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const polishedWordRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const idlePhRef = useRef<HTMLSpanElement>(null);
   const listenPhRef = useRef<HTMLSpanElement>(null);
   const listenLabelRef = useRef(listeningLabel);
@@ -186,19 +561,38 @@ export default function GlyphMoundVoiceInput({
     liveEnv: 0,
     liveWordBorn: [] as number[],
     liveWordTexts: [] as string[],
+    // In-place morph state for settling phase
+    morph: null as MorphState | null,
   });
 
   const propsRef = useRef({
     autoPlay,
     onTranscript,
     words,
+    activeText,
+    polishedTranscript,
+    polishedWords,
+    onSettleComplete,
     variant,
     liveMode,
     livePhase,
     liveAudioLevel,
     liveAudioLevelRef,
   });
-  propsRef.current = { autoPlay, onTranscript, words, variant, liveMode, livePhase, liveAudioLevel, liveAudioLevelRef };
+  propsRef.current = {
+    autoPlay,
+    onTranscript,
+    words,
+    activeText,
+    polishedTranscript,
+    polishedWords,
+    onSettleComplete,
+    variant,
+    liveMode,
+    livePhase,
+    liveAudioLevel,
+    liveAudioLevelRef,
+  };
 
   const begin = useCallback((preClear: boolean, tap: number) => {
     const e = eng.current;
@@ -222,15 +616,19 @@ export default function GlyphMoundVoiceInput({
   useEffect(() => {
     wordRefs.current.length = words.length;
     if (!liveMode) return;
-    if (words.length < eng.current.liveWordBorn.length) {
+    if (words.length < eng.current.liveWordBorn.length && propsRef.current.livePhase === "listening") {
       eng.current.liveWordBorn = eng.current.liveWordBorn.slice(0, words.length);
       eng.current.liveWordTexts = eng.current.liveWordTexts.slice(0, words.length);
       eng.current.spawned = Math.min(eng.current.spawned, words.length);
     }
-    if (textWrapRef.current && words.length > 0) {
+    if (textWrapRef.current && words.length > 0 && propsRef.current.livePhase === "listening") {
       textWrapRef.current.scrollTop = textWrapRef.current.scrollHeight;
     }
   }, [liveMode, words.length]);
+
+  useEffect(() => {
+    polishedWordRefs.current.length = polishedWords.length;
+  }, [polishedWords.length]);
 
   const onPress = () => {
     if (liveMode) {
@@ -323,7 +721,9 @@ export default function GlyphMoundVoiceInput({
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      if (now - lastPaint < 32) return; // ~30 FPS cap: leaves CPU headroom for Whisper partials
+      if (now - lastPaint < 16) return; // Smooth 60 FPS during active morph, lightweight otherwise
+      const minGap = e.morph?.active ? 16 : 32;
+      if (now - lastPaint < minGap) return;
       lastPaint = now;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
@@ -333,6 +733,10 @@ export default function GlyphMoundVoiceInput({
       const {
         autoPlay: loop,
         words: ws,
+        activeText: currLiveText,
+        polishedTranscript: targetPolished,
+        polishedWords: targetWords,
+        onSettleComplete: finishSettle,
         variant: v,
         onTranscript: report,
         liveMode: isLive,
@@ -348,12 +752,21 @@ export default function GlyphMoundVoiceInput({
 
       if (isLive) {
         t = e.clock;
+        const isPolishing = lPhase === "thinking" || lPhase === "polishing";
+        const isSettling = lPhase === "settling";
+
         if (lPhase !== e.prevLivePhase) {
-          if (lPhase === "listening") {
+          if (lPhase === "listening" && e.prevLivePhase !== "listening") {
             e.liveStartClock = e.clock;
             e.spawned = 0;
             e.liveWordBorn = [];
+            e.liveWordTexts = [];
             e.particles = [];
+            e.morph = null;
+          }
+          // NOTE: Do NOT wipe landed glyph state on transition to thinking/polishing or settling!
+          if (!isSettling) {
+            e.morph = null;
           }
           e.prevLivePhase = lPhase;
         }
@@ -367,16 +780,17 @@ export default function GlyphMoundVoiceInput({
           setSeconds(secs);
         }
 
-        const targetEnv = lPhase === "listening" ? 1 : lPhase === "thinking" ? 0.24 : 0;
-        const rate = targetEnv > e.liveEnv ? 1.8 : 2.6;
+        // Calmly relax bottom mound down to a quiet flat baseline during polishing/settling
+        const targetEnv = lPhase === "listening" ? 1 : isPolishing ? 0.04 : 0;
+        const rate = targetEnv > e.liveEnv ? 1.8 : 3.2;
         e.liveEnv += (targetEnv - e.liveEnv) * Math.min(1, dt * rate * 2.5);
         env = e.liveEnv;
 
         const hasWords = ws.length > 0;
         if (idlePhRef.current) idlePhRef.current.style.opacity = lPhase === "idle" && !hasWords ? "1" : "0";
         if (listenPhRef.current) {
-          if (!hasWords && lPhase === "thinking") {
-            listenPhRef.current.textContent = "Transcribing locally…";
+          if (!hasWords && isPolishing) {
+            listenPhRef.current.textContent = "Polishing…";
             listenPhRef.current.style.opacity = "1";
           } else if (!hasWords && lPhase === "listening") {
             listenPhRef.current.textContent = listenLabelRef.current;
@@ -386,76 +800,173 @@ export default function GlyphMoundVoiceInput({
           }
         }
 
-        // Longest-common-prefix (LCP) diff so Whisper revising an earlier word never breaks crystallization
-        let lcp = 0;
-        const maxLcp = Math.min(e.liveWordTexts.length, ws.length);
-        while (lcp < maxLcp && e.liveWordTexts[lcp] === ws[lcp]) lcp++;
-        if (lcp < e.liveWordTexts.length) {
-          e.spawned = Math.min(e.spawned, lcp);
-          e.liveWordTexts = e.liveWordTexts.slice(0, lcp);
-          e.liveWordBorn = e.liveWordBorn.slice(0, lcp);
-        }
+        if (lPhase === "listening") {
+          // Longest-common-prefix (LCP) diff so revisions never break crystallization
+          let lcp = 0;
+          const maxLcp = Math.min(e.liveWordTexts.length, ws.length);
+          while (lcp < maxLcp && e.liveWordTexts[lcp] === ws[lcp]) lcp++;
+          if (lcp < e.liveWordTexts.length) {
+            e.spawned = Math.min(e.spawned, lcp);
+            e.liveWordTexts = e.liveWordTexts.slice(0, lcp);
+            e.liveWordBorn = e.liveWordBorn.slice(0, lcp);
+          }
 
-        // Spawn particles only for genuinely new suffix words (wait until word span is laid out!)
-        const cr = card.getBoundingClientRect();
-        const base = h - 6;
-        while (e.spawned < ws.length) {
-          const i = e.spawned;
-          const el = wordRefs.current[i];
-          if (!el) break;
-          const r = el.getBoundingClientRect();
-          if (r.width <= 0) break;
-          e.spawned++;
-          e.liveWordBorn[i] = t;
-          e.liveWordTexts[i] = ws[i];
-          if (!reduced && w > 0) {
-            const tx = r.left - cr.left;
-            const ty = r.top - cr.top + r.height / 2;
-            const n = Math.min(26, 12 + Math.round(ws[i].length * 1.8));
-            const c = moundCentre(t);
-            for (let k = 0; k < n; k++) {
-              const sx = c + (Math.random() - 0.5) * w * 0.13;
-              const sy = base - Math.max(0.25, env) * 62 * shape(sx, t, false, audioLv, true) + 4;
-              const x1 = tx + Math.random() * Math.max(8, r.width);
-              const y1 = ty + (Math.random() - 0.5) * Math.max(8, r.height) * 0.7;
-              e.particles.push({
-                word: i,
-                born: t + Math.random() * 0.14,
-                dur: 0.34 + Math.random() * 0.18,
-                x0: sx,
-                y0: sy,
-                cx: (sx + x1) / 2 + (Math.random() - 0.3) * 44,
-                cy: Math.min(sy, y1) - 6 - Math.random() * 22,
-                x1,
-                y1,
-                size: v === "glyph" ? 1.5 + Math.random() * 1.1 : 0.9 + Math.random() * 0.8,
-              });
+          // Spawn bottom-to-top particles ONLY during active listening
+          const cr = card.getBoundingClientRect();
+          const base = h - 6;
+          while (e.spawned < ws.length) {
+            const i = e.spawned;
+            const el = wordRefs.current[i];
+            if (!el) break;
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0) break;
+            e.spawned++;
+            e.liveWordBorn[i] = t;
+            e.liveWordTexts[i] = ws[i];
+            if (!reduced && w > 0) {
+              const tx = r.left - cr.left;
+              const ty = r.top - cr.top + r.height / 2;
+              const n = Math.min(26, 12 + Math.round(ws[i].length * 1.8));
+              const c = moundCentre(t);
+              for (let k = 0; k < n; k++) {
+                const sx = c + (Math.random() - 0.5) * w * 0.13;
+                const sy = base - Math.max(0.25, env) * 62 * shape(sx, t, false, audioLv, true) + 4;
+                const x1 = tx + Math.random() * Math.max(8, r.width);
+                const y1 = ty + (Math.random() - 0.5) * Math.max(8, r.height) * 0.7;
+                e.particles.push({
+                  word: i,
+                  born: t + Math.random() * 0.14,
+                  dur: 0.34 + Math.random() * 0.18,
+                  x0: sx,
+                  y0: sy,
+                  cx: (sx + x1) / 2 + (Math.random() - 0.3) * 44,
+                  cy: Math.min(sy, y1) - 6 - Math.random() * 22,
+                  x1,
+                  y1,
+                  size: v === "glyph" ? 1.5 + Math.random() * 1.1 : 0.9 + Math.random() * 0.8,
+                });
+              }
             }
           }
-        }
 
-        // Resolve each live word as its particles arrive; if an interim word updates in-place, show immediately
-        for (let i = 0; i < ws.length; i++) {
-          const el = wordRefs.current[i];
-          if (!el) continue;
-          if (e.liveWordTexts[i] !== undefined && e.liveWordTexts[i] !== ws[i]) {
-            e.liveWordTexts[i] = ws[i];
-            e.liveWordBorn[i] = t - 10;
+          for (let i = 0; i < ws.length; i++) {
+            const el = wordRefs.current[i];
+            if (!el) continue;
+            if (e.liveWordTexts[i] !== undefined && e.liveWordTexts[i] !== ws[i]) {
+              e.liveWordTexts[i] = ws[i];
+              e.liveWordBorn[i] = t - 10;
+              el.style.opacity = "1";
+              el.style.filter = "none";
+              el.style.transform = "";
+              continue;
+            }
+            const born = e.liveWordBorn[i] ?? 0;
+            const p = reduced ? 1 : clamp01((t - born - 0.18) / 0.36);
+            const op = p <= 0 ? 0.15 : 0.3 + 0.7 * smooth(p);
+            const blur = reduced ? 0 : 6 * (1 - smooth(p));
+            el.style.opacity = op.toFixed(3);
+            el.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "none";
+            el.style.transform = "";
+          }
+        } else if (isPolishing) {
+          // Keep all landed glyphs cleanly parked at opacity 1 with zero re-eruption
+          for (let i = 0; i < ws.length; i++) {
+            const el = wordRefs.current[i];
+            if (!el) continue;
             el.style.opacity = "1";
             el.style.filter = "none";
             el.style.transform = "";
-            continue;
           }
-          const born = e.liveWordBorn[i] ?? 0;
-          const p = reduced ? 1 : clamp01((t - born - 0.18) / 0.36);
-          const op = p <= 0 ? 0.15 : 0.3 + 0.7 * smooth(p);
-          const blur = reduced ? 0 : 6 * (1 - smooth(p));
-          el.style.opacity = op.toFixed(3);
-          el.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "none";
-          el.style.transform = "";
+        } else if (isSettling && targetPolished !== null) {
+          const finalStr = targetPolished.trim();
+          const oldStr = currLiveText.trim();
+
+          if (!e.morph || e.morph.forText !== finalStr) {
+            if (reduced) {
+              e.morph = {
+                active: false,
+                startClock: t,
+                totalDur: 0,
+                unchanged: true,
+                font: "",
+                clipTop: 0,
+                clipBottom: h,
+                clipLeft: 0,
+                clipRight: w,
+                glyphs: [],
+                reported: true,
+                forText: finalStr,
+              };
+              finishSettle?.();
+            } else if (!oldStr || oldStr === finalStr) {
+              // Unchanged text: brief 120ms settle glow with parked words visible
+              e.morph = {
+                active: true,
+                startClock: t,
+                totalDur: 0.12,
+                unchanged: true,
+                font: "",
+                clipTop: 0,
+                clipBottom: h,
+                clipLeft: 0,
+                clipRight: w,
+                glyphs: [],
+                reported: false,
+                forText: finalStr,
+              };
+            } else {
+              // Ensure polished measurement spans are laid out before starting morph
+              const readyNew = targetWords.length === 0 || Boolean(polishedWordRefs.current[0]);
+              if (readyNew && textWrapRef.current) {
+                const cr = card.getBoundingClientRect();
+                const tr = textWrapRef.current.getBoundingClientRect();
+                const cs = window.getComputedStyle(textWrapRef.current);
+                const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+                const glyphs = buildInPlaceMorph(
+                  oldStr,
+                  finalStr,
+                  wordRefs.current,
+                  polishedWordRefs.current,
+                  cr
+                );
+                e.morph = {
+                  active: true,
+                  startClock: t,
+                  totalDur: 0.40,
+                  unchanged: false,
+                  font,
+                  clipLeft: tr.left - cr.left - 12,
+                  clipTop: tr.top - cr.top - 18,
+                  clipRight: tr.right - cr.left + 12,
+                  clipBottom: tr.bottom - cr.top + 18,
+                  glyphs,
+                  reported: false,
+                  forText: finalStr,
+                };
+              }
+            }
+          }
+
+          if (e.morph) {
+            // Hide DOM text during active diff morph so canvas glyphs render with zero double-vision
+            const hideDom = e.morph.active && !e.morph.unchanged;
+            for (let i = 0; i < ws.length; i++) {
+              const el = wordRefs.current[i];
+              if (!el) continue;
+              el.style.opacity = hideDom ? "0" : "1";
+              el.style.filter = "none";
+              el.style.transform = "";
+            }
+            const elapsed = t - e.morph.startClock;
+            if (elapsed >= e.morph.totalDur && !e.morph.reported) {
+              e.morph.reported = true;
+              e.morph.active = false;
+              finishSettle?.();
+            }
+          }
         }
       } else {
-        // Standalone ditto demo timeline
+        // Standalone demo timeline
         let tl = e.tl;
         t = e.clock - e.t0;
         if (tl && loop && t >= tl.next) {
@@ -660,10 +1171,10 @@ export default function GlyphMoundVoiceInput({
         }
       }
 
-      // ---- Particles ----
+      // ---- In-flight bottom-to-top particles (active listening / demo) ----
       if (!reduced && e.particles.length > 0) {
         const at = (p: Particle, u: number) => {
-          const q = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
+          const q = easeInOutCubic(u);
           const a = 1 - q;
           return [a * a * p.x0 + 2 * a * q * p.cx + q * q * p.x1, a * a * p.y0 + 2 * a * q * p.cy + q * q * p.y1];
         };
@@ -704,7 +1215,75 @@ export default function GlyphMoundVoiceInput({
         e.particles = keep;
       }
 
-      // Software ctx.filter blur removed; GPU drop-shadow on <canvas> handles glow cleanly at <10% CPU
+      // ---- In-place settling morph glyphs (NO bottom mound re-launch!) ----
+      if (!reduced && e.morph && e.morph.active && !e.morph.unchanged && e.morph.glyphs.length > 0) {
+        const m = e.morph;
+        const elapsed = Math.max(0, t - m.startClock);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(m.clipLeft, m.clipTop, m.clipRight - m.clipLeft, m.clipBottom - m.clipTop);
+        ctx.clip();
+        ctx.font = m.font || `14px sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+
+        for (const g of m.glyphs) {
+          const localAge = elapsed - g.delay;
+          if (g.kind === "glide") {
+            const u = easeOutCubic(localAge / g.dur);
+            const x = g.x0 + (g.x1 - g.x0) * u;
+            const y = g.y0 + (g.y1 - g.y0) * u;
+            const drawChar = u < 0.45 ? g.fromCh : g.ch;
+            ctx.fillStyle = `rgba(${col},1)`;
+            ctx.fillText(drawChar, x, y);
+          } else if (g.kind === "punct_in") {
+            if (localAge <= 0) continue;
+            const u = easeOutCubic(localAge / g.dur);
+            const inv = 1 - u;
+            const x = g.x1 + Math.cos(g.angle + u * 2.2) * g.radius * inv;
+            const y = g.y1 + Math.sin(g.angle + u * 2.2) * g.radius * inv;
+            ctx.fillStyle = `rgba(${col},${u.toFixed(3)})`;
+            ctx.fillText(g.ch, x, y);
+          } else if (g.kind === "dissolve") {
+            const u = clamp01(localAge / g.dur);
+            if (u >= 1) continue;
+            const ease = smooth(u);
+            const swirlX = g.ox + (g.x0 - g.ox) * (1 - ease * 0.55) + Math.cos(g.angle + ease * 2.6) * g.radius * ease;
+            const swirlY = g.oy + (g.y0 - g.oy) * (1 - ease * 0.55) + Math.sin(g.angle + ease * 2.6) * g.radius * ease;
+            const alpha = (1 - ease) * 0.92;
+            ctx.fillStyle = `rgba(${col},${alpha.toFixed(3)})`;
+            if (ease > 0.42) {
+              ctx.fillRect(swirlX, swirlY - 1, 2.2, 2.2);
+            } else {
+              ctx.fillText(g.ch, swirlX, swirlY);
+            }
+          } else if (g.kind === "replace") {
+            if (localAge < 0) continue;
+            const u = clamp01(localAge / g.dur);
+            const q = easeInOutCubic(u);
+            const a = 1 - q;
+            const x = a * a * g.x0 + 2 * a * q * g.cx + q * q * g.x1;
+            const y = a * a * g.y0 + 2 * a * q * g.cy + q * q * g.y1;
+            const alpha = 0.25 + 0.75 * smooth(Math.min(1, u * 1.4));
+
+            // Brief glyph-scramble / ink-settle locking cleanly onto the final letter
+            let drawChar = g.ch;
+            if (u < 0.56) {
+              const step = Math.floor(elapsed * 26);
+              const idx = Math.floor(hn(g.seed, step, 3.7) * SCRAMBLE_CHARS.length);
+              drawChar = SCRAMBLE_CHARS[idx];
+            }
+            if (u > 0.06 && u < 0.85) {
+              const glowAlpha = Math.sin(u * Math.PI) * 0.35;
+              ctx.fillStyle = `rgba(${col},${glowAlpha.toFixed(3)})`;
+              ctx.fillRect(x, y - 0.8, 2.4, 2.4);
+            }
+            ctx.fillStyle = `rgba(${col},${alpha.toFixed(3)})`;
+            ctx.fillText(drawChar, x, y);
+          }
+        }
+        ctx.restore();
+      }
     };
     raf = requestAnimationFrame(tick);
 
@@ -717,16 +1296,24 @@ export default function GlyphMoundVoiceInput({
     };
   }, [begin]);
 
-  const live = phase === "listening" || phase === "thinking";
+  const isPolishingPhase = phase === "thinking" || phase === "polishing";
+  const live = phase === "listening" || isPolishingPhase;
   const statusRef = useRef("0:00");
-  if (phase === "thinking") statusRef.current = "thinking";
+  if (isPolishingPhase) statusRef.current = "Polishing…";
   else if (phase === "listening") {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     statusRef.current = `${mins}:${String(secs).padStart(2, "0")}`;
   }
   const status = statusRef.current;
-  const label = phase === "listening" ? "Stop dictation" : phase === "thinking" ? "Transcribing" : "Start dictation";
+  const label =
+    phase === "listening"
+      ? "Stop dictation"
+      : isPolishingPhase
+        ? "Polishing"
+        : phase === "settling"
+          ? "Settling"
+          : "Start dictation";
 
   const icon = (on: boolean) =>
     `absolute inset-0 grid place-items-center transition-[opacity,transform] motion-reduce:transition-none ${
@@ -775,7 +1362,9 @@ export default function GlyphMoundVoiceInput({
     >
       <div
         ref={textWrapRef}
-        className="no-scrollbar absolute overflow-y-auto select-none"
+        className={`no-scrollbar absolute overflow-y-auto select-none ${
+          liveMode && isPolishingPhase && words.length > 0 ? "gmv-polish-sheen motion-reduce:animate-none" : ""
+        }`}
         style={{ left: 18, top: 15, right: 92, fontSize: 14, lineHeight: "19.5px", maxHeight: 78 }}
         aria-live="polite"
       >
@@ -785,7 +1374,7 @@ export default function GlyphMoundVoiceInput({
               className="pointer-events-none block whitespace-nowrap"
               style={{ color: mutedColor, opacity: 1 }}
             >
-              {phase === "thinking" ? "Transcribing locally…" : listeningLabel}
+              {isPolishingPhase ? "Polishing…" : listeningLabel}
             </span>
           ) : (
             <p className="relative m-0" style={{ color: fgColor }}>
@@ -796,7 +1385,7 @@ export default function GlyphMoundVoiceInput({
                       wordRefs.current[i] = el;
                     }}
                     className="inline-block"
-                    style={{ opacity: 0 }}
+                    style={{ opacity: phase === "listening" ? 0 : 1 }}
                   >
                     {wd}
                   </span>
@@ -841,11 +1430,36 @@ export default function GlyphMoundVoiceInput({
             </p>
           </>
         )}
+
+        {/* Hidden exact-geometry layout mirror for measuring final polished character positions */}
+        {liveMode && polishedTranscript !== null && polishedWords.length > 0 && (
+          <p
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-0 m-0 opacity-0"
+            style={{ color: fgColor }}
+          >
+            {polishedWords.map((wd, i) => (
+              <Fragment key={i}>
+                <span
+                  ref={(el) => {
+                    polishedWordRefs.current[i] = el;
+                  }}
+                  className="inline-block"
+                >
+                  {wd}
+                </span>
+                {i < polishedWords.length - 1 ? " " : null}
+              </Fragment>
+            ))}
+          </p>
+        )}
       </div>
 
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-4 bottom-0 h-14 rounded-full opacity-55"
+        className={`pointer-events-none absolute inset-x-4 bottom-0 h-14 rounded-full transition-opacity duration-300 ${
+          isPolishingPhase || phase === "settling" ? "opacity-15" : "opacity-55"
+        }`}
         style={{
           background: isDark
             ? "radial-gradient(ellipse at center bottom, rgba(175, 200, 255, 0.22), transparent 72%)"
@@ -858,6 +1472,7 @@ export default function GlyphMoundVoiceInput({
         className="pointer-events-none absolute left-0 top-0"
       />
 
+      {/* Single crisp status badge (timer during listening, "Polishing…" during polish) */}
       <div
         className={`absolute flex items-center gap-[5px] transition-opacity duration-300 motion-reduce:transition-none ${
           live ? "opacity-100" : "opacity-0"
@@ -866,7 +1481,7 @@ export default function GlyphMoundVoiceInput({
         aria-hidden={!live}
       >
         <span
-          className={`block rounded-full ${status === "thinking" ? "gmv-pulse motion-reduce:animate-none" : ""}`}
+          className={`block rounded-full ${isPolishingPhase ? "gmv-pulse motion-reduce:animate-none" : ""}`}
           style={{ background: fgColor, width: 5, height: 5 }}
         />
         <span>{status}</span>
@@ -899,7 +1514,7 @@ export default function GlyphMoundVoiceInput({
         <span className={icon(phase === "listening")}>
           <span className="block" style={{ background: fgColor, width: 11, height: 11, borderRadius: 2.5 }} />
         </span>
-        <span className={icon(phase === "thinking")}>
+        <span className={icon(isPolishingPhase)}>
           <span className="flex gap-[3px]">
             {[0, 1, 2].map((d) => (
               <span key={d} className="block rounded-full" style={{ background: fgColor, width: 3.5, height: 3.5 }} />
@@ -910,8 +1525,15 @@ export default function GlyphMoundVoiceInput({
 
       <style>{`
         @keyframes gmv-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.3 } }
+        @keyframes gmv-polish-sheen {
+          0%, 100% { opacity: 1; filter: brightness(1); }
+          50% { opacity: 0.78; filter: brightness(1.16); }
+        }
         .gmv-pulse { animation: gmv-pulse 1.1s ease-in-out infinite; }
-        @media (prefers-reduced-motion: reduce) { .gmv-pulse { animation: none; } }
+        .gmv-polish-sheen { animation: gmv-polish-sheen 1.45s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .gmv-pulse, .gmv-polish-sheen { animation: none; }
+        }
       `}</style>
     </div>
   );
@@ -921,13 +1543,16 @@ export default function GlyphMoundVoiceInput({
   }
 
   if (compact) {
-    return <div className={`w-full max-w-[440px] ${className}`}>{cardEl}</div>;
+    return <div className={`inline-block w-full max-w-[440px] ${className}`}>{cardEl}</div>;
   }
 
   return (
     <div
-      className={`relative flex w-full items-center justify-center px-4 ${className}`}
-      style={{ ...tokenStyle, width: "100%", height, minHeight: 200, background: "var(--color-background)" }}
+      className={`flex w-full items-center justify-center p-6 ${className}`}
+      style={{
+        minHeight: height,
+        background: isDark ? "#050410" : "#eef0ff",
+      }}
     >
       {cardEl}
     </div>

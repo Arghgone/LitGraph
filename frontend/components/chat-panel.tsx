@@ -10,7 +10,14 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, BookOpen, Bookmark, Check, ChevronDown, ChevronUp, Copy, EyeOff, FileCheck2, Loader2, Mic, Network, Paperclip, Pencil, Sparkles, Square, SquarePen, Volume2 } from "lucide-react";
 
 import { exportAudit, getVoiceStatus, synthesizeSpeechOffline, transcribeAudioOffline, warmupOfflineStt, type CorpusItem, type EvidenceRecord, type VoiceStatus } from "@/lib/api";
-import { splitSpeechChunks, startOfflineMicRecorder, type OfflineRecorderHandle } from "@/lib/offline-audio";
+import {
+  splitSpeechChunks,
+  stabilizePartialTranscript,
+  startOfflineMicRecorder,
+  startWebSocketStreamingRecorder,
+  type OfflineRecorderHandle,
+  type WebSocketStreamingRecorderHandle,
+} from "@/lib/offline-audio";
 import { soundFX } from "@/lib/sound";
 import { buildDynamicGreeting } from "@/lib/profile-store";
 import type { ChatMessage } from "@/lib/ui-types";
@@ -24,11 +31,14 @@ import {
   extractCitationMatch,
   GuardrailBanner,
   normalizeMarkdownForDisplay,
+  usePacedReveal,
 } from "@/components/ink-stream-text";
 
 export interface ChatPanelProps {
   messages: ChatMessage[];
   isStreaming: boolean;
+  liveMessageIds?: Set<string>;
+  libraryMessageIds?: Set<string>;
   corpusCount: number;
   corpus?: CorpusItem[];
   bootPhase?: "load" | "unify" | "reveal" | "handoff" | "done";
@@ -37,11 +47,13 @@ export interface ChatPanelProps {
   composerDocked: boolean;
   composerAirborne?: boolean;
   composerStandby?: boolean;
+  hideComposerForBgIngest?: boolean;
   composerShellRef?: React.RefObject<HTMLDivElement | null>;
   llmActive: boolean;
   wakingLlm?: boolean;
   backendReady?: boolean;
   hideEmptyState?: boolean;
+  ingestBackgrounded?: boolean;
   hideTopRightPill?: boolean;
   hideOrb?: boolean;
   orbFromRectRef?: React.MutableRefObject<DOMRect | null>;
@@ -99,15 +111,27 @@ function formatSourcePaperLabel(rawId: string): string {
 function useLiveVoiceDictation(
   onCommit: (spoken: string) => void,
   disabled: boolean,
-  sttModel = "auto"
+  sttModel = "tiny.en",
+  activePaperId?: string | null,
+  streamingAvailable = false
 ) {
+  const activePaperIdRef = useRef(activePaperId);
+  activePaperIdRef.current = activePaperId;
+  const streamingAvailableRef = useRef(streamingAvailable);
+  streamingAvailableRef.current = streamingAvailable;
   const [supported, setSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [polishing, setPolishing] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const [polishedTranscript, setPolishedTranscript] = useState<string | null>(null);
   const [transcript, setTranscript] = useState("");
   const audioLevelRef = useRef(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFinalCommitRef = useRef("");
+  const isHybridSessionRef = useRef(false);
 
   const showTransientError = useCallback((msg: string) => {
     setErrorMsg(msg);
@@ -116,9 +140,13 @@ function useLiveVoiceDictation(
   }, []);
 
   const recorderRef = useRef<OfflineRecorderHandle | null>(null);
+  const wsRecorderRef = useRef<WebSocketStreamingRecorderHandle | null>(null);
   const finalAbortRef = useRef<AbortController | null>(null);
   const stoppingVoiceRef = useRef(false);
+  const stopGenRef = useRef(0);
   const latestPartialRef = useRef("");
+  const prevRawPartialRef = useRef("");
+  const prevDisplayedPartialRef = useRef("");
   const onCommitRef = useRef(onCommit);
   onCommitRef.current = onCommit;
   const sttModelRef = useRef(sttModel);
@@ -128,31 +156,65 @@ function useLiveVoiceDictation(
     setSupported(Boolean(navigator.mediaDevices?.getUserMedia));
     return () => {
       if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
       finalAbortRef.current?.abort();
+      wsRecorderRef.current?.cancel();
+      wsRecorderRef.current = null;
       recorderRef.current?.cancel();
       recorderRef.current = null;
     };
   }, []);
 
+  const resetVoiceOverlay = useCallback(() => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    stoppingVoiceRef.current = false;
+    isHybridSessionRef.current = false;
+    pendingFinalCommitRef.current = "";
+    latestPartialRef.current = "";
+    prevRawPartialRef.current = "";
+    prevDisplayedPartialRef.current = "";
+    audioLevelRef.current = 0;
+    setTranscript("");
+    setPolishedTranscript(null);
+    setListening(false);
+    setThinking(false);
+    setPolishing(false);
+    setSettling(false);
+  }, []);
+
+  const completeSettle = useCallback(() => {
+    const finalText = pendingFinalCommitRef.current.trim();
+    if (finalText) {
+      pendingFinalCommitRef.current = "";
+      onCommitRef.current(finalText);
+      setErrorMsg(null);
+    }
+    resetVoiceOverlay();
+  }, [resetVoiceOverlay]);
+
   const forceExitThinking = useCallback((commitPartial: boolean) => {
+    stopGenRef.current += 1;
     finalAbortRef.current?.abort();
     finalAbortRef.current = null;
+    if (wsRecorderRef.current) {
+      wsRecorderRef.current.cancel();
+      wsRecorderRef.current = null;
+    }
     if (recorderRef.current) {
       recorderRef.current.cancel();
       recorderRef.current = null;
     }
-    const partial = latestPartialRef.current.trim();
+    const partial = (pendingFinalCommitRef.current || latestPartialRef.current).trim();
+    pendingFinalCommitRef.current = "";
     if (commitPartial && partial) {
       onCommitRef.current(partial);
       setErrorMsg(null);
     }
-    stoppingVoiceRef.current = false;
-    latestPartialRef.current = "";
-    audioLevelRef.current = 0;
-    setTranscript("");
-    setListening(false);
-    setThinking(false);
-  }, []);
+    resetVoiceOverlay();
+  }, [resetVoiceOverlay]);
 
   const stop = useCallback(async (discard = false) => {
     if (discard) {
@@ -161,44 +223,109 @@ function useLiveVoiceDictation(
     }
     if (stoppingVoiceRef.current) return;
     stoppingVoiceRef.current = true;
+    const myGen = ++stopGenRef.current;
+
+    // WebSocket Zipformer path: 0ms commit in pure "zipformer" mode, or continuous
+    // listening -> polishing -> settling in-place morph in Hybrid "auto" mode.
+    const wsRec = wsRecorderRef.current;
+    if (wsRec) {
+      const hybrid = isHybridSessionRef.current;
+      audioLevelRef.current = 0;
+      setListening(false);
+      if (hybrid) {
+        // Keep GlyphMoundVoiceInput continuously mounted with zero gap frame!
+        setPolishing(true);
+        setThinking(true);
+      }
+      try {
+        const stopped = await wsRec.stop();
+        if (stopGenRef.current !== myGen) return;
+        wsRecorderRef.current = null;
+        const finalText = (stopped.text || latestPartialRef.current).trim();
+        if (!finalText) {
+          resetVoiceOverlay();
+          showTransientError(
+            stopped.peak < 0.0005 || stopped.durationSec < 0.15
+              ? "No mic audio detected — check Settings → Voice → Microphone"
+              : "Could not hear clear speech — try speaking closer to the mic"
+          );
+          return;
+        }
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        if (!hybrid || reduced) {
+          onCommitRef.current(finalText);
+          setErrorMsg(null);
+          resetVoiceOverlay();
+          return;
+        }
+        // Enter brief in-place word/glyph morph settling phase (~380-420ms)
+        pendingFinalCommitRef.current = finalText;
+        setPolishing(false);
+        setThinking(false);
+        setPolishedTranscript(finalText);
+        setSettling(true);
+        if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = setTimeout(() => {
+          if (stopGenRef.current === myGen) completeSettle();
+        }, 650);
+      } catch (err) {
+        if (stopGenRef.current === myGen) {
+          wsRecorderRef.current = null;
+          const fallback = latestPartialRef.current.trim();
+          if (fallback) {
+            onCommitRef.current(fallback);
+            setErrorMsg(null);
+          } else {
+            showTransientError(err instanceof Error ? err.message : "Voice transcription failed");
+          }
+          resetVoiceOverlay();
+        }
+      }
+      return;
+    }
+
     setListening(false);
+    setPolishing(true);
     setThinking(true);
     const abortCtrl = new AbortController();
     finalAbortRef.current = abortCtrl;
+    let enteredSettling = false;
     try {
       const rec = recorderRef.current;
       recorderRef.current = null;
       audioLevelRef.current = 0;
 
+      const currentDraft = (prevDisplayedPartialRef.current || latestPartialRef.current).trim();
       let finalText = latestPartialRef.current.trim();
       let durationSec = 0;
       let peak = 0;
 
       if (rec) {
         const stopped = await rec.stop();
+        if (stopGenRef.current !== myGen || abortCtrl.signal.aborted) return;
         durationSec = stopped.durationSec;
         peak = stopped.peak;
-        const prefix = (stopped.committedPrefix || "").trim();
-        let tailText = latestPartialRef.current.trim();
-        if (prefix && tailText.toLowerCase().startsWith(prefix.toLowerCase())) {
-          tailText = tailText.slice(prefix.length).trim();
-        }
+        const fallbackPreview = latestPartialRef.current.trim();
+        finalText = "";
         if (stopped.wav.size > 44 && durationSec >= 0.15) {
           try {
             const res = await transcribeAudioOffline(stopped.wav, {
               model: sttModelRef.current,
               partial: false,
               signal: abortCtrl.signal,
+              activePaperId: activePaperIdRef.current ?? undefined,
             });
             if (!abortCtrl.signal.aborted && !res?.skipped && res?.text?.trim()) {
-              tailText = res.text.trim();
+              finalText = res.text.trim();
             }
           } catch (err) {
             if (!abortCtrl.signal.aborted) {
               const status = (err as Error & { status?: number })?.status;
               const msg = err instanceof Error ? err.message : String(err);
               console.error("[LitGraph STT final]", msg);
-              if (!prefix && !tailText) {
+              if (!fallbackPreview) {
                 if (status === 413) showTransientError("Audio exceeds 25 MB limit — please record a shorter clip.");
                 else if (status === 400) showTransientError("Empty or invalid audio clip — please try again.");
                 else showTransientError(`Offline STT failed: ${msg}`);
@@ -206,13 +333,36 @@ function useLiveVoiceDictation(
             }
           }
         }
-        finalText = prefix ? (tailText ? `${prefix} ${tailText}` : prefix) : tailText;
+        // Only fall back to the live preview if the clean full-utterance final pass failed or returned empty
+        if (!finalText) {
+          finalText = fallbackPreview;
+        }
       }
 
+      if (stopGenRef.current !== myGen || abortCtrl.signal.aborted) return;
+
       if (finalText) {
-        onCommitRef.current(finalText);
-        setErrorMsg(null);
-      } else if (!abortCtrl.signal.aborted) {
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        const unchanged = !currentDraft || finalText.trim() === currentDraft;
+        if (reduced || unchanged) {
+          onCommitRef.current(finalText);
+          setErrorMsg(null);
+        } else {
+          // Run the exact same in-place word/glyph morph as Hybrid mode
+          enteredSettling = true;
+          pendingFinalCommitRef.current = finalText;
+          setPolishing(false);
+          setThinking(false);
+          setPolishedTranscript(finalText);
+          setSettling(true);
+          if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+          settleTimerRef.current = setTimeout(() => {
+            if (stopGenRef.current === myGen) completeSettle();
+          }, 650);
+        }
+      } else {
         showTransientError(
           peak < 0.0005 || durationSec < 0.15
             ? "No mic audio detected — check Settings → Voice → Microphone"
@@ -221,20 +371,24 @@ function useLiveVoiceDictation(
       }
     } finally {
       if (finalAbortRef.current === abortCtrl) finalAbortRef.current = null;
-      stoppingVoiceRef.current = false;
-      latestPartialRef.current = "";
-      setTranscript("");
-      setThinking(false);
+      if (!enteredSettling && stopGenRef.current === myGen) {
+        resetVoiceOverlay();
+      }
     }
-  }, [forceExitThinking, showTransientError]);
+  }, [completeSettle, forceExitThinking, resetVoiceOverlay, showTransientError]);
 
   const start = useCallback(async () => {
-    if (disabled || listening || thinking) return;
+    if (disabled || listening || thinking || polishing || settling) return;
+    pendingFinalCommitRef.current = "";
     latestPartialRef.current = "";
+    prevRawPartialRef.current = "";
+    prevDisplayedPartialRef.current = "";
     setTranscript("");
+    setPolishedTranscript(null);
     setErrorMsg(null);
+    setPolishing(false);
+    setSettling(false);
     audioLevelRef.current = 0;
-    warmupOfflineStt(sttModelRef.current);
     let deviceId: string | undefined;
     try {
       const saved = window.localStorage.getItem("litgraph_stt_device_id");
@@ -242,6 +396,59 @@ function useLiveVoiceDictation(
     } catch {
       /* ignore */
     }
+
+    const isHybridAuto = sttModelRef.current === "auto" && streamingAvailableRef.current;
+    const isPureZipformer = sttModelRef.current === "zipformer";
+    const wantStreaming = isHybridAuto || isPureZipformer;
+
+    if (wantStreaming) {
+      isHybridSessionRef.current = isHybridAuto;
+      if (isHybridAuto) {
+        warmupOfflineStt("base.en");
+      }
+      try {
+        const wsHandle = await startWebSocketStreamingRecorder({
+          activePaperId: activePaperIdRef.current ?? null,
+          deviceId,
+          finalPolishModel: isHybridAuto ? "base.en" : null,
+          maxDurationSec: 60,
+          onPolishing: (zipformerFinal) => {
+            if (zipformerFinal) {
+              latestPartialRef.current = zipformerFinal;
+              prevRawPartialRef.current = zipformerFinal;
+              prevDisplayedPartialRef.current = zipformerFinal;
+              setTranscript(zipformerFinal);
+            }
+            setPolishing(true);
+            setThinking(true);
+          },
+          onLevel: (lv) => {
+            audioLevelRef.current = lv;
+          },
+          onPartial: (text) => {
+            if (!text) return;
+            setErrorMsg(null);
+            latestPartialRef.current = text;
+            prevRawPartialRef.current = text;
+            prevDisplayedPartialRef.current = text;
+            setTranscript(text);
+          },
+          onError: (msg) => showTransientError(msg),
+          onMaxDuration: () => {
+            void stop(false);
+          },
+        });
+        wsRecorderRef.current = wsHandle;
+        setListening(true);
+        return;
+      } catch (err) {
+        console.warn("[LitGraph STT] WebSocket streaming unavailable, falling back to Whisper:", err);
+        isHybridSessionRef.current = false;
+        wsRecorderRef.current = null;
+      }
+    }
+
+    warmupOfflineStt(sttModelRef.current);
     try {
       const handle = await startOfflineMicRecorder({
         deviceId,
@@ -249,7 +456,7 @@ function useLiveVoiceDictation(
           audioLevelRef.current = lv;
         },
         onError: (msg) => showTransientError(msg),
-        partialIntervalMs: 650,
+        partialIntervalMs: 1200,
         maxDurationSec: 60,
         onMaxDuration: () => {
           void stop(false);
@@ -259,6 +466,7 @@ function useLiveVoiceDictation(
             model: sttModelRef.current,
             partial: true,
             signal,
+            activePaperId: activePaperIdRef.current ?? undefined,
           });
           if (res?.skipped) return;
           const tail = (res?.text ?? "").trim();
@@ -267,8 +475,14 @@ function useLiveVoiceDictation(
             : tail;
           if (!signal.aborted && combined) {
             setErrorMsg(null);
+            const stabilized = stabilizePartialTranscript(prevRawPartialRef.current, combined, {
+              prevDisplayed: prevDisplayedPartialRef.current,
+            });
+            prevRawPartialRef.current = combined;
             latestPartialRef.current = combined;
-            setTranscript(combined);
+            const nextDisplay = stabilized || combined;
+            prevDisplayedPartialRef.current = nextDisplay;
+            setTranscript(nextDisplay);
           }
           return tail;
         },
@@ -280,18 +494,22 @@ function useLiveVoiceDictation(
       setListening(false);
       showTransientError(err instanceof Error ? err.message : "Microphone unavailable");
     }
-  }, [disabled, listening, thinking, showTransientError]);
+  }, [disabled, listening, thinking, polishing, settling, showTransientError, stop]);
 
   const toggle = useCallback(() => {
-    if (thinking) forceExitThinking(true);
+    if (thinking || polishing || settling) forceExitThinking(true);
     else if (listening) void stop(false);
     else void start();
-  }, [thinking, listening, forceExitThinking, start, stop]);
+  }, [thinking, polishing, settling, listening, forceExitThinking, start, stop]);
 
   return {
     supported,
     listening,
     thinking,
+    polishing,
+    settling,
+    polishedTranscript,
+    completeSettle,
     transcript,
     audioLevelRef,
     errorMsg,
@@ -304,9 +522,14 @@ function useLiveVoiceDictation(
 interface MemoizedAssistantMarkdownProps {
   content: string;
   isStreaming: boolean;
+  shouldAnimate?: boolean;
+  haltSignal?: number;
   records?: EvidenceRecord[];
+  evidenceMap?: ChatMessage["evidence_map"];
+  titleMap?: Record<string, string>;
   activePdfPaperId?: string | null;
   activePdfPage?: number | null;
+  onRevealComplete?: () => void;
   onCitationClick: (
     paperId: string,
     page: number,
@@ -320,32 +543,61 @@ const MemoizedAssistantMarkdown = React.memo(
   function MemoizedAssistantMarkdown({
     content,
     isStreaming,
+    shouldAnimate = false,
+    haltSignal = 0,
     records,
+    evidenceMap,
+    titleMap,
     activePdfPaperId,
     activePdfPage,
+    onRevealComplete,
     onCitationClick,
   }: MemoizedAssistantMarkdownProps) {
-    // Track whether this instance was ever streamed live so completed messages
-    // never flash or replay unblur animations, while live messages finish cleanly.
-    const everStreamedRef = useRef(isStreaming);
-    if (isStreaming) everStreamedRef.current = true;
+    // Only newly generated live messages in the current session animate.
+    // Historical messages loaded from DB or switched workspaces render immediately.
+    const animateSessionRef = useRef(Boolean(shouldAnimate || isStreaming));
+    if (shouldAnimate || isStreaming) animateSessionRef.current = true;
+
+    const { visibleText, isRevealing, revealComplete } = usePacedReveal(
+      content,
+      isStreaming,
+      animateSessionRef.current,
+      haltSignal
+    );
+
+    const onRevealCompleteRef = useRef(onRevealComplete);
+    onRevealCompleteRef.current = onRevealComplete;
+    const notifiedRevealRef = useRef(false);
+    useEffect(() => {
+      if (revealComplete && !notifiedRevealRef.current) {
+        notifiedRevealRef.current = true;
+        onRevealCompleteRef.current?.();
+      } else if (!revealComplete) {
+        notifiedRevealRef.current = false;
+      }
+    }, [revealComplete]);
+
     const [crystalPhase, setCrystalPhase] = useState<"active" | "done">(
-      isStreaming ? "active" : "done"
+      animateSessionRef.current ? "active" : "done"
     );
 
     useEffect(() => {
-      if (isStreaming) {
+      if (isRevealing) {
         setCrystalPhase("active");
         return;
       }
-      if (!everStreamedRef.current) return;
-      const t = setTimeout(() => setCrystalPhase("done"), 600);
+      if (!animateSessionRef.current) return;
+      const t = setTimeout(() => setCrystalPhase("done"), 260);
       return () => clearTimeout(t);
-    }, [isStreaming]);
+    }, [isRevealing]);
 
     // Stable refs so ReactMarkdown's `components` object never changes identity between tokens
     const recordsRef = useRef(records);
     recordsRef.current = records;
+    const evidenceMapRef = useRef(evidenceMap);
+    evidenceMapRef.current = evidenceMap;
+    const titleMapRef = useRef(titleMap);
+    titleMapRef.current = titleMap;
     const activePdfPaperIdRef = useRef(activePdfPaperId);
     activePdfPaperIdRef.current = activePdfPaperId;
     const activePdfPageRef = useRef(activePdfPage);
@@ -353,11 +605,12 @@ const MemoizedAssistantMarkdown = React.memo(
     const onCitationClickRef = useRef(onCitationClick);
     onCitationClickRef.current = onCitationClick;
     const animateRef = useRef(false);
-    animateRef.current = everStreamedRef.current && crystalPhase === "active";
+    animateRef.current = animateSessionRef.current && crystalPhase === "active";
     const keepSpanRef = useRef(false);
-    keepSpanRef.current = everStreamedRef.current && crystalPhase === "active";
+    keepSpanRef.current = animateSessionRef.current && crystalPhase === "active";
 
-    const renderWithCitations = useCallback((children: React.ReactNode): React.ReactNode => {
+    const renderWithCitations = useCallback(
+      (children: React.ReactNode, inTableCell = false): React.ReactNode => {
       const msgRecords = recordsRef.current;
       const activePid = activePdfPaperIdRef.current;
       const activePg = activePdfPageRef.current;
@@ -371,44 +624,157 @@ const MemoizedAssistantMarkdown = React.memo(
 
       const renderProseChunk = (slice: string, keyPrefix: string): React.ReactNode => {
         if (!slice) return slice;
-        const dimRe = /(\([^()\n]{1,90}\)|\[[^\[\]\n]{1,50}\])/g;
-        const renderWords = (text: string, wk: string): React.ReactNode => {
-          if (!keepSpan || !text) return text;
-          // Split on whitespace runs and emit whitespace untouched as plain text nodes
-          const parts = text.split(/(\s+)/);
-          return parts.map((part, wi) => {
-            if (!part) return null;
-            if (/^\s+$/.test(part)) return part;
-            return (
-              <span
-                key={`${wk}-w-${wi}`}
-                className={animateWords ? "ink-crystallize" : undefined}
-              >
-                {part}
-              </span>
-            );
-          });
-        };
-
-        const out: React.ReactNode[] = [];
-        let lastIdx = 0;
-        let match: RegExpExecArray | null;
-        let partIdx = 0;
-        while ((match = dimRe.exec(slice)) !== null) {
-          if (match.index > lastIdx) {
-            out.push(renderWords(slice.slice(lastIdx, match.index), `${keyPrefix}-t-${partIdx++}`));
-          }
-          out.push(
-            <span key={`${keyPrefix}-d-${partIdx++}`} className="opacity-55 text-[0.94em]">
-              {renderWords(match[0], `${keyPrefix}-dm-${partIdx}`)}
+        if (!keepSpan) return slice;
+        // Split on whitespace runs and emit whitespace untouched as plain text nodes.
+        // Parentheticals like (2018) and explanatory notes render at full contrast.
+        const parts = slice.split(/(\s+)/);
+        return parts.map((part, wi) => {
+          if (!part) return null;
+          if (/^\s+$/.test(part)) return part;
+          return (
+            <span
+              key={`${keyPrefix}-w-${wi}`}
+              className={animateWords ? "ink-crystallize" : undefined}
+            >
+              {part}
             </span>
           );
-          lastIdx = match.index + match[0].length;
+        });
+      };
+
+      const lookupPaperLabel = (pid: string): string | undefined => {
+        const clean = cleanPaperFilename(pid).toLowerCase();
+        const tmap = titleMapRef.current;
+        if (tmap?.[clean]) return tmap[clean];
+        const rec = msgRecords?.find((r) => cleanPaperFilename(r.paper_id).toLowerCase() === clean);
+        return rec?.paper_id ? cleanPaperFilename(rec.paper_id).replace(/\.pdf$/i, "") : undefined;
+      };
+
+      const resolveEvidenceId = (eid: string): { paperId: string; page: number; rec?: EvidenceRecord } | null => {
+        const key = eid.toUpperCase();
+        const em = evidenceMapRef.current;
+        const entry = em?.[key];
+        if (entry?.paper_id) {
+          const pid = cleanPaperFilename(entry.paper_id);
+          const pg = Number(entry.page_no) || 1;
+          const rec = msgRecords?.find(
+            (r) => cleanPaperFilename(r.paper_id).toLowerCase() === pid.toLowerCase() && r.page_no === pg
+          );
+          return { paperId: pid, page: pg, rec };
         }
-        if (lastIdx < slice.length) {
-          out.push(renderWords(slice.slice(lastIdx), `${keyPrefix}-t-${partIdx++}`));
+        const idx = parseInt(key.slice(1), 10) - 1;
+        if (msgRecords && idx >= 0 && idx < msgRecords.length) {
+          const rec = msgRecords[idx];
+          return {
+            paperId: cleanPaperFilename(rec.paper_id),
+            page: Number(rec.page_no) || 1,
+            rec,
+          };
         }
-        return out.length > 0 ? out : renderWords(slice, keyPrefix);
+        return null;
+      };
+
+      const renderEvidenceAndPdfMentions = (slice: string, keyPrefix: string): React.ReactNode => {
+        if (!slice) return slice;
+        const hasE = /\[E\d+/i.test(slice);
+        const hasPdf = /\.pdf\b/i.test(slice);
+        if (!hasE && !hasPdf) return renderProseChunk(slice, keyPrefix);
+
+        // Match either an [E#] cluster (e.g. [E1], [E1, E2], [E1] [E2], [E3], [E6])
+        // or a bare filename.pdf mention (which always opens Page 1).
+        const tokenRe = /((?:\[E\d+(?:\s*,\s*E\d+)*\](?:\s*[,;]?\s*\[E\d+(?:\s*,\s*E\d+)*\])*))|\b([A-Za-z0-9._-]+\.pdf)\b/gi;
+        const out: React.ReactNode[] = [];
+        let last = 0;
+        let tm: RegExpExecArray | null;
+        let tIdx = 0;
+        while ((tm = tokenRe.exec(slice)) !== null) {
+          if (tm.index > last) {
+            out.push(renderProseChunk(slice.slice(last, tm.index), `${keyPrefix}-pt-${tIdx++}`));
+          }
+          if (tm[1]) {
+            const ids = tm[1].match(/E\d+/gi) ?? [];
+            const seen = new Set<string>();
+            const resolved: Array<{ paperId: string; page: number; rec?: EvidenceRecord }> = [];
+            for (const eid of ids) {
+              const hit = resolveEvidenceId(eid);
+              if (!hit) continue;
+              const dedupKey = `${hit.paperId.toLowerCase()}:${hit.page}`;
+              if (seen.has(dedupKey)) continue;
+              seen.add(dedupKey);
+              resolved.push(hit);
+            }
+            if (resolved.length > 0) {
+              resolved.forEach((hit, ri) => {
+                out.push(
+                  <CitationPill
+                    key={`${keyPrefix}-ev-${tIdx++}-${ri}`}
+                    paperId={hit.paperId}
+                    page={hit.page}
+                    label={lookupPaperLabel(hit.paperId)}
+                    active={isOpen(hit.paperId, hit.page)}
+                    onClick={(pid, pg, rect) =>
+                      onCitationClickRef.current(
+                        pid,
+                        pg,
+                        rect,
+                        hit.rec?.text?.slice(0, 140),
+                        hit.rec
+                      )
+                    }
+                  />
+                );
+              });
+            } else {
+              // Keep raw text untouched only if no evidence entry exists at all
+              out.push(renderProseChunk(tm[1], `${keyPrefix}-raw-${tIdx++}`));
+            }
+          } else if (tm[2]) {
+            const pid = cleanPaperFilename(tm[2]);
+            // Bare (filename.pdf) mentions with no page number always open Page 1
+            const pg = 1;
+            const matchedRec = msgRecords?.find(
+              (r) => cleanPaperFilename(r.paper_id).toLowerCase() === pid.toLowerCase() && r.page_no === 1
+            );
+            const label = inTableCell ? pid : (lookupPaperLabel(pid) ?? pid);
+            out.push(
+              <button
+                key={`${keyPrefix}-pdf-${tIdx++}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCitationClickRef.current(
+                    pid,
+                    pg,
+                    e.currentTarget.getBoundingClientRect(),
+                    matchedRec?.text?.slice(0, 140),
+                    matchedRec
+                  );
+                }}
+                className={
+                  inTableCell
+                    ? `cursor-pointer text-left font-mono text-[12px] underline decoration-[#949cfe]/55 underline-offset-2 transition-colors ${
+                        isOpen(pid, pg)
+                          ? "text-white decoration-white"
+                          : "text-[#949cfe] hover:text-[var(--text-primary)] hover:decoration-[#949cfe]"
+                      }`
+                    : `mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline font-mono text-[11.5px] leading-tight transition-colors ${
+                        isOpen(pid, pg)
+                          ? "border-[#949cfe]/85 bg-[#4949fe]/22 text-white"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[#949cfe] hover:border-[#949cfe]/70 hover:bg-[#4949fe]/15 hover:text-[var(--text-primary)]"
+                      }`
+                }
+                title={`Open ${pid} at Page 1`}
+              >
+                <span>{label}</span>
+              </button>
+            );
+          }
+          last = tm.index + tm[0].length;
+        }
+        if (last < slice.length) {
+          out.push(renderProseChunk(slice.slice(last), `${keyPrefix}-pt-${tIdx++}`));
+        }
+        return out.length > 0 ? out : renderProseChunk(slice, keyPrefix);
       };
 
       const walk = (node: React.ReactNode, pathPrefix = "n"): React.ReactNode => {
@@ -424,7 +790,7 @@ const MemoizedAssistantMarkdown = React.memo(
             while ((m = re.exec(cleaned)) !== null) {
               if (m.index > last) {
                 parts.push(
-                  renderProseChunk(cleaned.slice(last, m.index), `${nodeKey}-s-${segIdx++}`)
+                  renderEvidenceAndPdfMentions(cleaned.slice(last, m.index), `${nodeKey}-s-${segIdx++}`)
                 );
               }
               const { paperId, page } = extractCitationMatch(m);
@@ -442,6 +808,7 @@ const MemoizedAssistantMarkdown = React.memo(
                   key={`${paperId}-${page}-${m.index}`}
                   paperId={paperId}
                   page={page}
+                  label={lookupPaperLabel(paperId)}
                   active={isOpen(paperId, page)}
                   onClick={(pid, pg, rect) =>
                     onCitationClickRef.current(pid, pg, rect, nearbyQuote, matchedRec)
@@ -451,9 +818,9 @@ const MemoizedAssistantMarkdown = React.memo(
               last = m.index + m[0].length;
             }
             if (last < cleaned.length) {
-              parts.push(renderProseChunk(cleaned.slice(last), `${nodeKey}-s-${segIdx++}`));
+              parts.push(renderEvidenceAndPdfMentions(cleaned.slice(last), `${nodeKey}-s-${segIdx++}`));
             }
-            return parts.length > 0 ? parts : renderProseChunk(cleaned, nodeKey);
+            return parts.length > 0 ? parts : renderEvidenceAndPdfMentions(cleaned, nodeKey);
           }
 
           if (React.isValidElement<{ children?: React.ReactNode }>(child)) {
@@ -479,6 +846,54 @@ const MemoizedAssistantMarkdown = React.memo(
                         pg,
                         rect,
                         matchedRec?.text.slice(0, 140),
+                        matchedRec
+                      )
+                    }
+                  />
+                );
+              }
+              if (/^[A-Za-z0-9._-]+\.pdf$/i.test(codeStr)) {
+                const pid = cleanPaperFilename(codeStr);
+                const matchedRec = msgRecords?.find(
+                  (r) => cleanPaperFilename(r.paper_id).toLowerCase() === pid.toLowerCase() && r.page_no === 1
+                );
+                if (inTableCell) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCitationClickRef.current(
+                          pid,
+                          1,
+                          e.currentTarget.getBoundingClientRect(),
+                          matchedRec?.text?.slice(0, 140),
+                          matchedRec
+                        );
+                      }}
+                      className={`cursor-pointer text-left font-mono text-[12px] underline decoration-[#949cfe]/55 underline-offset-2 transition-colors ${
+                        isOpen(pid, 1)
+                          ? "text-white decoration-white"
+                          : "text-[#949cfe] hover:text-[var(--text-primary)] hover:decoration-[#949cfe]"
+                      }`}
+                      title={`Open ${pid} at Page 1`}
+                    >
+                      {pid}
+                    </button>
+                  );
+                }
+                return (
+                  <CitationPill
+                    paperId={pid}
+                    page={1}
+                    label={lookupPaperLabel(pid)}
+                    active={isOpen(pid, 1)}
+                    onClick={(p, pageNum, rect) =>
+                      onCitationClickRef.current(
+                        p,
+                        pageNum,
+                        rect,
+                        matchedRec?.text?.slice(0, 140),
                         matchedRec
                       )
                     }
@@ -517,10 +932,10 @@ const MemoizedAssistantMarkdown = React.memo(
           <tr className="border-b border-[var(--border-subtle)] last:border-b-0">{children}</tr>
         ),
         td: ({ children }: { children?: React.ReactNode }) => (
-          <td className="px-3 py-2 align-top">{renderWithCitations(children)}</td>
+          <td className="px-3 py-2 align-top">{renderWithCitations(children, true)}</td>
         ),
         th: ({ children }: { children?: React.ReactNode }) => (
-          <th className="px-3 py-2 font-medium text-[var(--text-primary)]">{renderWithCitations(children)}</th>
+          <th className="px-3 py-2 font-medium text-[var(--text-primary)]">{renderWithCitations(children, true)}</th>
         ),
         h1: ({ children }: { children?: React.ReactNode }) => (
           <h1>{renderWithCitations(children)}</h1>
@@ -544,8 +959,8 @@ const MemoizedAssistantMarkdown = React.memo(
     );
 
     const formattedMarkdown = useMemo(
-      () => normalizeMarkdownForDisplay(content),
-      [content]
+      () => normalizeMarkdownForDisplay(visibleText),
+      [visibleText]
     );
 
     return (
@@ -557,16 +972,17 @@ const MemoizedAssistantMarkdown = React.memo(
         >
           {formattedMarkdown}
         </ReactMarkdown>
-        {isStreaming && (
-          <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-gradient-to-t from-[#4949fe] via-[#949cfe] to-[#cedffc] align-baseline" />
-        )}
       </div>
     );
   },
   (prev, next) =>
     prev.content === next.content &&
     prev.isStreaming === next.isStreaming &&
+    prev.shouldAnimate === next.shouldAnimate &&
+    prev.haltSignal === next.haltSignal &&
     prev.records === next.records &&
+    prev.evidenceMap === next.evidenceMap &&
+    prev.titleMap === next.titleMap &&
     prev.activePdfPaperId === next.activePdfPaperId &&
     prev.activePdfPage === next.activePdfPage
 );
@@ -574,6 +990,8 @@ const MemoizedAssistantMarkdown = React.memo(
 export function ChatPanel({
   messages,
   isStreaming,
+  liveMessageIds,
+  libraryMessageIds,
   corpusCount,
   corpus = [],
   bootPhase = "done",
@@ -582,11 +1000,13 @@ export function ChatPanel({
   composerDocked,
   composerAirborne = false,
   composerStandby = false,
+  hideComposerForBgIngest = false,
   composerShellRef,
   llmActive,
   wakingLlm = false,
   backendReady = true,
   hideEmptyState = false,
+  ingestBackgrounded = false,
   hideTopRightPill = false,
   hideOrb = false,
   orbFromRectRef,
@@ -594,7 +1014,7 @@ export function ChatPanel({
   profileName = "",
   activeWorkspace = "default",
   ttsVoice = "af_heart",
-  sttModel = "auto",
+  sttModel = "tiny.en",
   autoReadReplies = false,
   onNewChat,
   onToggleIncognito,
@@ -729,8 +1149,6 @@ export function ChatPanel({
       }
     });
   }, []);
-  const voice = useLiveVoiceDictation(commitVoiceText, composerDisabled, sttModel);
-
   // Offline Voice Readiness Gate (GET /api/voice/status)
   const [voiceGate, setVoiceGate] = useState<VoiceStatus | null>(null);
   useEffect(() => {
@@ -746,13 +1164,42 @@ export function ChatPanel({
       active = false;
     };
   }, []);
-  const sttBlocked = voiceGate ? !(voiceGate.stt?.available ?? voiceGate.stt_ready) : false;
+  const streamingSttAvailable = Boolean(voiceGate?.streaming_stt_available);
+  useEffect(() => {
+    if ((sttModel === "zipformer" || sttModel === "auto") && streamingSttAvailable) {
+      warmupOfflineStt("zipformer");
+    }
+  }, [sttModel, streamingSttAvailable]);
+  const voice = useLiveVoiceDictation(
+    commitVoiceText,
+    composerDisabled,
+    sttModel,
+    activePdfPaperId,
+    streamingSttAvailable
+  );
+  const sttBlocked = voiceGate
+    ? !(streamingSttAvailable || Boolean(voiceGate.stt?.available ?? voiceGate.stt_ready))
+    : false;
   const ttsBlocked = voiceGate ? !(voiceGate.tts?.available ?? voiceGate.tts_ready) : false;
   const sttBlockReason = voiceGate?.stt?.reason || "Offline STT model not available";
   const ttsBlockReason = voiceGate?.tts?.reason || "Offline TTS model not available";
 
   // Offline Read-Aloud TTS (Kokoro ONNX sentence-chunked with local speechSynthesis fallback)
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [haltRevealSignal, setHaltRevealSignal] = useState(0);
+  const [revealedIds, setRevealedIds] = useState<Set<string>>(() => new Set());
+
+  const paperTitleMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const c of corpus ?? []) {
+      const pid = cleanPaperFilename(c.paper_id).toLowerCase();
+      const title = (c.title || "").trim();
+      if (pid && title && title.toLowerCase() !== pid && title.toLowerCase() !== pid.replace(/\.pdf$/i, "")) {
+        map[pid] = title;
+      }
+    }
+    return map;
+  }, [corpus]);
   const [ttsLoadingId, setTtsLoadingId] = useState<string | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -1077,7 +1524,7 @@ export function ChatPanel({
         };
       }
 
-      if (voice.listening) voice.stop(true);
+      if (voice.listening || voice.thinking || voice.polishing || voice.settling) voice.forceExitThinking(false);
       voiceBaseRef.current = "";
       inputRef.current = "";
       setInput("");
@@ -1119,7 +1566,7 @@ export function ChatPanel({
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         e.preventDefault();
         e.stopPropagation();
-        if (!voice.listening && !voice.thinking) {
+        if (!voice.listening && !voice.thinking && !voice.polishing && !voice.settling) {
           textareaRef.current?.blur();
           voiceBaseRef.current = inputRef.current.trim();
         }
@@ -1128,7 +1575,7 @@ export function ChatPanel({
     };
     window.addEventListener("keydown", onShortcut, true);
     return () => window.removeEventListener("keydown", onShortcut, true);
-  }, [composerDisabled, voice.supported, voice.listening, voice.toggle]);
+  }, [composerDisabled, voice.supported, voice.listening, voice.thinking, voice.polishing, voice.settling, voice.toggle]);
 
   // Capture-phase Enter/Escape listener during BOTH listening AND thinking (never trap the user!)
   const stopVoiceRef = useRef(() => {});
@@ -1167,8 +1614,10 @@ export function ChatPanel({
   };
 
   useEffect(() => {
-    if (!voice.listening && !voice.thinking) return;
-    const isThinking = voice.thinking;
+    const active = voice.listening || voice.thinking || voice.polishing || voice.settling;
+    if (!active) return;
+    const busyPostStop = voice.thinking || voice.polishing || voice.settling;
+    const isSettlingNow = voice.settling;
     const onWinKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.altKey) && !e.ctrlKey && e.key.toLowerCase() === "h") {
         return; // Handled by global toggle above
@@ -1176,20 +1625,25 @@ export function ChatPanel({
       if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (isThinking) acceptThinkingRef.current();
+        if (busyPostStop) acceptThinkingRef.current();
         else stopVoiceRef.current();
         return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (isThinking) cancelThinkingRef.current();
+        if (busyPostStop) cancelThinkingRef.current();
         else cancelVoiceRef.current();
+        return;
+      }
+      if (isSettlingNow && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1) {
+        // User started typing during settling morph — commit immediately without blocking the key
+        acceptThinkingRef.current();
       }
     };
     window.addEventListener("keydown", onWinKey, { capture: true });
     return () => window.removeEventListener("keydown", onWinKey, { capture: true });
-  }, [voice.listening, voice.thinking]);
+  }, [voice.listening, voice.thinking, voice.polishing, voice.settling]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionQuery !== null && mentionMatches.length > 0) {
@@ -1516,7 +1970,7 @@ export function ChatPanel({
       >
         <AnimatePresence>
           {messages.length === 0 ? (
-            hideEmptyState ? null : (
+            hideEmptyState && !ingestBackgrounded ? null : (
               <motion.div
                 key="empty-hero"
                 initial={{ opacity: 1, y: 0 }}
@@ -1727,6 +2181,10 @@ export function ChatPanel({
                 }
 
                 const isLatestAssistant = idx === lastAssistantIdx;
+                const isLiveTurn = Boolean(liveMessageIds?.has(m.id));
+                const isLibraryTurn = Boolean(libraryMessageIds?.has(m.id));
+                const showFooter =
+                  !m.isStreaming && (!isLiveTurn || revealedIds.has(m.id));
 
                 return (
                   <motion.div
@@ -1762,17 +2220,18 @@ export function ChatPanel({
                       }`}
                     >
                       <div className="min-w-0">
-                        {/* Minimal clean status indicator ONLY while waiting for first token */}
-                        {m.isStreaming && !m.content && (
+                        {/* Keep subtle searching state visible until first rendered character */}
+                        {m.isStreaming && !m.content && !trueAbstain && (
                           <div className="flex min-h-[40px] items-center text-[13px] text-[var(--text-secondary)]">
                             <span>Searching loaded papers…</span>
                           </div>
                         )}
 
-                        {!m.isStreaming && (
+                        {/* Render abstain banner IMMEDIATELY on abstain SSE event — never gated on showFooter */}
+                        {(m.telemetry?.abstain || (!m.isStreaming && effectiveLowConf)) && (
                           <GuardrailBanner
                             abstain={trueAbstain ? m.telemetry?.abstain : undefined}
-                            lowConfidence={effectiveLowConf}
+                            lowConfidence={!trueAbstain && !m.isStreaming ? effectiveLowConf : undefined}
                           />
                         )}
 
@@ -1781,16 +2240,28 @@ export function ChatPanel({
                             <MemoizedAssistantMarkdown
                               content={m.content}
                               isStreaming={Boolean(m.isStreaming)}
+                              shouldAnimate={isLiveTurn}
+                              haltSignal={isLatestAssistant ? haltRevealSignal : 0}
                               records={m.records}
+                              evidenceMap={m.evidence_map}
+                              titleMap={paperTitleMap}
                               activePdfPaperId={activePdfPaperId}
                               activePdfPage={activePdfPage}
+                              onRevealComplete={() => {
+                                setRevealedIds((prev) => {
+                                  if (prev.has(m.id)) return prev;
+                                  const next = new Set(prev);
+                                  next.add(m.id);
+                                  return next;
+                                });
+                              }}
                               onCitationClick={onCitationClick}
                             />
                           </div>
                         )}
 
-                        {/* Show clickable Verified Sources ONLY when the answer is actually grounded (hide on abstentions/refusals) */}
-                        {!m.isStreaming && !trueAbstain && !isRefusalText && (pdfSources.length > 0 || hasGraphContext) && (
+                        {/* Show clickable Verified Sources ONLY once reveal completes on non-LIBRARY grounded answers */}
+                        {showFooter && !isLibraryTurn && !trueAbstain && !isRefusalText && (pdfSources.length > 0 || hasGraphContext) && (
                           <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
                             <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
                               <span className="flex items-center gap-1.5">
@@ -1837,13 +2308,17 @@ export function ChatPanel({
                                       }`}
                                     />
                                     <span className="shrink-0 whitespace-nowrap font-mono text-[11px] font-medium">
-                                      {formatSourcePaperLabel(rec.paper_id)}{rec.page_no ? `, p.${rec.page_no}` : ""}
+                                      {(() => {
+                                        const cleanKey = cleanPaperFilename(rec.paper_id).toLowerCase();
+                                        const t = paperTitleMap[cleanKey];
+                                        const shortTitle = t
+                                          ? t.length > 30
+                                            ? `${t.slice(0, 28)}…`
+                                            : t
+                                          : formatSourcePaperLabel(rec.paper_id);
+                                        return `${shortTitle}${rec.page_no ? `, p.${rec.page_no}` : ""}`;
+                                      })()}
                                     </span>
-                                    {rec.section && (
-                                      <span className="min-w-0 truncate text-[11px] opacity-70">
-                                        · {rec.section}
-                                      </span>
-                                    )}
                                   </button>
                                 );
                               })}
@@ -1851,8 +2326,8 @@ export function ChatPanel({
                           </div>
                         )}
 
-                        {!m.isStreaming && m.content && (
-                          <div className="mt-3 flex items-center gap-2">
+                        {showFooter && m.content && (
+                          <div className="mt-3 flex items-center gap-2 transition-opacity duration-200">
                             <button
                               type="button"
                               onClick={() => handleCopy(m)}
@@ -1932,7 +2407,7 @@ export function ChatPanel({
                         )}
 
                         {isLatestAssistant &&
-                          !m.isStreaming &&
+                          showFooter &&
                           !trueAbstain &&
                           !isRefusalText &&
                           m.followups &&
@@ -2028,9 +2503,11 @@ export function ChatPanel({
             }
           }}
           className={`relative mx-auto max-w-3xl rounded-[24px] will-change-transform ${
-            composerAirborne
-              ? "z-[90] pointer-events-none opacity-100"
-              : "z-20 opacity-100"
+            hideComposerForBgIngest
+              ? "invisible pointer-events-none h-0 overflow-hidden opacity-0"
+              : composerAirborne
+                ? "z-[90] pointer-events-none opacity-100"
+                : "z-20 opacity-100"
           }`}
         >
           {beamActive && (
@@ -2080,7 +2557,7 @@ export function ChatPanel({
 
           <div
             className={`lg-glass-composer relative z-10 overflow-hidden transition-[min-height,height,border-radius] duration-300 ease-out ${
-              voice.listening || voice.thinking
+              voice.listening || voice.thinking || voice.polishing || voice.settling
                 ? "h-[138px] rounded-[22px]"
                 : "min-h-[52px] rounded-2xl"
             }`}
@@ -2091,14 +2568,24 @@ export function ChatPanel({
               aria-hidden="true"
             />
 
-            {(voice.listening || voice.thinking) && (
+            {(voice.listening || voice.thinking || voice.polishing || voice.settling) && (
               <div className="absolute inset-0 z-30">
                 <GlyphMoundVoiceInput
                   variant="glyph"
                   embedded
                   liveMode
-                  livePhase={voice.listening ? "listening" : "thinking"}
+                  livePhase={
+                    voice.listening
+                      ? "listening"
+                      : voice.settling
+                        ? "settling"
+                        : voice.polishing
+                          ? "polishing"
+                          : "thinking"
+                  }
                   liveTranscript={voice.transcript}
+                  polishedTranscript={voice.polishedTranscript}
+                  onSettleComplete={voice.completeSettle}
                   liveAudioLevelRef={voice.audioLevelRef}
                   placeholder="Tap the key and speak"
                   listeningLabel={
@@ -2110,7 +2597,7 @@ export function ChatPanel({
                 />
               </div>
             )}
-            {voice.errorMsg && !voice.listening && !voice.thinking && (
+            {voice.errorMsg && !(voice.listening || voice.thinking || voice.polishing || voice.settling) && (
               <div className="px-4 pt-1.5 font-mono text-[11px] text-amber-400">
                 {voice.errorMsg}
               </div>
@@ -2118,7 +2605,9 @@ export function ChatPanel({
 
             <div
               className={`flex items-end gap-2 px-3 py-2.5 transition-opacity duration-200 ${
-                voice.listening || voice.thinking ? "pointer-events-none opacity-0" : "opacity-100"
+                voice.listening || voice.thinking || voice.polishing || voice.settling
+                  ? "pointer-events-none opacity-0"
+                  : "opacity-100"
               }`}
             >
               {onStageFiles && (
@@ -2152,7 +2641,7 @@ export function ChatPanel({
                   rows={1}
                   value={input}
                   disabled={composerDisabled}
-                  readOnly={voice.listening || voice.thinking}
+                  readOnly={voice.listening || voice.thinking || voice.polishing || voice.settling}
                   onChange={(e) => {
                     setInput(e.target.value);
                     updateMentionState(e.target.value, e.target.selectionStart ?? e.target.value.length);
@@ -2188,7 +2677,12 @@ export function ChatPanel({
                   type="button"
                   tabIndex={-1}
                   onMouseEnter={() => {
-                    if (!sttBlocked) warmupOfflineStt(sttModel);
+                    if (sttBlocked) return;
+                    if (sttModel === "auto" && streamingSttAvailable) {
+                      warmupOfflineStt("base.en");
+                    } else {
+                      warmupOfflineStt(sttModel);
+                    }
                   }}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={(e) => {
@@ -2230,7 +2724,10 @@ export function ChatPanel({
                 {isStreaming ? (
                   <button
                     type="button"
-                    onClick={onStop}
+                    onClick={() => {
+                      setHaltRevealSignal((n) => n + 1);
+                      onStop();
+                    }}
                     className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#949cfe]/45 bg-[#4949fe]/18 px-3 font-mono text-xs text-[#cedffc] transition-colors hover:bg-[#4949fe]/30"
                   >
                     <Square className="h-3 w-3 fill-current" /> Stop

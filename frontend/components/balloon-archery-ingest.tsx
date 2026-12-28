@@ -7,7 +7,11 @@ import type { IngestTelemetryState } from "@/lib/ui-types";
 export interface BalloonArcheryIngestProps {
   ingest: IngestTelemetryState;
   backgrounded?: boolean;
+  hiddenInBackground?: boolean;
   onBackground?: () => void;
+  onClearBackground?: () => void;
+  deepScientific?: boolean;
+  forceOcr?: boolean;
   llmOnline: boolean;
   statusLoaded: boolean;
   workbenchActive: boolean;
@@ -15,6 +19,88 @@ export interface BalloonArcheryIngestProps {
   onComposerDockedChange: (docked: boolean) => void;
   onStageActiveChange?: (active: boolean) => void;
   onStartLlm: () => void;
+}
+
+const ETA_STORAGE_KEY = "litgraph_ingest_eta_ema_v1";
+
+interface IngestEtaStats {
+  secPerPdfBase: number;
+  secPerMbParse: number;
+  embedSecPerPdf: number;
+  llmRestoreSec: number;
+}
+
+const DEFAULT_ETA_STATS: IngestEtaStats = {
+  secPerPdfBase: 1.8,
+  secPerMbParse: 2.4,
+  embedSecPerPdf: 1.2,
+  llmRestoreSec: 16.0,
+};
+
+function loadEtaStats(): IngestEtaStats {
+  try {
+    const raw = window.localStorage.getItem(ETA_STORAGE_KEY);
+    if (raw) return { ...DEFAULT_ETA_STATS, ...JSON.parse(raw) };
+  } catch {
+    /* ignore */
+  }
+  return { ...DEFAULT_ETA_STATS };
+}
+
+function saveEtaStats(next: IngestEtaStats): void {
+  try {
+    window.localStorage.setItem(ETA_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+function estimateTotalIngestSec(
+  fileBytes: number[],
+  opts: { deepScientific?: boolean; forceOcr?: boolean; stats?: IngestEtaStats } = {}
+): { totalSec: number; parseSec: number; embedSec: number; restoreSec: number } {
+  const s = opts.stats ?? loadEtaStats();
+  const count = Math.max(1, fileBytes.length);
+  const totalMb = fileBytes.reduce((acc, b) => acc + Math.max(0.05, b / (1024 * 1024)), 0);
+  const modeMult = (opts.deepScientific ? 1.45 : 1.0) * (opts.forceOcr ? 1.5 : 1.0);
+  const parseSec = Math.max(4, (count * s.secPerPdfBase + totalMb * s.secPerMbParse) * modeMult);
+  const embedSec = Math.max(3, 2.5 + count * s.embedSecPerPdf);
+  const restoreSec = Math.max(5, s.llmRestoreSec);
+  return {
+    parseSec,
+    embedSec,
+    restoreSec,
+    totalSec: Math.max(10, parseSec + embedSec + restoreSec),
+  };
+}
+
+type SlotStage = "waiting" | "filling" | "trial" | "aim_hit" | "popped";
+
+function evaluateEqualSlot(
+  i: number,
+  K: number,
+  p: number,
+  isFullyReady: boolean
+): { stage: SlotStage; fill: number; stageT: number } {
+  const start = i / K;
+  const end = (i + 1) / K;
+  const u = Math.max(0, Math.min(1, (p - start) / (end - start)));
+  const isLast = i === K - 1;
+
+  if (u <= 0) return { stage: "waiting", fill: 0, stageT: 0 };
+  if (u < 0.54) {
+    const t = u / 0.54;
+    return { stage: "filling", fill: t, stageT: t };
+  }
+  if (u < 0.78) {
+    const t = (u - 0.54) / 0.24;
+    return { stage: "trial", fill: 1, stageT: t };
+  }
+  if (u < 0.99 || (isLast && !isFullyReady)) {
+    const t = Math.min(0.96, (u - 0.78) / 0.21);
+    return { stage: "aim_hit", fill: 1, stageT: t };
+  }
+  return { stage: "popped", fill: 1, stageT: 1 };
 }
 
 const BALLOON_COLORS = [
@@ -149,6 +235,58 @@ interface ShockRing {
   alpha: number;
 }
 
+type BalloonStage = "idle" | "filling" | "trial" | "aim_hit" | "popped";
+
+function computeTargetProgress(params: {
+  completedParse: number;
+  totalFiles: number;
+  phase: string;
+  llmOnline: boolean;
+  secSinceLastParse: number;
+  secInEmbed: number;
+  secInRestore: number;
+}): number {
+  const { completedParse, totalFiles, phase, llmOnline, secSinceLastParse, secInEmbed, secInRestore } = params;
+  const total = Math.max(1, totalFiles);
+  if (phase === "complete" && llmOnline) return 1.0;
+
+  if (phase !== "embed_index" && phase !== "llm_restore" && phase !== "complete") {
+    const inFlightCreep = completedParse < total ? 0.82 * (1 - Math.exp(-secSinceLastParse / 9.0)) : 0;
+    return Math.min(0.67, 0.68 * ((completedParse + inFlightCreep) / total));
+  }
+  if (phase === "embed_index") {
+    return 0.68 + 0.17 * (1 - Math.exp(-secInEmbed / 11.0));
+  }
+  return 0.86 + 0.115 * (1 - Math.exp(-secInRestore / 9.0));
+}
+
+function evaluateBalloonSlot(
+  slotIndex: number,
+  totalBalloons: number,
+  visP: number,
+  realP: number
+): { stage: BalloonStage; fill: number; localT: number } {
+  const regularCount = Math.max(1, totalBalloons - 1);
+  const isKeystone = slotIndex === totalBalloons - 1;
+  const start = isKeystone ? 0.86 : (slotIndex / regularCount) * 0.88;
+  const end = isKeystone ? 1.0 : ((slotIndex + 1) / regularCount) * 0.88;
+  const span = Math.max(0.001, end - start);
+  const u = Math.max(0, Math.min(1, (visP - start) / span));
+
+  if (u <= 0) return { stage: "idle", fill: 0, localT: 0 };
+  if (u < 0.52) return { stage: "filling", fill: u / 0.52, localT: u / 0.52 };
+  if (u < 0.76) return { stage: "trial", fill: 1, localT: (u - 0.52) / 0.24 };
+  const canPop = isKeystone ? realP >= 1.0 : realP >= end;
+  if (u < 0.98 || !canPop) {
+    return { stage: "aim_hit", fill: 1, localT: Math.min(1, (u - 0.76) / 0.22) };
+  }
+  return { stage: "popped", fill: 1, localT: 1 };
+}
+
+function isPointOnArcherBody(px: number, py: number, ax: number, ay: number): boolean {
+  return Math.abs(px - ax) <= 34 && py >= ay - 78 && py <= ay + 14;
+}
+
 function drawGlossyTeardrop(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -218,7 +356,11 @@ function drawGlossyTeardrop(
 export function BalloonArcheryIngest({
   ingest,
   backgrounded = false,
+  hiddenInBackground,
   onBackground,
+  onClearBackground,
+  deepScientific = false,
+  forceOcr = false,
   llmOnline,
   statusLoaded,
   workbenchActive,
@@ -227,6 +369,7 @@ export function BalloonArcheryIngest({
   onStageActiveChange,
   onStartLlm,
 }: BalloonArcheryIngestProps) {
+  const isHiddenBg = hiddenInBackground ?? backgrounded;
   const ingestCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const standbyCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -234,15 +377,24 @@ export function BalloonArcheryIngest({
   const [stageEntered, setStageEntered] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
   const [standbyActive, setStandbyActive] = useState(false);
+  const [etaRemainingSec, setEtaRemainingSec] = useState<number | null>(null);
 
   const ingestRef = useRef(ingest);
   ingestRef.current = ingest;
+  const hiddenBgRef = useRef(isHiddenBg);
+  hiddenBgRef.current = isHiddenBg;
+  const deepSciRef = useRef(deepScientific);
+  deepSciRef.current = deepScientific;
+  const forceOcrRef = useRef(forceOcr);
+  forceOcrRef.current = forceOcr;
   const llmRef = useRef(llmOnline);
   llmRef.current = llmOnline;
   const onDockedRef = useRef(onComposerDockedChange);
   onDockedRef.current = onComposerDockedChange;
   const onStageRef = useRef(onStageActiveChange);
   onStageRef.current = onStageActiveChange;
+  const onClearBgRef = useRef(onClearBackground);
+  onClearBgRef.current = onClearBackground;
   const onStartLlmRef = useRef(onStartLlm);
   onStartLlmRef.current = onStartLlm;
 
@@ -250,29 +402,26 @@ export function BalloonArcheryIngest({
     onStageRef.current?.(stageVisible);
   }, [stageVisible]);
 
+  // Hide-never-kill: start once when ingest becomes active, keep mounted until drop finishes.
   useEffect(() => {
-    if (ingest.active && !backgrounded) {
+    if (ingest.active && !stageVisible) {
       setStandbyActive(false);
       setFadingOut(false);
       setStageEntered(false);
       setStageVisible(true);
-      onDockedRef.current(false);
-      requestAnimationFrame(() => requestAnimationFrame(() => setStageEntered(true)));
-    } else if (ingest.active && backgrounded) {
-      if (composerShellRef.current) composerShellRef.current.style.transform = "";
-      setStageVisible(false);
       onDockedRef.current(true);
+      requestAnimationFrame(() => requestAnimationFrame(() => setStageEntered(true)));
     }
-  }, [ingest.active, backgrounded, composerShellRef]);
+  }, [ingest.active, stageVisible]);
 
   useEffect(() => {
     if (stageVisible || !statusLoaded) return;
+    if (composerShellRef.current) composerShellRef.current.style.transform = "";
     if (!llmOnline && workbenchActive) {
-      onDockedRef.current(false);
+      onDockedRef.current(true);
       setStandbyActive(true);
     } else if (llmOnline && !standbyActive) {
       onDockedRef.current(true);
-      if (composerShellRef.current) composerShellRef.current.style.transform = "";
     }
   }, [stageVisible, statusLoaded, llmOnline, workbenchActive, standbyActive, composerShellRef]);
 
@@ -291,7 +440,8 @@ export function BalloonArcheryIngest({
         ? ingestRef.current.files
         : [{ name: "document.pdf", size: 1200000 }];
 
-    const unitCount = Math.min(10, Math.max(1, files.length));
+    // 1 balloon + archer per PDF for 1..16 PDFs (group into squads only if > 16)
+    const unitCount = files.length <= 16 ? Math.max(1, files.length) : 12;
     const buckets: {
       paperIds: string[];
       totalSize: number;
@@ -323,6 +473,13 @@ export function BalloonArcheryIngest({
     // Shuffled organic arm order so archers NEVER acquire bows simultaneously
     const armOrder = buckets.map((_, i) => i).sort(() => Math.random() - 0.5);
 
+    const isPaperCompleted = (pid: string, st: IngestTelemetryState): boolean => {
+      const p = st.papers[pid];
+      if (!p) return false;
+      return p.phase === "parsed" || p.phase === "embed_index" || p.phase === "delta_skip";
+    };
+
+    const initialSt = ingestRef.current;
     const archers: ArcherUnit[] = buckets.map((b, i) => {
       const side: "left" | "right" = i % 2 === 0 ? "left" : "right";
       const slot = Math.floor(i / 2);
@@ -331,8 +488,12 @@ export function BalloonArcheryIngest({
       const originX = b.origin ? b.origin.x : side === "left" ? 36 : W - 36;
       const originY = b.origin ? b.origin.y : home.y;
       const rawName = b.paperIds[0].replace(/\.pdf$/i, "");
-      const label = b.paperIds.length > 1 ? `Squad ×${b.paperIds.length}` : rawName.slice(0, 14);
+      const label =
+        b.paperIds.length > 1
+          ? `${rawName.slice(0, 10)} +${b.paperIds.length - 1} more`
+          : rawName.slice(0, 18);
       const orderRank = armOrder.indexOf(i);
+      const alreadyDone = b.paperIds.every((pid) => isPaperCompleted(pid, initialSt));
 
       return {
         id: `archer-${i}`,
@@ -347,18 +508,18 @@ export function BalloonArcheryIngest({
         originY,
         homeX: home.x,
         homeY: home.y,
-        x: originX,
-        y: originY,
-        hopDelay: 0.08 + i * 0.18,
-        hopT: 0,
-        hopSoundPlayed: false,
+        x: alreadyDone ? home.x : originX,
+        y: alreadyDone ? home.y : originY,
+        hopDelay: alreadyDone ? 0 : 0.08 + i * 0.14,
+        hopT: alreadyDone ? 1 : 0,
+        hopSoundPlayed: alreadyDone,
         landSquash: 0,
         armedAt: 0,
         unlockAt: null,
         missedOnce: false,
-        willMissFirst: Math.random() < 0.45,
-        fill: 0.06,
-        targetFill: 0.06,
+        willMissFirst: Math.random() < 0.35,
+        fill: alreadyDone ? 1 : 0.12,
+        targetFill: alreadyDone ? 1 : 0.12,
         fillSpeed: 1.8,
         armDelay: 0,
         cached: false,
@@ -367,19 +528,19 @@ export function BalloonArcheryIngest({
         cheerTimer: 0,
         sloshAmp: 0.35,
         sloshPhase: Math.random() * Math.PI * 2,
-        armed: false,
-        popped: false,
+        armed: alreadyDone,
+        popped: alreadyDone,
         drawCharge: 0,
         recoil: 0,
-        bowEquip: 0,
+        bowEquip: alreadyDone ? 1 : 0,
         bowDroop: 0,
         fillDuration: 5.0 + Math.random() * 1.0,
         waveIdx: Math.floor(orderRank / 2),
         inWaveSlot: orderRank % 2,
         fillStartedAt: null,
-        poppedAt: null,
-        departT: 0,
-        departed: false,
+        poppedAt: alreadyDone ? -5 : null,
+        departT: alreadyDone ? 1 : 0,
+        departed: alreadyDone,
         bubbles: Array.from({ length: 5 }, () => ({
           x: (Math.random() - 0.5) * 18,
           y: Math.random() * 24,
@@ -432,11 +593,11 @@ export function BalloonArcheryIngest({
         archerId: a.id,
         color: a.color,
         x: initAnchor.cx + frac * Math.min(420, initAnchor.w * 0.65),
-        y: initAnchor.top - 108,
+        y: initAnchor.top - 160,
         r: 24,
         wobble: 0,
         bounceY: 0,
-        popped: false,
+        popped: a.popped,
         isKeystone: false,
         readyToPop: false,
       };
@@ -580,18 +741,39 @@ export function BalloonArcheryIngest({
       }
     };
 
-    // Interactive Co-op Click: Pop Ready Balloons, Wobble Busy Balloons, or Tickle Archers!
-    const onClick = (e: MouseEvent) => {
-      const mx = e.clientX;
-      const my = e.clientY;
+    // Full-body archer tickle trigger (shared by click & pointermove scrubbing)
+    let lastTicklePt: { x: number; y: number } | null = null;
+    let lastTickleAt = 0;
 
-      // 1. Check balloons first so users can take initiative!
+    const triggerTickle = (a: ArcherUnit, playAudio = true) => {
+      a.tickleTimer = 0.85;
+      a.sloshAmp = 1.35;
+      if (playAudio) soundFX.playTickle();
+      for (let k = 0; k < 6; k++) {
+        particles.push({
+          x: a.x + (Math.random() - 0.5) * 26,
+          y: a.y - 18 + (Math.random() - 0.5) * 18,
+          vx: (Math.random() - 0.5) * 75,
+          vy: -48 - Math.random() * 52,
+          color: k % 2 === 0 ? KEYSTONE_GLOW : a.color,
+          r: 2.2,
+          alpha: 0.95,
+        });
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (hiddenBgRef.current) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      // 1. Check balloons first
       for (const b of balloons) {
-        if (!b.popped && Math.hypot(mx - b.x, my - (b.y + b.bounceY)) <= b.r + 12) {
+        if (!b.popped && Math.hypot(px - b.x, myClamp(py) - (b.y + b.bounceY)) <= b.r + 12) {
           if (b.readyToPop) {
             popBalloon(b, true);
           } else {
-            // Tactile elastic feedback: still indexing
             b.wobble = 1.35;
             b.bounceY = -11;
             soundFX.playBalloonBoing();
@@ -608,30 +790,27 @@ export function BalloonArcheryIngest({
         }
       }
 
-      // Check archers for gentle tickle physics (pauses shot & droops bow if aiming)
-      for (const a of archers) {
-        if (!a.departed && Math.hypot(mx - a.x, my - a.y) < 42) {
-          a.tickleTimer = 0.85;
-          a.sloshAmp = 1.35;
-          soundFX.playTickle();
-          for (let k = 0; k < 6; k++) {
-            particles.push({
-              x: a.x + (Math.random() - 0.5) * 24,
-              y: a.y - 12,
-              vx: (Math.random() - 0.5) * 65,
-              vy: -42 - Math.random() * 48,
-              color: k % 2 === 0 ? KEYSTONE_GLOW : a.color,
-              r: 2.1,
-              alpha: 0.9,
-            });
-          }
+      // 2. Click-only full-body archer tickling (NO hover tickling)
+      for (const archer of archers) {
+        if (archer.departed) continue;
+        if (Math.abs(px - archer.x) <= 36 && py >= archer.y - 82 && py <= archer.y + 16) {
+          triggerTickle(archer, true);
           return;
         }
       }
     };
 
-    window.addEventListener("pointermove", onMove);
-    canvas.addEventListener("click", onClick);
+    const myClamp = (v: number) => v;
+
+    // pointermove strictly updates cursor style & eye-tracking — NEVER triggers tickling!
+    const handlePointerHover = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      mouseX = e.clientX - rect.left;
+      mouseY = e.clientY - rect.top;
+    };
+
+    canvas.addEventListener("pointermove", handlePointerHover);
+    canvas.addEventListener("pointerdown", handlePointerDown);
 
     const draw3DPlatformAndArcher = (
       a: ArcherUnit,
@@ -666,8 +845,8 @@ export function BalloonArcheryIngest({
       ctx.fill();
       ctx.globalAlpha = 1;
 
-      if (a.hopT > 0.2) {
-        ctx.fillStyle = "rgba(206, 204, 248, 0.7)";
+      if (a.hopT > 0.2 && !a.popped && !a.departed) {
+        ctx.fillStyle = "rgba(206, 204, 248, 0.78)";
         ctx.font = "500 9.5px JetBrains Mono, monospace";
         ctx.textAlign = "center";
         ctx.fillText(a.label, px, py + 21);
@@ -1001,40 +1180,140 @@ export function BalloonArcheryIngest({
     };
     document.addEventListener("visibilitychange", onVisibility);
 
-    // Native 60 FPS loop for silky-smooth ingest theatre choreography
+    // ETA-divided equal-spaced timeline (0..1) with persistent EMA calibration
+    const etaStats = loadEtaStats();
+    const fileBytes = files.map((f) => Math.max(50000, f.size || 500000));
+    const etaInit = estimateTotalIngestSec(fileBytes, {
+      deepScientific: deepSciRef.current,
+      forceOcr: forceOcrRef.current,
+      stats: etaStats,
+    });
+    let activeEtaSec = etaInit.totalSec;
+    let emaSaved = false;
+
+    const completedParseIds = new Set<string>();
+    const seedSt = ingestRef.current;
+    Object.values(seedSt.papers).forEach((p) => {
+      if (p.phase === "parsed" || p.phase === "embed_index" || p.phase === "delta_skip") {
+        completedParseIds.add(p.paper_id);
+      }
+    });
+    const tStartMs = performance.now();
+    let parseEndSec: number | null = null;
+    let embedStartSec: number | null = seedSt.phase === "embed_index" ? 0 : null;
+    let embedEndSec: number | null = null;
+    let restoreStartSec: number | null = seedSt.phase === "llm_restore" ? 0 : null;
+    let timelineProgress = 0;
+    let lastEtaUiAt = 0;
+    const trialFired = new Set<string>();
+
+    // Native 60 FPS loop (continues updating in memory even while hiddenInBackground === true)
     const frame = (now: number) => {
       raf = 0;
       if (!pageVisible) return;
-      const dt = Math.min(0.033, Math.max(0.001, (now - last) / 1000));
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
-      elapsedSinceStart += dt;
+      elapsedSinceStart = (now - tStartMs) / 1000;
 
       const st = ingestRef.current;
+      Object.values(st.papers).forEach((p) => {
+        if (p.phase === "parsed" || p.phase === "embed_index" || p.phase === "delta_skip") {
+          completedParseIds.add(p.paper_id);
+        }
+      });
+
+      if (st.phase === "embed_index" && embedStartSec === null) {
+        embedStartSec = elapsedSinceStart;
+        if (parseEndSec === null) parseEndSec = elapsedSinceStart;
+      }
+      if (st.phase === "llm_restore" && restoreStartSec === null) {
+        restoreStartSec = elapsedSinceStart;
+        if (embedEndSec === null) embedEndSec = elapsedSinceStart;
+        if (parseEndSec === null) parseEndSec = elapsedSinceStart;
+      }
+
       const ingestFinished = !st.active || st.phase === "complete";
       if (ingestFinished && ingestDoneAt === null) {
         ingestDoneAt = elapsedSinceStart;
+        if (parseEndSec === null) parseEndSec = elapsedSinceStart;
+        if (embedEndSec === null) embedEndSec = elapsedSinceStart;
       }
-      const readyToDrop = ingestFinished && llmRef.current;
+      const isFullyReady = ingestFinished && llmRef.current;
 
-      // Active wave pointer: advance immediately once all archers in the current wave have popped
-      let activeWave = 0;
-      const maxWave = Math.max(0, ...archers.map((u) => u.waveIdx));
-      while (
-        activeWave < maxWave &&
-        archers.filter((u) => u.waveIdx === activeWave).every((u) => u.popped)
-      ) {
-        activeWave += 1;
+      // Save EMA calibration once when run completes
+      if (isFullyReady && !emaSaved && elapsedSinceStart > 2.0) {
+        emaSaved = true;
+        const alpha = 0.35;
+        const nPdf = Math.max(1, files.length);
+        const totalMb = Math.max(
+          0.2,
+          fileBytes.reduce((acc, b) => acc + b / (1024 * 1024), 0)
+        );
+        const actualParse = parseEndSec ?? etaInit.parseSec;
+        const actualEmbed =
+          embedStartSec !== null && embedEndSec !== null
+            ? Math.max(1, embedEndSec - embedStartSec)
+            : etaInit.embedSec;
+        const actualRestore =
+          restoreStartSec !== null
+            ? Math.max(2, elapsedSinceStart - restoreStartSec)
+            : etaInit.restoreSec;
+        const prev = loadEtaStats();
+        saveEtaStats({
+          secPerPdfBase: prev.secPerPdfBase * (1 - alpha) + Math.max(0.4, (actualParse * 0.45) / nPdf) * alpha,
+          secPerMbParse: prev.secPerMbParse * (1 - alpha) + Math.max(0.3, (actualParse * 0.55) / totalMb) * alpha,
+          embedSecPerPdf: prev.embedSecPerPdf * (1 - alpha) + Math.max(0.25, actualEmbed / nPdf) * alpha,
+          llmRestoreSec: prev.llmRestoreSec * (1 - alpha) + Math.max(4.0, actualRestore) * alpha,
+        });
       }
 
-      // 1. Slow Weighty Platform Landing (1.1s-1.35s) + Wave-Based Liquid Fill (5-6s) + Walk-Off Exit
-      for (const a of archers) {
+      // Smooth online recalibration of equal-slot pace
+      const nominalRate = 1 / Math.max(8, activeEtaSec);
+      let rate = nominalRate;
+      const aliveCountNow = balloons.filter((b) => !b.popped).length;
+
+      if (isFullyReady) {
+        const rem = Math.max(0.01, 1 - timelineProgress);
+        const drainDur =
+          aliveCountNow <= 1 ? 0.35 : Math.min(1.4, Math.max(0.5, aliveCountNow * 0.28));
+        rate = rem / drainDur;
+      } else if (st.phase === "llm_restore" && restoreStartSec !== null) {
+        const remRestore = Math.max(2.0, etaInit.restoreSec - (elapsedSinceStart - restoreStartSec));
+        const remP = Math.max(0.005, 0.985 - timelineProgress);
+        rate = Math.min(2.0 * nominalRate, Math.max(0.25 * nominalRate, remP / remRestore));
+        if (timelineProgress > 0.96) rate *= 0.35;
+      } else if (st.phase === "embed_index" && embedStartSec !== null) {
+        const embedRem = Math.max(1.5, etaInit.embedSec - (elapsedSinceStart - embedStartSec));
+        const estRemTotal = embedRem + etaInit.restoreSec;
+        const remP = Math.max(0.02, 0.95 - timelineProgress);
+        rate = Math.min(2.2 * nominalRate, Math.max(0.45 * nominalRate, remP / estRemTotal));
+      } else if (completedParseIds.size >= 2 && elapsedSinceStart > 2.0) {
+        const projParse = (elapsedSinceStart / completedParseIds.size) * files.length;
+        const nextTotal = Math.max(10, projParse + etaInit.embedSec + etaInit.restoreSec);
+        activeEtaSec += (nextTotal - activeEtaSec) * Math.min(1, dt * 1.2);
+        rate = 1 / activeEtaSec;
+      }
+
+      const capP = isFullyReady ? 1.0 : 0.988;
+      timelineProgress = Math.min(capP, timelineProgress + rate * dt);
+
+      if (now - lastEtaUiAt > 500) {
+        lastEtaUiAt = now;
+        const remSec = isFullyReady
+          ? 0
+          : Math.max(1, Math.round((1 - timelineProgress) / Math.max(0.004, rate)));
+        setEtaRemainingSec(remSec);
+      }
+
+      // 1. Equal-width per-balloon choreography across slots 0 .. K-1
+      archers.forEach((a, i) => {
         if (elapsedSinceStart > a.hopDelay && a.hopT < 1) {
           if (!a.hopSoundPlayed) {
             a.hopSoundPlayed = true;
-            soundFX.playFigurineHop(a.slot);
+            if (!hiddenBgRef.current) soundFX.playFigurineHop(a.slot);
           }
           const prev = a.hopT;
-          a.hopT = Math.min(1, a.hopT + dt / 1.22);
+          a.hopT = Math.min(1, a.hopT + dt / 0.85);
           if (prev < 1 && a.hopT >= 1) {
             a.landSquash = 1;
             a.sloshAmp = 1.15;
@@ -1043,10 +1322,9 @@ export function BalloonArcheryIngest({
         a.landSquash *= Math.pow(0.015, dt);
 
         if (a.popped && a.poppedAt !== null) {
-          // Wait ~0.35s beat, then walk smoothly off the platform toward the screen edge (~1.3s)
           const sincePop = elapsedSinceStart - a.poppedAt;
           if (sincePop >= 0.35) {
-            a.departT = Math.min(1, a.departT + dt / 1.3);
+            a.departT = Math.min(1, a.departT + dt / 1.1);
             if (a.departT >= 1) a.departed = true;
           }
           const exitDir = a.side === "left" ? -1 : 1;
@@ -1054,9 +1332,8 @@ export function BalloonArcheryIngest({
           a.x = a.homeX + exitDir * exitEase * 128;
           a.y = a.homeY;
         } else {
-          // Smooth parabolic landing arc from dormant sidebar position to platform
           const ease = 1 - Math.pow(1 - a.hopT, 3);
-          const arcY = Math.sin(a.hopT * Math.PI) * -72;
+          const arcY = Math.sin(a.hopT * Math.PI) * -64;
           a.x = a.originX + (a.homeX - a.originX) * ease;
           a.y = a.originY + (a.homeY - a.originY) * ease + arcY;
         }
@@ -1068,36 +1345,22 @@ export function BalloonArcheryIngest({
           matched.every((m) => m.phase === "delta_skip");
         if (allCached) a.cached = true;
 
-        // Wave-based fill: 1-2 concurrent PDFs, starting immediately on land, 5-6s smooth fill
-        const inActiveWave = a.waveIdx <= activeWave;
-        if (a.hopT >= 1 && !a.popped && inActiveWave && a.fillStartedAt === null) {
-          a.fillStartedAt = elapsedSinceStart + a.inWaveSlot * 1.4;
-        }
-        if (a.fillStartedAt !== null && !a.popped) {
-          const fillElapsed = elapsedSinceStart - a.fillStartedAt;
-          if (fillElapsed > 0) {
-            const dur = readyToDrop ? 0.55 : a.fillDuration;
-            const prog = Math.min(1, fillElapsed / dur);
-            const eased = 1 - Math.pow(1 - prog, 2);
-            a.targetFill = Math.max(a.targetFill, 0.06 + eased * 0.94);
-          }
-        }
-        if (readyToDrop && !a.popped) {
-          a.targetFill = Math.min(1, a.targetFill + dt * 2.4);
+        const slotEval = evaluateEqualSlot(i, archers.length, timelineProgress, isFullyReady);
+        if (!a.popped) {
+          a.targetFill = Math.max(0.06, slotEval.fill);
         }
 
         const prevFill = a.fill;
-        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * (readyToDrop ? 6.5 : 3.4));
+        a.fill += (a.targetFill - a.fill) * Math.min(1, dt * (isFullyReady ? 6.5 : 4.2));
         if (a.fill - prevFill > 0.004) a.sloshAmp = Math.min(1.3, a.sloshAmp + 0.14);
         a.sloshPhase += dt * 4.8;
         a.sloshAmp = Math.max(0.2, a.sloshAmp * Math.pow(0.3, dt));
-        a.tickleTimer = Math.max(0, a.tickleTimer - dt);
+        a.tickleTimer = Math.max(0, a.tickleTimer - dt * 1.15);
         a.cheerTimer = Math.max(0, a.cheerTimer - dt);
         a.recoil = Math.max(0, a.recoil - dt * 3.8);
         a.blinkTimer -= dt;
         if (a.blinkTimer < -0.14) a.blinkTimer = 2.2 + Math.random() * 2.8;
 
-        // Smooth bow droop when tickled while armed, raising back over ~0.4s
         const targetDroop = a.tickleTimer > 0 && a.armed && !a.popped ? 1 : 0;
         a.bowDroop += (targetDroop - a.bowDroop) * Math.min(1, dt * (targetDroop ? 8 : 5.5));
 
@@ -1109,138 +1372,77 @@ export function BalloonArcheryIngest({
           }
         }
 
-        if (a.hopT >= 1 && a.fill >= 0.96 && !a.armed) {
+        if (
+          a.hopT >= 0.85 &&
+          (slotEval.stage === "trial" || slotEval.stage === "aim_hit" || slotEval.stage === "popped") &&
+          !a.armed
+        ) {
           a.armed = true;
           a.armedAt = elapsedSinceStart;
           a.bowEquip = 0.01;
-          a.drawCharge = 0.15;
-          soundFX.playSoftClick();
+          a.drawCharge = 0.25;
+          if (!hiddenBgRef.current) soundFX.playSoftClick();
         } else if (a.armed && !a.popped) {
-          a.bowEquip = Math.min(1, a.bowEquip + dt / 0.75);
+          a.bowEquip = Math.min(1, a.bowEquip + dt / 0.45);
           if (a.tickleTimer <= 0) {
-            a.drawCharge = Math.min(1, a.drawCharge + dt / 0.85);
+            a.drawCharge = Math.min(1, a.drawCharge + dt / 0.55);
           }
         }
-      }
 
-      // 2. Co-op Director + Charged Keystone Finale (Zero Awkward Misses!)
-      const aliveBalloons = balloons.filter((b) => !b.popped);
-      const hasHomingInFlight = (archerId: string) =>
-        arrows.some((ar) => ar.kind === "homing" && ar.targetArcherId === archerId);
-
-      // Keep golden Keystone balloon distinctly colored
-      balloons.forEach((b) => {
-        const owner = archers.find((u) => u.id === b.archerId);
-        b.isKeystone = !b.popped && aliveBalloons.length === 1;
-        b.readyToPop = Boolean(
-          !b.popped &&
-            owner &&
-            owner.armed &&
-            (!b.isKeystone || readyToDrop)
-        );
+        const b = balloons[i];
+        if (!b || b.popped) return;
+        if (slotEval.stage === "trial" && !trialFired.has(a.id) && a.armed && a.tickleTimer <= 0) {
+          trialFired.add(a.id);
+          fireNearMissArrow(a, b);
+        }
+        const hasHoming = arrows.some((ar) => ar.kind === "homing" && ar.targetArcherId === a.id);
+        if (slotEval.stage === "popped" && !hasHoming) {
+          fireHomingArrow(a, i === archers.length - 1);
+        }
       });
 
-      const inFlightHomingCount = arrows.filter((ar) => ar.kind === "homing").length;
-      const unallocatedAlive = aliveBalloons.length - inFlightHomingCount;
+      const aliveBalloons = balloons.filter((b) => !b.popped);
+      balloons.forEach((b, i) => {
+        const slotEval = evaluateEqualSlot(i, archers.length, timelineProgress, isFullyReady);
+        b.isKeystone = i === archers.length - 1 && !b.popped;
+        b.readyToPop = !b.popped && slotEval.stage === "aim_hit" && (!b.isKeystone || isFullyReady);
+      });
+
       const keystoneBalloon = aliveBalloons.length === 1 ? aliveBalloons[0] : null;
       const keystoneArcher = keystoneBalloon
         ? archers.find((u) => u.id === keystoneBalloon.archerId) ?? null
         : null;
-      const keystoneWaiting = Boolean(keystoneBalloon && keystoneArcher?.armed && !readyToDrop);
-
-      if (unallocatedAlive > 1) {
-        nextAutoShotTimer -= dt;
-        if (nextAutoShotTimer <= 0) {
-          const candidates = archers.filter(
-            (a) =>
-              a.armed &&
-              !a.popped &&
-              a.tickleTimer <= 0 &&
-              a.bowEquip >= 0.85 &&
-              !hasHomingInFlight(a.id) &&
-              elapsedSinceStart - a.armedAt >= (readyToDrop ? 0.15 : 0.72)
-          );
-          if (candidates.length > 0 && inFlightHomingCount === 0) {
-            const preferred = candidates.find((c) => c.side === preferSide) ?? candidates[0];
-            const targetB = balloons.find((bl) => bl.archerId === preferred.id && !bl.popped);
-            if (!readyToDrop && preferred.willMissFirst && !preferred.missedOnce && targetB) {
-              preferred.missedOnce = true;
-              preferred.armedAt = elapsedSinceStart;
-              fireNearMissArrow(preferred, targetB);
-              nextAutoShotTimer = 0.72 + Math.random() * 0.25;
-            } else {
-              fireHomingArrow(preferred, false);
-              preferSide = preferred.side === "left" ? "right" : "left";
-              nextAutoShotTimer = readyToDrop ? 0.25 : 0.75 + Math.random() * 0.3;
-            }
-          }
-        }
-      } else if (keystoneBalloon && keystoneArcher) {
-        if (readyToDrop) {
-          // Pop the final Keystone balloon within <= 1.0s of LLM becoming active
-          keystoneArcher.targetFill = 1.0;
-          keystoneArcher.fill = Math.min(1, keystoneArcher.fill + dt * 4.5);
-          if (!keystoneArcher.armed && keystoneArcher.hopT >= 0.85) {
-            keystoneArcher.armed = true;
-            keystoneArcher.armedAt = elapsedSinceStart;
-            keystoneArcher.bowEquip = 1;
-            keystoneArcher.drawCharge = 0.85;
-          }
-          keystoneSinceReady += dt;
-          if (
-            keystoneArcher.armed &&
-            keystoneSinceReady >= 0.18 &&
-            !hasHomingInFlight(keystoneArcher.id)
-          ) {
-            fireHomingArrow(keystoneArcher, true);
-          }
-        } else {
-          // Never stall on an idle golden balloon: keep Keystone archer standing, armed, and firing playful sparks every ~2.2s
-          if (!keystoneArcher.armed && keystoneArcher.hopT >= 0.85) {
-            keystoneArcher.fill = Math.min(1, keystoneArcher.fill + dt * 0.65);
-            if (keystoneArcher.fill >= 0.99) {
-              keystoneArcher.armed = true;
-              keystoneArcher.armedAt = elapsedSinceStart;
-              keystoneArcher.bowEquip = 1;
-              keystoneArcher.drawCharge = 0.85;
-            }
-          }
-          if (keystoneArcher.armed) {
-            keystoneSinceReady = 0;
-            keystoneArcher.bowEquip = 1;
-            keystoneArcher.drawCharge = 0.65 + 0.35 * Math.sin(elapsedSinceStart * 3.0);
-            keystoneCharge = 0.5 + 0.5 * Math.sin(elapsedSinceStart * 2.8);
-            nextAutoShotTimer -= dt;
-            if (nextAutoShotTimer <= 0 && keystoneArcher.tickleTimer <= 0) {
-              fireNearMissArrow(keystoneArcher, keystoneBalloon);
-              nextAutoShotTimer = 2.0 + Math.random() * 0.45;
-            }
-          }
-        }
+      const keystoneWaiting = Boolean(keystoneBalloon && !isFullyReady);
+      if (keystoneWaiting) {
+        keystoneCharge = 0.5 + 0.5 * Math.sin(elapsedSinceStart * 2.8);
       }
 
-      // 3. Gradual Composer Lift (~2.0s smooth cubic ease-out drift upward)
-      const maxLift = -(H * 0.38);
-      const aliveRatio = aliveBalloons.length / balloons.length;
+      // 3. Bold higher lift (~45% viewport) clamped so balloons never clip the top bar
+      const topSafeMargin = 155;
+      const composerRestTop = H - 108;
+      const maxAllowedLift = Math.max(180, composerRestTop - topSafeMargin - 120);
+      const maxLift = Math.min(430, H * 0.46, maxAllowedLift);
+      const aliveRatio = balloons.length > 0 ? aliveBalloons.length / balloons.length : 0;
+
       if (aliveBalloons.length > 0) {
-        const entranceEase = 1 - Math.pow(1 - Math.min(1, elapsedSinceStart / 2.0), 3);
-        const targetLift = Math.min(-56, maxLift * (0.28 + 0.72 * aliveRatio)) * entranceEase;
-        liftY += (targetLift - liftY) * Math.min(1, dt * 3.8);
+        const targetLift = -maxLift * Math.pow(aliveRatio, 0.9);
+        liftY += (targetLift - liftY) * Math.min(1, dt * 4.2);
         boxTilt *= Math.pow(0.08, dt);
       } else if (!landed) {
-        liftVy += 2250 * dt;
+        liftVy += 1950 * dt;
         liftY += liftVy * dt;
         boxTilt *= Math.pow(0.02, dt);
         if (liftY >= 0) {
           liftY = 0;
-          if (Math.abs(liftVy) > 150) {
-            liftVy = -liftVy * 0.32;
+          if (Math.abs(liftVy) > 130) {
+            liftVy = -liftVy * 0.28;
           } else {
             liftVy = 0;
             boxTilt = 0;
             landed = true;
-            soundFX.playDockLand();
+            if (!hiddenBgRef.current) soundFX.playDockLand();
             onDockedRef.current(true);
+            onClearBgRef.current?.();
             if (!fadeTriggered) {
               fadeTriggered = true;
               setFadingOut(true);
@@ -1261,14 +1463,15 @@ export function BalloonArcheryIngest({
             : `translate3d(0, ${liftY.toFixed(1)}px, 0) rotate(${boxTilt.toFixed(2)}deg)`;
       }
 
+      // Anchor balloon Y directly to lifted composer top edge with short taut strings (74..102px)
       const anchor = getComposerAnchor();
-      const spreadW = Math.min(anchor.w * 0.78, Math.max(170, aliveBalloons.length * 46));
+      const spreadW = Math.min(anchor.w * 0.84, Math.max(180, aliveBalloons.length * 46));
       let cursorPointer = false;
       aliveBalloons.forEach((b, idx) => {
         const frac = aliveBalloons.length > 1 ? idx / (aliveBalloons.length - 1) - 0.5 : 0;
-        const tx = anchor.cx + frac * spreadW + Math.sin(now * 0.002 + idx) * 6;
-        const arch = Math.cos(frac * Math.PI) * 32;
-        const ty = anchor.top - 108 - arch + Math.cos(now * 0.0025 + idx * 1.3) * 5;
+        const tx = anchor.cx + frac * spreadW + Math.sin(now * 0.002 + idx) * 5;
+        const stringLen = 74 + (idx % 3) * 14;
+        const ty = anchor.top - stringLen - b.r + Math.cos(now * 0.0025 + idx * 1.3) * 4;
         b.x += (tx - b.x) * Math.min(1, dt * 6.5);
         b.y += (ty - b.y) * Math.min(1, dt * 6.5);
         b.wobble *= Math.pow(0.05, dt);
@@ -1426,8 +1629,8 @@ export function BalloonArcheryIngest({
       parentRo?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", resize);
-      window.removeEventListener("pointermove", onMove);
-      canvas.removeEventListener("click", onClick);
+      canvas.removeEventListener("pointermove", handlePointerHover);
+      canvas.removeEventListener("pointerdown", handlePointerDown);
       if (composerShellRef.current) composerShellRef.current.style.transform = "";
     };
   }, [stageVisible, composerShellRef]);
@@ -1559,41 +1762,20 @@ export function BalloonArcheryIngest({
       }
 
       const alive = sBalloons.filter((b) => !b.popped);
-      if (alive.length > 0) {
-        const baseLift = alive.length === 2 ? -70 : -46;
-        const bob = Math.sin(now * 0.0022) * 5;
-        liftY += (baseLift + bob - liftY) * Math.min(1, dt * 4.2);
-        tilt *= Math.pow(0.08, dt);
-      } else {
-        dropped = true;
-        liftVy += 2100 * dt;
-        liftY += liftVy * dt;
-        tilt *= Math.pow(0.03, dt);
-        if (liftY >= 0) {
-          liftY = 0;
-          if (Math.abs(liftVy) > 120) {
-            liftVy = -liftVy * 0.3;
-          } else {
-            liftVy = 0;
-            if (composerShellRef.current) composerShellRef.current.style.transform = "";
-            soundFX.playDockLand();
-            onDockedRef.current(true);
-            setStandbyActive(false);
-            return;
-          }
-        }
+      // Keep composer firmly docked at bottom during standby too — never lift or glide midway
+      if (composerShellRef.current) {
+        composerShellRef.current.style.transform = "";
       }
-
-      const el = composerShellRef.current;
-      if (el) {
-        el.style.transform =
-          dropped && liftY === 0
-            ? ""
-            : `translate3d(0, ${liftY.toFixed(1)}px, 0) rotate(${tilt.toFixed(2)}deg)`;
+      if (alive.length === 0) {
+        dropped = true;
+        onDockedRef.current(true);
+        setStandbyActive(false);
+        return;
       }
 
       ctx.clearRect(0, 0, W, H);
 
+      const el = composerShellRef.current;
       if (el) {
         const r = el.getBoundingClientRect();
         if (r.width > 40) {
@@ -1693,25 +1875,56 @@ export function BalloonArcheryIngest({
   }, [standbyActive, stageVisible, workbenchActive, composerShellRef]);
 
   if (stageVisible) {
+    const totalFiles = Math.max(1, ingest.files.length);
+    const doneFiles = Object.values(ingest.papers).filter(
+      (p) => p.phase === "parsed" || p.phase === "embed_index" || p.phase === "delta_skip"
+    ).length;
+    const latestActivePaper = Object.values(ingest.papers).find((p) => p.phase === "ast_build")?.paper_id;
+    const etaSuffix =
+      etaRemainingSec !== null && etaRemainingSec > 0 && ingest.phase !== "complete"
+        ? ` · ~${etaRemainingSec}s left`
+        : "";
+    const stageStatusLabel =
+      ingest.phase === "embed_index"
+        ? `Embedding & indexing ${totalFiles} file${totalFiles === 1 ? "" : "s"} into SQLite & Graph…${etaSuffix}`
+        : ingest.phase === "llm_restore"
+          ? `Restoring local LLM… (${doneFiles}/${totalFiles} indexed)${etaSuffix}`
+          : ingest.phase === "complete"
+            ? `Indexed ${totalFiles}/${totalFiles} file${totalFiles === 1 ? "" : "s"}`
+            : `Parsing ${Math.min(doneFiles, totalFiles)}/${totalFiles}${latestActivePaper ? ` — ${latestActivePaper}` : "…"}${etaSuffix}`;
+
     return (
-      <>
+      <div
+        className={`absolute inset-0 transition-opacity duration-300 ease-out ${
+          isHiddenBg ? "invisible pointer-events-none opacity-0" : "visible opacity-100"
+        }`}
+        aria-hidden={isHiddenBg}
+      >
         <div
-          className={`pointer-events-none absolute inset-0 z-[30] thermal-canvas transition-opacity duration-500 ease-out ${
-            !stageEntered || fadingOut ? "opacity-0" : "opacity-96"
+          className={`pointer-events-none absolute inset-0 z-[30] bg-[var(--bg-canvas)]/55 backdrop-blur-xl transition-opacity duration-500 ease-out ${
+            !stageEntered || fadingOut ? "opacity-0" : "opacity-100"
           }`}
         />
         <canvas
           ref={ingestCanvasRef}
           className={`absolute inset-0 z-[35] block h-full w-full transition-opacity duration-500 ease-out ${
-            !stageEntered || fadingOut ? "pointer-events-none opacity-0" : "opacity-100"
+            !stageEntered || fadingOut || isHiddenBg ? "pointer-events-none opacity-0" : "opacity-100"
           }`}
         />
-        {!ingest.active && !fadingOut && (
+        <div
+          className={`pointer-events-none absolute left-1/2 top-4 z-40 -translate-x-1/2 rounded-full border border-[var(--border-strong)] bg-[#0b0a1b]/82 px-4 py-1.5 font-mono text-[11px] tracking-wide text-[#e8e7ff] shadow-lg backdrop-blur-md transition-opacity duration-300 ${
+            !stageEntered || fadingOut ? "opacity-0" : "opacity-100"
+          }`}
+        >
+          {stageStatusLabel}
+        </div>
+        {!ingest.active && !fadingOut && !isHiddenBg && (
           <button
             type="button"
             onClick={() => {
               if (composerShellRef.current) composerShellRef.current.style.transform = "";
               setStageVisible(false);
+              onClearBackground?.();
               onComposerDockedChange(llmOnline);
             }}
             className="absolute right-4 top-3 z-40 cursor-pointer rounded-full border border-[var(--border-strong)] bg-[#0b0a1b]/85 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[#f1f0ff] backdrop-blur-md hover:border-[#949cfe]/60"
@@ -1719,24 +1932,18 @@ export function BalloonArcheryIngest({
             Skip Drop
           </button>
         )}
-        {ingest.active &&
-          !fadingOut &&
-          (ingest.phase === "llm_restore" ||
-            (ingest.startedAt !== null && Date.now() - ingest.startedAt > 4000)) && (
-            <button
-              type="button"
-              onClick={() => {
-                if (composerShellRef.current) composerShellRef.current.style.transform = "";
-                setStageVisible(false);
-                onComposerDockedChange(true);
-                onBackground?.();
-              }}
-              className="absolute right-4 top-3 z-40 cursor-pointer rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/88 px-3.5 py-1.5 font-mono text-[10.5px] tracking-wider text-[#cedffc] shadow-lg backdrop-blur-md transition-colors hover:border-[#cedffc]/60 hover:bg-[#1a1838]"
-            >
-              Continue in background
-            </button>
-          )}
-      </>
+        {ingest.active && !fadingOut && !isHiddenBg && (
+          <button
+            type="button"
+            onClick={() => {
+              onBackground?.();
+            }}
+            className="absolute right-4 top-3 z-40 cursor-pointer rounded-full border border-[#949cfe]/35 bg-[#0b0a1b]/88 px-3.5 py-1.5 font-mono text-[10.5px] tracking-wider text-[#cedffc] shadow-lg backdrop-blur-md transition-colors hover:border-[#cedffc]/60 hover:bg-[#1a1838]"
+          >
+            Continue in background
+          </button>
+        )}
+      </div>
     );
   }
 

@@ -16,7 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -38,6 +38,18 @@ from src.indexer import Neo4jIndexer, get_embedder
 from src.ingest import run_ingest_pipeline
 from src.paths import ensure_dirs
 from src.reranker import get_reranker
+from src.streaming_stt import (
+    MAX_SAMPLE_RATE,
+    MAX_WS_AUDIO_CHUNK_BYTES,
+    MIN_SAMPLE_RATE,
+    STREAMING_STT_ENGINE,
+    StreamingSTTSession,
+    extract_acronyms_from_titles,
+    get_streaming_recognizer,
+    get_streaming_stt_error,
+    is_streaming_stt_available,
+    preload_streaming_stt_async,
+)
 from src.voice_engine import (
     _maybe_evict_idle as _evict_idle_voice_models,
     synthesize_wav_bytes,
@@ -56,6 +68,13 @@ from src.workspaces import (
     switch_workspace,
 )
 from src.retriever import LitGraphRetriever
+from src.social import (
+    astream_library_reply,
+    classify_social_or_library,
+    format_library_reply,
+    social_reply,
+    social_reply_detailed,
+)
 from src.server_manager import (
     choose_ingest_vram_tier,
     disable_ecoqos_and_set_normal_priority,
@@ -226,6 +245,10 @@ async def lifespan(_app: FastAPI):
     log_event("api.scheduling", "ok" if sched_api.get("ecoqos_disabled") or sched_api.get("priority_set") else "noop", **sched_api)
     state.retriever = LitGraphRetriever()
     state.synthesizer = LitGraphSynthesizer()
+    try:
+        _reconcile_cached_docs_into_db(state.retriever)
+    except Exception as exc:
+        log_event("api.corpus_reconcile", "error", error=f"{type(exc).__name__}: {exc}", status="warn")
     state.last_activity = time.monotonic()
     watchdog = asyncio.create_task(_llm_idle_watchdog())
 
@@ -327,6 +350,16 @@ def _list_corpus_items() -> list[dict[str, Any]]:
     ws_paths = get_workspace_paths()
     raw_pdfs = ws_paths["raw_pdfs"]
     docling_cache = ws_paths["docling_cache"]
+    indexed_set: set[str] = set()
+    if state.retriever is not None:
+        try:
+            indexed_set = {
+                str(e.get("paper_id") or "")
+                for e in (state.retriever.backend.paper_catalog() or [])
+                if e.get("paper_id")
+            }
+        except Exception:
+            indexed_set = set()
     for pdf in sorted(raw_pdfs.glob("*.pdf")):
         cache_path = docling_cache / f"{pdf.stem}.json"
         meta: dict[str, Any] = {
@@ -338,6 +371,7 @@ def _list_corpus_items() -> list[dict[str, Any]]:
             "tables": 0,
             "figures": 0,
             "cached": cache_path.exists(),
+            "indexed": pdf.name in indexed_set,
         }
         if cache_path.exists():
             try:
@@ -369,31 +403,167 @@ class FollowupsRequest(BaseModel):
     query: str = Field(..., min_length=1)
     answer: str = Field(default="")
     records: list[dict[str, Any]] = Field(default_factory=list)
+    history: list[dict[str, Any]] = Field(default_factory=list)
 
 
-def _deterministic_followups(records: list[dict[str, Any]], query: str) -> list[str]:
-    papers: list[str] = []
+_FOLLOWUP_STOPWORDS = {
+    "a", "an", "the", "of", "in", "on", "to", "for", "with", "and", "or", "is", "are",
+    "was", "were", "be", "been", "being", "what", "how", "why", "does", "do", "did",
+    "can", "could", "would", "should", "about", "this", "that", "these", "those",
+    "from", "by", "at", "as", "it", "its", "their", "they", "which", "when", "where",
+}
+
+
+def _content_tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return {w for w in words if len(w) > 1 and w not in _FOLLOWUP_STOPWORDS}
+
+
+def _norm_q_text(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())).strip()
+
+
+def _filter_circular_followups(
+    candidates: list[str],
+    current_query: str,
+    prior_queries: list[str] | None = None,
+    *,
+    max_jaccard: float = 0.60,
+) -> list[str]:
+    """Drop follow-ups that repeat or lightly paraphrase the current or recent user questions."""
+    refs = [current_query, *(prior_queries or [])]
+    ref_toks = [_content_tokens(q) for q in refs if (q or "").strip()]
+    ref_norms = [_norm_q_text(q) for q in refs if _norm_q_text(q)]
+
+    kept: list[str] = []
+    seen_toks: list[set[str]] = []
+    for cand in candidates or []:
+        c_str = str(cand or "").strip()
+        if not c_str:
+            continue
+        c_norm = _norm_q_text(c_str)
+        c_toks = _content_tokens(c_str)
+        if not c_norm or not c_toks:
+            continue
+        if any(c_norm == rn or (len(c_norm) >= 16 and (c_norm in rn or rn in c_norm)) for rn in ref_norms):
+            continue
+        duplicate = False
+        for rt in (*ref_toks, *seen_toks):
+            if not rt:
+                continue
+            union = len(c_toks | rt)
+            if union > 0 and (len(c_toks & rt) / union) >= max_jaccard:
+                duplicate = True
+                break
+        if duplicate:
+            continue
+        seen_toks.append(c_toks)
+        kept.append(c_str)
+    return kept
+
+
+_JUNK_FOLLOWUP_SECTIONS = {
+    "context",
+    "<context>",
+    "abstract",
+    "introduction",
+    "references",
+    "bibliography",
+    "acknowledgements",
+    "acknowledgments",
+    "appendix",
+    "unknown",
+    "library catalog",
+}
+
+
+def _short_paper_label(paper_id: str, title_map: dict[str, str] | None = None, max_len: int = 42) -> str:
+    from src.authors import sanitize_paper_title
+
+    clean_id = str(paper_id or "").strip()
+    key = clean_id.lower()
+    raw_title = (title_map or {}).get(key) or ""
+    label = sanitize_paper_title(raw_title, clean_id) if raw_title else sanitize_paper_title("", clean_id)
+    if len(label) > max_len:
+        cut = label[:max_len]
+        sp = cut.rfind(" ")
+        label = (cut[:sp] if sp >= 18 else cut).rstrip(" ,;:-–—|") + "…"
+    return label
+
+
+def _deterministic_followups(
+    records: list[dict[str, Any]],
+    query: str,
+    catalog: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    title_map: dict[str, str] = {}
+    for entry in catalog or []:
+        pid = str(entry.get("paper_id") or "").strip().lower()
+        t = str(entry.get("title") or "").strip()
+        if pid and t:
+            title_map[pid] = t
+    for r in records or []:
+        pid = str(r.get("paper_id") or "").strip().lower()
+        t = str(r.get("title") or "").strip()
+        if pid and t and pid not in title_map:
+            title_map[pid] = t
+
+    papers: list[tuple[str, str]] = []
+    seen_pids: set[str] = set()
     sections: list[str] = []
     for r in records or []:
         pid = str(r.get("paper_id") or "").strip()
-        if pid.lower().endswith(".pdf"):
-            short = pid[:-4]
-            if short not in papers:
-                papers.append(short)
+        if pid.lower().endswith(".pdf") and pid.lower() not in seen_pids:
+            seen_pids.add(pid.lower())
+            papers.append((pid, _short_paper_label(pid, title_map, max_len=36)))
         sec = str(r.get("section") or "").strip()
-        if sec and sec not in sections and len(sec) <= 42:
+        sec_clean = sec.strip("<> ").lower()
+        if (
+            sec
+            and sec.lower() not in _JUNK_FOLLOWUP_SECTIONS
+            and sec_clean not in _JUNK_FOLLOWUP_SECTIONS
+            and not sec.lower().startswith("page ")
+            and len(sec) <= 42
+            and sec not in sections
+        ):
             sections.append(sec)
     out: list[str] = []
     if len(papers) >= 2:
-        out.append(f"How do {papers[0][:28]} and {papers[1][:28]} differ in methodology?")
+        out.append(f"How do {papers[0][1]} and {papers[1][1]} differ in methodology?")
     if papers and sections:
-        out.append(f"What evidence in '{sections[0]}' of {papers[0][:30]} supports this?")
+        out.append(f"What evidence in '{sections[0]}' of {papers[0][1]} supports this?")
     if papers:
-        out.append(f"What limitations or assumptions are noted in {papers[0][:36]}?")
+        out.append(f"What limitations or assumptions are noted in {papers[0][1]}?")
     if len(out) < 2:
         out.append("Which specific table or figure gives the exact numbers for this?")
         out.append("Are there any contradicting findings across the other loaded papers?")
     return [q[:95] for q in out[:3]]
+
+
+def _library_followups(catalog: list[dict[str, Any]]) -> list[str]:
+    if not catalog:
+        return []
+    return [
+        "Summarize the core contributions across these papers",
+        "Compare the evaluation metrics and datasets used",
+        "Which papers share common references or methods?",
+    ]
+
+
+def _prior_user_queries(history: list[dict[str, Any]] | None, current_query: str, limit: int = 4) -> list[str]:
+    cur_norm = _norm_q_text(current_query)
+    out: list[str] = []
+    for turn in reversed(history or []):
+        if turn.get("role") != "user":
+            continue
+        txt = str(turn.get("content") or "").strip()
+        if not txt or _norm_q_text(txt) == cur_norm:
+            continue
+        out.append(txt)
+        if len(out) >= limit:
+            break
+    out.reverse()
+    return out
 
 
 def _call_llm_followups(req: FollowupsRequest, base_url: str, model_name: str) -> list[str]:
@@ -406,12 +576,19 @@ def _call_llm_followups(req: FollowupsRequest, base_url: str, model_name: str) -
         sec = str(r.get("section") or "")
         if pid:
             cited.append(f"{pid} (p.{pg}{', ' + sec if sec else ''})")
+    prior_qs = _prior_user_queries(req.history, req.query, limit=4)
+    prior_block = ""
+    if prior_qs:
+        prior_block = "Prior user questions:\n" + "\n".join(f"- {q[:180]}" for q in prior_qs) + "\n\n"
     prompt = (
-        "Based on the user's question, assistant answer, and cited papers below, "
-        "suggest exactly 3 short, specific follow-up research questions grounded in these papers. "
+        "Based on the conversation and cited papers below, suggest exactly 3 genuinely NEXT-STEP "
+        "follow-up research questions (deeper methodology, equations/assumptions, empirical numbers, "
+        "limitations, or cross-paper comparisons). "
+        "NEVER repeat, rephrase, or lightly paraphrase the current question or any prior question. "
         "Each question must be <= 85 characters. "
         "Return ONLY a strict JSON array of 3 strings: [\"...\", \"...\", \"...\"]\n\n"
-        f"Question: {req.query[:300]}\n"
+        f"{prior_block}"
+        f"Current question: {req.query[:300]}\n"
         f"Answer: {req.answer[:900]}\n"
         f"Cited: {'; '.join(cited)[:400]}"
     )
@@ -419,11 +596,12 @@ def _call_llm_followups(req: FollowupsRequest, base_url: str, model_name: str) -
         {
             "model": model_name or "local",
             "messages": [
-                {"role": "system", "content": "Output only a valid JSON array of 3 concise follow-up question strings."},
+                {"role": "system", "content": "Output only a valid JSON array of 3 concise next-step follow-up question strings."},
                 {"role": "user", "content": prompt},
             ],
-            "temperature": 0.35,
-            "max_tokens": 140,
+            "temperature": 0.3,
+            "max_tokens": 90,
+            "cache_prompt": True,
             "stream": False,
         }
     ).encode("utf-8")
@@ -444,7 +622,7 @@ def _call_llm_followups(req: FollowupsRequest, base_url: str, model_name: str) -
     if not isinstance(parsed, list):
         return []
     cleaned = [str(item).strip().strip('"').strip("'")[:95] for item in parsed if str(item).strip()]
-    return cleaned[:3]
+    return _filter_circular_followups(cleaned, req.query, prior_qs)[:3]
 
 
 FOLLOWUP_ANAPHORA_RE = re.compile(
@@ -605,6 +783,8 @@ def get_status() -> dict[str, Any]:
         "llm_online": llm_online,
         "llm_model": s.llm_model_name,
         "hybrid_warm_online": hybrid_online,
+        "streaming_stt_available": is_streaming_stt_available(),
+        "streaming_stt_engine": STREAMING_STT_ENGINE if is_streaming_stt_available() else None,
         "corpus_count": len(corpus),
         "defaults": {
             "top_k": s.top_k,
@@ -1097,10 +1277,166 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                 payload["standalone_query"] = standalone_q
                 payload["low_confidence"] = low_conf
 
+                if not payload.get("mentioned"):
+                    allow_social = bool(low_conf or not payload.get("records"))
+                    active_model_id = get_active_model_id()
+                    prev_user_msg = None
+                    prev_assistant_msg = None
+                    if len(req.query.split()) <= 14:
+                        for turn in reversed(req.history or []):
+                            role = turn.get("role")
+                            cand = str(turn.get("content") or "").strip()
+                            if not cand:
+                                continue
+                            if role == "assistant" and prev_assistant_msg is None:
+                                prev_assistant_msg = cand[:240]
+                            elif role == "user" and prev_user_msg is None:
+                                prev_user_msg = cand
+                                break
+
+                    def _load_library_catalog() -> list[dict[str, Any]]:
+                        try:
+                            from src.authors import backfill_authors
+
+                            backfill_authors(
+                                retriever.backend,
+                                get_workspace_paths()["raw_pdfs"],
+                                client=synthesizer.client,
+                                model=active_model_id,
+                            )
+                        except Exception as bf_exc:
+                            log_event("api.authors_backfill", "warn", error=f"{type(bf_exc).__name__}: {bf_exc}")
+                        return retriever.backend.paper_catalog()
+
+                    social_kind = await asyncio.to_thread(
+                        classify_social_or_library,
+                        synthesizer.client,
+                        active_model_id,
+                        standalone_q,
+                        allow_social=allow_social,
+                        allow_library=True,
+                        prev_user_message=prev_user_msg,
+                        prev_assistant_message=prev_assistant_msg,
+                    )
+                    if social_kind == "LIBRARY":
+                        lib_catalog = await asyncio.to_thread(_load_library_catalog)
+                        lib_records: list[dict[str, Any]] = []
+                        for i, entry in enumerate(lib_catalog or []):
+                            pid = str(entry.get("paper_id") or "").strip()
+                            if not pid:
+                                continue
+                            title = str(entry.get("title") or pid).strip()
+                            lib_records.append(
+                                {
+                                    "cid": f"lib-{i + 1}",
+                                    "paper_id": pid,
+                                    "page_no": 1,
+                                    "section": "Library Catalog",
+                                    "score": 1.0,
+                                    "text": title,
+                                    "title": title,
+                                }
+                            )
+                        yield _sse(
+                            "meta",
+                            {
+                                "run_id": run_id,
+                                "store": retriever.store_name,
+                                "mode": "LIBRARY",
+                                "is_library": True,
+                                "standalone_query": req.query,
+                                "low_confidence": False,
+                                "mentioned": [],
+                                "inferred": [],
+                                "sub_queries": [],
+                                "retrieval_ms": ret_ms,
+                                "records": lib_records,
+                            },
+                        )
+                        total_lib_chars = 0
+                        async for tok in astream_library_reply(
+                            settings.llm_base_url,
+                            active_model_id,
+                            standalone_q,
+                            lib_catalog,
+                            prev_user_message=prev_user_msg,
+                        ):
+                            total_lib_chars += len(tok)
+                            yield _sse("token", {"text": tok})
+                        if lib_catalog:
+                            yield _sse("followups", {"followups": _library_followups(lib_catalog)})
+                        yield _sse(
+                            "done",
+                            {
+                                "run_id": run_id,
+                                "elapsed_ms": round((time.perf_counter() - t_q) * 1000, 1),
+                                "total_chars": total_lib_chars,
+                            },
+                        )
+                        return
+                    if social_kind == "SOCIAL":
+                        from src.social import REPLY as _SOCIAL_REPLY_SYS, _ask as _social_ask
+
+                        try:
+                            social_text = await asyncio.to_thread(
+                                _social_ask,
+                                synthesizer.client,
+                                active_model_id,
+                                _SOCIAL_REPLY_SYS,
+                                standalone_q,
+                                80,
+                                0.6,
+                            )
+                        except Exception:
+                            social_text = ""
+                        if social_text:
+                            yield _sse(
+                                "meta",
+                                {
+                                    "run_id": run_id,
+                                    "store": retriever.store_name,
+                                    "mode": "CHAT",
+                                    "standalone_query": req.query,
+                                    "low_confidence": False,
+                                    "mentioned": [],
+                                    "inferred": [],
+                                    "sub_queries": [],
+                                    "retrieval_ms": ret_ms,
+                                    "records": [],
+                                },
+                            )
+                            yield _sse("token", {"text": social_text})
+                            yield _sse(
+                                "done",
+                                {
+                                    "run_id": run_id,
+                                    "elapsed_ms": round((time.perf_counter() - t_q) * 1000, 1),
+                                    "total_chars": len(social_text),
+                                },
+                            )
+                            return
+
                 deduped_recs = _dedupe_provenance_records(payload.get("records") or [], max_items=12)
+                catalog = retriever.backend.paper_catalog()
+                if payload.get("mode") == "GLOBAL" and any(not (e.get("authors") or []) for e in catalog):
+                    try:
+                        from src.authors import backfill_authors
+
+                        updated = await asyncio.to_thread(
+                            backfill_authors,
+                            retriever.backend,
+                            get_workspace_paths()["raw_pdfs"],
+                            client=synthesizer.client,
+                            model=get_active_model_id(),
+                        )
+                        if updated:
+                            catalog = retriever.backend.paper_catalog()
+                    except Exception as bf_exc:
+                        log_event("api.authors_backfill", "warn", error=f"{type(bf_exc).__name__}: {bf_exc}")
                 prep = synthesizer.prepare_prompt_context(
                     payload,
                     max_context_chars=req.max_context_chars,
+                    paper_catalog=catalog,
                 )
                 ev_map = prep["evidence_map"]
                 meta_payload: dict[str, Any] = {
@@ -1143,6 +1479,26 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                                 "top1_logit": top1_logit,
                             },
                         )
+                        if len(deduped_recs) == 0:
+                            has_docs = bool(retriever.backend.paper_catalog())
+                            refusal = (
+                                "No grounded evidence was found in the loaded papers for this query, "
+                                "so I cannot answer it based on the current workspace."
+                                if has_docs
+                                else "No papers are currently indexed in this workspace. Add PDFs or run Sync Cache first."
+                            )
+                            yield _sse("token", {"text": refusal})
+                            yield _sse(
+                                "done",
+                                {
+                                    "run_id": run_id,
+                                    "elapsed_ms": round((time.perf_counter() - t_q) * 1000, 1),
+                                    "total_chars": len(refusal),
+                                    "citation_warnings": [],
+                                    "validated_text": refusal,
+                                },
+                            )
+                            return
                     elif low_conf and not lexical_grounded:
                         yield _sse(
                             "low_confidence",
@@ -1219,6 +1575,36 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                     citation_warnings=len(citation_warnings),
                 )
                 await asyncio.to_thread(save_report)
+                if deduped_recs and validated_answer.strip():
+                    prior_qs = _prior_user_queries(req.history, req.query, limit=4)
+                    fu_req = FollowupsRequest(
+                        query=req.query,
+                        answer=validated_answer,
+                        records=deduped_recs,
+                        history=req.history[-10:],
+                    )
+                    try:
+                        fu_items = await asyncio.to_thread(
+                            _call_llm_followups,
+                            fu_req,
+                            settings.llm_base_url,
+                            get_active_model_id(),
+                        )
+                    except Exception:
+                        fu_items = []
+                    if len(fu_items) < 2:
+                        fallback_fus = _filter_circular_followups(
+                            _deterministic_followups(deduped_recs, req.query, catalog=catalog),
+                            req.query,
+                            prior_qs,
+                        )
+                        for f in fallback_fus:
+                            if f not in fu_items:
+                                fu_items.append(f)
+                            if len(fu_items) >= 3:
+                                break
+                    if fu_items:
+                        yield _sse("followups", {"followups": fu_items[:3]})
                 done_payload: dict[str, Any] = {
                     "run_id": run_id,
                     "elapsed_ms": elapsed_ms,
@@ -1239,7 +1625,8 @@ async def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
 @app.post("/api/chat/followups")
 async def chat_followups(req: FollowupsRequest) -> dict[str, list[str]]:
     settings = get_settings()
-    fallback = _deterministic_followups(req.records, req.query)
+    cat_rows = state.retriever.backend.paper_catalog() if state.retriever is not None else []
+    fallback = _deterministic_followups(req.records, req.query, catalog=cat_rows)
     if not req.answer.strip():
         return {"followups": fallback}
     try:
@@ -1579,6 +1966,12 @@ async def ingest_stream(
                     )
                     yield _sse("log", {"line": _stamp(reload_label)})
                     ok = await asyncio.to_thread(resume_after_ingestion, 45)
+                    if not ok:
+                        for _ in range(6):
+                            await asyncio.sleep(1.0)
+                            if await asyncio.to_thread(is_server_online):
+                                ok = True
+                                break
                     state.gpu_state = GpuState.LLM_READY if ok else GpuState.ERROR
                     if ok:
                         state.last_activity = time.monotonic()
@@ -1586,8 +1979,7 @@ async def ingest_stream(
                         state.gpu_error = "LLM server did not come online after ingestion."
                     yield _sse("log", {"line": _stamp("LLM server online." if ok else "WARNING: LLM server did not come online.")})
 
-            if retriever.store_name != "local":
-                await asyncio.to_thread(_reload_retriever_store, retriever)
+            await asyncio.to_thread(_reload_retriever_store, retriever)
             total_s = round(time.perf_counter() - t_batch, 2)
             yield f"data: {json.dumps({'type': 'phase', 'phase': 'complete', 'ts_ms': round(time.time() * 1000, 1), 'meta': {'returncode': rc, 'elapsed_s': total_s}}, ensure_ascii=False)}\n\n"
             log_event(
@@ -1783,6 +2175,7 @@ async def api_switch_workspace(workspace_id: str) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         await asyncio.to_thread(_reload_retriever_store, retriever)
+        await asyncio.to_thread(_reconcile_cached_docs_into_db, retriever)
         corpus = _list_corpus_items()
     return {
         "ok": True,
@@ -2143,9 +2536,165 @@ def _reload_retriever_store(retriever: LitGraphRetriever) -> None:
         retriever.reload_store()
 
 
+def _reconcile_cached_docs_into_db(retriever: LitGraphRetriever) -> int:
+    """Index any cached docling_cache/*.json papers missing from the active workspace's corpus.db."""
+    ws_paths = get_workspace_paths()
+    raw_pdfs = ws_paths["raw_pdfs"]
+    cache_dir = ws_paths["docling_cache"]
+    if not raw_pdfs.exists() or not cache_dir.exists():
+        return 0
+
+    with state.db_reload_lock:
+        indexed_ids = {
+            str(e.get("paper_id") or "")
+            for e in (retriever.backend.paper_catalog() or [])
+            if e.get("paper_id")
+        }
+        missing_jsons: list[Path] = []
+        for pdf in sorted(raw_pdfs.glob("*.pdf")):
+            if pdf.name in indexed_ids:
+                continue
+            jp = cache_dir / f"{pdf.stem}.json"
+            if jp.exists():
+                missing_jsons.append(jp)
+
+    if not missing_jsons:
+        return 0
+
+    indexer = Neo4jIndexer(backend=retriever.backend, embedder=retriever.embedder)
+    indexer.init_schema()
+    indexer.index_files([str(p) for p in missing_jsons])
+    _reload_retriever_store(retriever)
+    log_event(
+        "api.corpus_reconcile",
+        "ok",
+        workspace=get_active_workspace(),
+        reconciled=len(missing_jsons),
+    )
+    return len(missing_jsons)
+
+
 @app.get("/api/voice/status")
 def api_voice_status() -> dict[str, Any]:
-    return voice_status()
+    out = voice_status()
+    streaming_ok = is_streaming_stt_available()
+    out["streaming_stt_available"] = streaming_ok
+    out["streaming_stt_engine"] = STREAMING_STT_ENGINE if streaming_ok else None
+    return out
+
+
+def _extract_workspace_acronyms(active_paper_id: str = "") -> list[str]:
+    if state.retriever is None:
+        return []
+    try:
+        rows = list(state.retriever.backend.paper_catalog() or [])
+    except Exception:
+        return []
+    aid = active_paper_id.strip().lower()
+    if aid:
+        rows.sort(key=lambda r: 0 if str(r.get("paper_id") or "").strip().lower() == aid else 1)
+    return extract_acronyms_from_titles(str(row.get("title") or "") for row in rows[:40])
+
+
+def _is_ws_request_allowed(ws: WebSocket) -> tuple[bool, str]:
+    host_hdr = (ws.headers.get("host") or "").strip().lower()
+    if host_hdr:
+        if host_hdr.startswith("["):
+            host_only = host_hdr.split("]", 1)[0] + "]"
+        else:
+            host_only = host_hdr.split(":", 1)[0]
+        if host_only not in _LOOPBACK_HOSTS:
+            return False, f"Forbidden host: {host_only}"
+    origin = (ws.headers.get("origin") or "").strip()
+    if origin:
+        origin_host = (urlparse(origin).hostname or "").strip().lower()
+        if origin_host and origin_host not in _LOOPBACK_HOSTS:
+            return False, f"Forbidden origin: {origin_host}"
+    return True, ""
+
+
+@app.websocket("/ws/voice/stream")
+async def ws_voice_stream(
+    ws: WebSocket,
+    active_paper_id: str = "",
+    sample_rate: int = 16000,
+) -> None:
+    allowed, reason = _is_ws_request_allowed(ws)
+    if not allowed:
+        await ws.close(code=1008, reason=reason)
+        return
+    if not (MIN_SAMPLE_RATE <= int(sample_rate) <= MAX_SAMPLE_RATE):
+        await ws.close(
+            code=1008,
+            reason=f"sample_rate must be between {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE}",
+        )
+        return
+
+    await ws.accept()
+    recognizer = await asyncio.to_thread(get_streaming_recognizer)
+    if recognizer is None:
+        await ws.send_json(
+            {
+                "type": "error",
+                "detail": get_streaming_stt_error() or "Streaming STT unavailable",
+            }
+        )
+        await ws.close()
+        return
+
+    extra_acronyms = await asyncio.to_thread(_extract_workspace_acronyms, active_paper_id)
+    session = StreamingSTTSession(
+        recognizer=recognizer,
+        extra_acronyms=extra_acronyms,
+        sample_rate=int(sample_rate),
+    )
+    await ws.send_json(
+        {"type": "ready", "engine": STREAMING_STT_ENGINE, "sample_rate": int(sample_rate)}
+    )
+
+    try:
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            raw_bytes = msg.get("bytes")
+            if raw_bytes is not None:
+                if len(raw_bytes) > MAX_WS_AUDIO_CHUNK_BYTES:
+                    await ws.send_json(
+                        {
+                            "type": "error",
+                            "detail": f"Audio chunk exceeds {MAX_WS_AUDIO_CHUNK_BYTES} bytes",
+                        }
+                    )
+                    await ws.close(code=1009, reason="Audio chunk too large")
+                    break
+                if not raw_bytes:
+                    continue
+                text, endpoint_hit = await asyncio.to_thread(session.accept_pcm16, raw_bytes)
+                if text is not None:
+                    await ws.send_json(
+                        {"type": "partial", "text": text, "endpoint": endpoint_hit}
+                    )
+                continue
+            raw_text = msg.get("text")
+            if raw_text:
+                if len(raw_text) > 4096:
+                    continue
+                try:
+                    payload = json.loads(raw_text)
+                except Exception:
+                    continue
+                if isinstance(payload, dict) and payload.get("type") == "stop":
+                    final_text = await asyncio.to_thread(session.finish)
+                    await ws.send_json({"type": "final", "text": final_text})
+                    break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        try:
+            await ws.close()
+        except Exception:
+            pass
 
 
 class VoiceWarmupRequest(BaseModel):
@@ -2155,6 +2704,17 @@ class VoiceWarmupRequest(BaseModel):
 @app.post("/api/voice/warmup")
 async def api_voice_warmup(req: VoiceWarmupRequest | None = None) -> dict[str, Any]:
     model = req.model if req else None
+    if model == "zipformer":
+        if not is_streaming_stt_available():
+            raise HTTPException(
+                status_code=503,
+                detail=get_streaming_stt_error() or "Streaming STT unavailable",
+            )
+        thread = preload_streaming_stt_async()
+        return {
+            "model": STREAMING_STT_ENGINE,
+            "status": "loading" if thread is not None else "ready",
+        }
     try:
         async with state.stt_lock:
             return await asyncio.to_thread(warmup_stt, model)
@@ -2170,6 +2730,8 @@ async def api_voice_transcribe(
     audio: UploadFile = File(...),
     model: str | None = Form(None),
     partial: bool = Form(False),
+    active_paper_id: str | None = Form(None),
+    prompt_hints: str | None = Form(None),
 ) -> dict[str, Any]:
     data = await audio.read()
     try:
@@ -2177,6 +2739,18 @@ async def api_voice_transcribe(
     except ValueError as exc:
         code = 413 if len(data) > MAX_AUDIO_BYTES else 400
         raise HTTPException(status_code=code, detail=str(exc)) from exc
+    eff_hints = prompt_hints
+    if not eff_hints:
+        try:
+            from src.voice_engine import build_stt_initial_prompt
+
+            cat = state.retriever.backend.paper_catalog() if state.retriever is not None else []
+            eff_hints = build_stt_initial_prompt(
+                catalog=cat,
+                active_paper_id=active_paper_id,
+            )
+        except Exception:
+            eff_hints = None
     cancel_event = threading.Event()
     watcher_task: asyncio.Task[None] | None = None
     try:
@@ -2194,7 +2768,14 @@ async def api_voice_transcribe(
 
             watcher_task = asyncio.create_task(_watch_disconnect())
         async with state.stt_lock:
-            result = await asyncio.to_thread(transcribe_wav_bytes, data, model, partial, cancel_event)
+            result = await asyncio.to_thread(
+                transcribe_wav_bytes,
+                data,
+                model,
+                partial,
+                cancel_event,
+                eff_hints,
+            )
         return {
             "text": result.get("text", ""),
             "model": result.get("model", ""),

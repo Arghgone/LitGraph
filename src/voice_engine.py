@@ -39,7 +39,7 @@ DEFAULT_KOKORO_VOICES = [
 ]
 
 _HALLUCINATION_RE = re.compile(
-    r"^(?:thank you\.?|thanks for watching\.?|thanks\.?|you\.?|bye\.?|\.+|\[blank_audio\]|\(blank audio\))$",
+    r"^(?:thank you|thanks for watching|thanks|you|bye|yeah|whoa+h*|uh+|um+|hmm+|huh|oh|okay|ok|\[blank_audio\]|\(blank audio\)|\.+)[.!?…\s]*$",
     re.IGNORECASE,
 )
 
@@ -114,10 +114,13 @@ def select_stt_tier(override: str | None = None) -> str:
     avail = available_ram_gb()
     if avail < 2.0 and _is_stt_cached("tiny.en"):
         return "tiny.en"
-    for candidate in ("base.en", "tiny.en", "small.en"):
+    order = ("small.en", "base.en", "tiny.en") if avail >= 3.5 else ("base.en", "tiny.en", "small.en")
+    for candidate in order:
         if _is_stt_cached(candidate):
             return candidate
-    return "tiny.en" if avail < 2.0 else "base.en"
+    if avail < 2.0:
+        return "tiny.en"
+    return "base.en"
 
 
 def _select_kokoro_files() -> tuple[Path | None, Path | None, str]:
@@ -248,11 +251,84 @@ def _decode_pcm_wav_16k(wav_bytes: bytes) -> np.ndarray:
     return audio
 
 
+BASE_STT_PROMPT = (
+    "Research papers, PDFs, corpus, authors, citations, tables, figures, arXiv, LitGraph."
+)
+_STT_ACRONYM_RE = re.compile(r"\b[A-Z][A-Z0-9-]{1,6}\b")
+_STT_SKIP_WORDS = {
+    "THE", "AND", "FOR", "WITH", "FROM", "THAT", "THIS", "INTO", "OVER", "UNDER", "USING",
+    "PDF", "PDFS", "ARXIV", "FIG", "TABLE", "PAGE", "PART", "VOL", "SECTION",
+    "the", "and", "for", "with", "from", "that", "this", "into", "over", "under", "using",
+    "based", "study", "paper", "model", "models", "analysis", "results", "data",
+}
+
+
+def build_stt_initial_prompt(
+    catalog: list[dict[str, Any]] | None = None,
+    active_paper_id: str | None = None,
+    prompt_hints: str | None = None,
+    *,
+    max_chars: int = 180,
+) -> str:
+    """Build a concise dynamic Whisper initial_prompt biased toward workspace/active-PDF acronyms."""
+    terms: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tok: str) -> None:
+        t = (tok or "").strip(" ,.;:()[]{}\"'")
+        if not t or len(t) < 2:
+            return
+        k = t.lower()
+        if k in seen or t in _STT_SKIP_WORDS or k in _STT_SKIP_WORDS:
+            return
+        seen.add(k)
+        terms.append(t)
+
+    if prompt_hints:
+        for tok in re.split(r"[,;\s]+", prompt_hints):
+            _add(tok)
+
+    rows = list(catalog or [])
+    if active_paper_id:
+        aid = active_paper_id.strip().lower()
+        rows.sort(key=lambda r: 0 if str(r.get("paper_id") or "").strip().lower() == aid else 1)
+
+    # First pass: high-signal uppercase acronyms (e.g. DFT, BFT, RAG, LLM, CRISPR, M87)
+    for row in rows[:20]:
+        title = str(row.get("title") or "")
+        for acr in _STT_ACRONYM_RE.findall(title):
+            if any(c.isalpha() for c in acr):
+                _add(acr)
+        for alias in (row.get("aliases") or [])[:4]:
+            al = str(alias or "").strip()
+            if _STT_ACRONYM_RE.fullmatch(al):
+                _add(al)
+
+    # Second pass: distinctive title words (active paper prioritized)
+    for row in rows[:10]:
+        title = str(row.get("title") or "")
+        for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{3,16}", title):
+            _add(w)
+            if len(terms) >= 18:
+                break
+
+    if not terms:
+        return BASE_STT_PROMPT
+    out = BASE_STT_PROMPT
+    for t in terms:
+        cand = f"{out} {t}" if out.endswith(".") else f"{out}, {t}"
+        if len(cand) > max_chars:
+            break
+        out = cand
+    return out
+
+
 def transcribe_wav_bytes(
     wav_bytes: bytes,
     model_override: str | None = None,
     partial: bool = False,
     cancel_event: threading.Event | None = None,
+    prompt_hints: str | None = None,
 ) -> dict[str, Any]:
     """Run 100% offline faster-whisper CPU int8 transcription on 16kHz PCM WAV."""
     global _stt_last_used
@@ -261,7 +337,7 @@ def transcribe_wav_bytes(
     validate_audio_payload(len(wav_bytes))
     audio = _decode_pcm_wav_16k(wav_bytes)
     if partial:
-        audio = slice_tail_samples(audio, sample_rate=16000, max_seconds=8.0)
+        audio = slice_tail_samples(audio, sample_rate=16000, max_seconds=15.0)
     if len(audio) < 1600:  # < 0.1s
         return {
             "text": "",
@@ -271,8 +347,19 @@ def transcribe_wav_bytes(
             "duration_s": round(len(audio) / 16000.0, 2),
         }
 
+    # Pre-normalization room-noise floor (prevents boosting quiet silence into hallucinations)
+    raw_rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float32))))
+    if raw_rms < 0.0025:
+        return {
+            "text": "",
+            "model": _stt_model_name or select_stt_tier(model_override),
+            "elapsed_ms": 0,
+            "peak": 0.0,
+            "duration_s": round(len(audio) / 16000.0, 2),
+        }
+
     # 99.5th-percentile gain normalization (ignores key-click spikes, caps fan/room hiss gain)
-    audio, peak = normalize_pcm_percentile(audio, percentile=99.5, target_peak=0.85, max_gain=12.0)
+    audio, peak = normalize_pcm_percentile(audio, percentile=99.5, target_peak=0.85, max_gain=6.0)
     if peak < 0.0004:
         return {
             "text": "",
@@ -282,9 +369,21 @@ def transcribe_wav_bytes(
             "duration_s": round(len(audio) / 16000.0, 2),
         }
 
-    # Offline Silero VAD outer-edge speech gate (never cuts mid-utterance pauses)
-    has_speech, audio = trim_speech_edges_silero(audio, sample_rate=16000, threshold=0.35, speech_pad_ms=400)
+    # Offline Silero VAD outer-edge speech gate (identical threshold for live preview and final pass)
+    vad_thresh = 0.38
+    vad_pad_ms = 400
+    has_speech, audio = trim_speech_edges_silero(audio, sample_rate=16000, threshold=vad_thresh, speech_pad_ms=vad_pad_ms)
     if not has_speech or len(audio) < 1600:
+        return {
+            "text": "",
+            "model": _stt_model_name or select_stt_tier(model_override),
+            "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+            "peak": round(peak, 5),
+            "duration_s": 0.0,
+        }
+
+    post_rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float32))))
+    if post_rms < 0.008:
         return {
             "text": "",
             "model": _stt_model_name or select_stt_tier(model_override),
@@ -305,7 +404,7 @@ def transcribe_wav_bytes(
                 "duration_s": round(len(audio) / 16000.0, 2),
             }
     else:
-        acquired = _stt_lock.acquire(timeout=8.0)
+        acquired = _stt_lock.acquire(timeout=15.0)
         if not acquired:
             raise TimeoutError("STT engine busy — please try again")
 
@@ -314,15 +413,21 @@ def transcribe_wav_bytes(
         model, tier = _ensure_stt_loaded(model_override)
         _stt_last_used = time.monotonic()
 
+        eff_prompt = (
+            build_stt_initial_prompt(prompt_hints=prompt_hints)
+            if prompt_hints
+            else BASE_STT_PROMPT
+        )
         segments, _info = model.transcribe(
             audio,
             language=_whisper_language_for_model(tier),
-            beam_size=1,
+            initial_prompt=eff_prompt,
+            beam_size=2 if partial else 3,
             best_of=1,
             vad_filter=False,
             without_timestamps=True,
             condition_on_previous_text=False,
-            no_speech_threshold=0.72,
+            no_speech_threshold=0.60,
             temperature=0.0,
         )
         parts: list[str] = []
@@ -332,7 +437,7 @@ def transcribe_wav_bytes(
             if keep_segment(seg):
                 parts.append(seg.text.strip())
         text = re.sub(r"\s+", " ", " ".join(parts)).strip()
-        if len(audio) < 16000 * 1.4 and _HALLUCINATION_RE.match(text):
+        if _HALLUCINATION_RE.match(text) and (partial or len(audio) < 16000 * 1.4):
             text = ""
         _stt_last_used = time.monotonic()
     finally:

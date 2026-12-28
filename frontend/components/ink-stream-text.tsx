@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck, Info } from "lucide-react";
 import type { AbstainEvent, LowConfidenceEvent } from "@/lib/api";
 
@@ -75,13 +75,15 @@ export function normalizeMarkdownForDisplay(raw: string): string {
 export interface CitationPillProps {
   paperId: string;
   page: number;
+  label?: string;
   active?: boolean;
   onClick?: (paperId: string, page: number, rect: DOMRect) => void;
 }
 
-export function CitationPill({ paperId, page, active = false, onClick }: CitationPillProps) {
+export function CitationPill({ paperId, page, label, active = false, onClick }: CitationPillProps) {
   const cleanId = cleanPaperFilename(paperId);
-  const shortName = cleanId.replace(/\.pdf$/i, "");
+  const shortName = (label && label.trim() ? label.trim() : cleanId.replace(/\.pdf$/i, "")).trim();
+  const displayName = shortName.length > 26 ? `${shortName.slice(0, 24)}…` : shortName;
   return (
     <button
       type="button"
@@ -97,7 +99,7 @@ export function CitationPill({ paperId, page, active = false, onClick }: Citatio
       title={`Jump to ${cleanId}, Page ${page}`}
     >
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#949cfe]" />
-      <span className="max-w-[165px] truncate">{shortName}</span>
+      <span className="max-w-[180px] truncate">{displayName}</span>
       <span className="text-[var(--text-secondary)]">p.{page}</span>
     </button>
   );
@@ -106,6 +108,143 @@ export function CitationPill({ paperId, page, active = false, onClick }: Citatio
 interface StreamingInkProseProps {
   text: string;
   onCitationClick?: (paperId: string, page: number, rect: DOMRect) => void;
+}
+
+function _prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Snap a character index forward so we never split mid-word or mid-bracketed citation.
+ */
+function _snapToWordBoundary(text: string, idx: number): number {
+  const len = text.length;
+  if (idx >= len) return len;
+  if (idx <= 0) return 0;
+
+  // If inside a bracketed citation [ ... ], advance past the closing ']'
+  const openBracket = text.lastIndexOf("[", idx - 1);
+  if (openBracket !== -1) {
+    const closeBefore = text.lastIndexOf("]", idx - 1);
+    if (closeBefore < openBracket) {
+      const nextClose = text.indexOf("]", idx);
+      if (nextClose !== -1 && nextClose - openBracket <= 120) {
+        return nextClose + 1;
+      }
+    }
+  }
+
+  let cur = idx;
+  while (cur < len && !/\s/.test(text[cur])) cur++;
+  while (cur < len && /\s/.test(text[cur])) cur++;
+  return cur;
+}
+
+/**
+ * Smoothly paces newly arriving assistant text (both streamed tokens and
+ * single-chunk replies like LIBRARY/SOCIAL) so words unfade fluidly instead of
+ * dumping onto the screen in one frame.
+ */
+export function usePacedReveal(
+  targetText: string,
+  isStreaming: boolean,
+  enabled: boolean,
+  haltSignal = 0
+): { visibleText: string; isRevealing: boolean; revealComplete: boolean } {
+  const reduced = useMemo(() => _prefersReducedMotion(), []);
+  const active = enabled && !reduced;
+
+  const [shownLen, setShownLen] = useState<number>(() => (active ? 0 : targetText.length));
+  const shownLenRef = useRef<number>(shownLen);
+  const targetRef = useRef<string>(targetText);
+  const streamingRef = useRef<boolean>(isStreaming);
+  const lastHaltRef = useRef<number>(haltSignal);
+
+  targetRef.current = targetText;
+  streamingRef.current = isStreaming;
+
+  useEffect(() => {
+    if (!active) {
+      shownLenRef.current = targetText.length;
+      setShownLen(targetText.length);
+      return;
+    }
+
+    // Stop / Cancel immediately settles any queued buffer.
+    if (haltSignal !== lastHaltRef.current) {
+      lastHaltRef.current = haltSignal;
+      shownLenRef.current = targetText.length;
+      setShownLen(targetText.length);
+      return;
+    }
+
+    // If text shrank (reset), clamp cleanly.
+    if (targetText.length < shownLenRef.current) {
+      shownLenRef.current = targetText.length;
+      setShownLen(targetText.length);
+      return;
+    }
+
+    if (shownLenRef.current >= targetText.length) {
+      return;
+    }
+
+    let raf = 0;
+    let lastTs = performance.now();
+    let carry = 0;
+
+    const step = (now: number) => {
+      const dt = Math.min(64, Math.max(0, now - lastTs)) / 1000;
+      lastTs = now;
+
+      const tgt = targetRef.current;
+      const cur = shownLenRef.current;
+      const remaining = tgt.length - cur;
+      if (remaining <= 0) return;
+
+      // Adaptive proportional queue targeting ~180-220ms smoothing lag behind incoming tokens.
+      // Same smooth curve continues after `done` so single-chunk replies glide in ~0.5-1.0s
+      // and live streams never crawl or dump abruptly.
+      const lagSec = streamingRef.current ? 0.18 : 0.24;
+      const floorRate = streamingRef.current ? 115 : 155;
+      const charsPerSec = Math.max(floorRate, Math.min(1100, remaining / lagSec));
+
+      carry += charsPerSec * dt;
+      if (carry >= 1) {
+        const rawNext = Math.min(tgt.length, cur + Math.floor(carry));
+        const snapped = _snapToWordBoundary(tgt, rawNext);
+        carry = Math.max(0, carry - (snapped - cur));
+        if (snapped > cur) {
+          shownLenRef.current = snapped;
+          setShownLen(snapped);
+        }
+      }
+
+      if (shownLenRef.current < tgt.length) {
+        raf = requestAnimationFrame(step);
+      }
+    };
+
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [targetText, isStreaming, active, haltSignal]);
+
+  if (!active) {
+    return {
+      visibleText: targetText,
+      isRevealing: isStreaming,
+      revealComplete: !isStreaming,
+    };
+  }
+
+  const clamped = Math.min(shownLen, targetText.length);
+  const doneRevealing = !isStreaming && clamped >= targetText.length;
+  return {
+    visibleText: targetText.slice(0, clamped),
+    isRevealing: !doneRevealing,
+    revealComplete: doneRevealing,
+  };
 }
 
 export function StreamingInkProse({ text, onCitationClick }: StreamingInkProseProps) {
@@ -162,7 +301,6 @@ export function StreamingInkProse({ text, onCitationClick }: StreamingInkProsePr
           </span>
         );
       })}
-      <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-gradient-to-t from-[#4949fe] via-[#949cfe] to-[#cedffc] animate-pulse align-baseline" />
     </div>
   );
 }

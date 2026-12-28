@@ -22,6 +22,8 @@ export interface StatusResponse {
   llm_online: boolean;
   llm_model: string;
   hybrid_warm_online: boolean;
+  streaming_stt_available?: boolean;
+  streaming_stt_engine?: string | null;
   corpus_count: number;
   defaults: StatusDefaults;
 }
@@ -564,6 +566,7 @@ export async function streamChat(
     onStatus?: (msg: string) => void;
     onMeta?: (meta: ChatMetaEvent) => void;
     onToken?: (text: string) => void;
+    onFollowups?: (followups: string[]) => void;
     onDone?: (done: ChatDoneEvent) => void;
     onError?: (err: string) => void;
     onTelemetry?: (ev: ChatTelemetryEvent) => void;
@@ -585,7 +588,12 @@ export async function streamChat(
     if (event === "status" && handlers.onStatus) handlers.onStatus(String(obj.message ?? ""));
     else if (event === "meta" && handlers.onMeta) handlers.onMeta(data as ChatMetaEvent);
     else if (event === "token" && handlers.onToken) handlers.onToken(String(obj.text ?? ""));
-    else if (event === "done" && handlers.onDone) handlers.onDone(data as ChatDoneEvent);
+    else if (event === "followups" && handlers.onFollowups) {
+      const list = Array.isArray(obj.followups)
+        ? obj.followups.map((x) => String(x)).filter(Boolean)
+        : [];
+      handlers.onFollowups(list);
+    } else if (event === "done" && handlers.onDone) handlers.onDone(data as ChatDoneEvent);
     else if (event === "error" && handlers.onError) handlers.onError(String(obj.message ?? "Unknown error"));
     else if (
       handlers.onTelemetry &&
@@ -679,6 +687,8 @@ export interface VoiceStatus {
   tts_ready: boolean;
   tts_tier: string;
   tts_loaded: string | null;
+  streaming_stt_available?: boolean;
+  streaming_stt_engine?: string | null;
   voices: VoiceOption[];
 }
 
@@ -771,7 +781,7 @@ export async function transcribeAudioOffline(
   wav: Blob,
   optsOrModel?:
     | string
-    | { model?: string; partial?: boolean; signal?: AbortSignal }
+    | { model?: string; partial?: boolean; signal?: AbortSignal; activePaperId?: string; promptHints?: string }
 ): Promise<{
   text: string;
   model: string;
@@ -790,6 +800,12 @@ export async function transcribeAudioOffline(
     fd.append("model", opts.model);
   }
   fd.append("partial", opts.partial ? "true" : "false");
+  if (opts.activePaperId) {
+    fd.append("active_paper_id", opts.activePaperId);
+  }
+  if (opts.promptHints) {
+    fd.append("prompt_hints", opts.promptHints);
+  }
 
   const timeoutMs = opts.partial ? 4500 : 8000;
   const ctrl = new AbortController();
