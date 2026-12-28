@@ -21,7 +21,7 @@ from src.workspaces import get_workspace_paths
 
 EMBED_DIM = 384
 SCHEMA_VERSION = "1"
-CHUNKER_VERSION = "pc-3"  # Word-coordinate booktabs table reconstruction + Child->Parent
+CHUNKER_VERSION = "pc-4"  # Valid headings, deduped headings, table caption + full_table_md hydration
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "can", "did", "do",
@@ -35,7 +35,7 @@ UNICODE_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
 _CORPUS_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta VALUES ('schema_version', '1');
-INSERT OR IGNORE INTO meta VALUES ('chunker_version', 'pc-3');
+INSERT OR IGNORE INTO meta VALUES ('chunker_version', 'pc-4');
 INSERT OR IGNORE INTO meta VALUES ('embed_model', '');
 INSERT OR IGNORE INTO meta VALUES ('corpus_revision', '0');
 
@@ -820,8 +820,8 @@ class SQLiteBackend:
                 try:
                     tbl_rows = conn.execute(
                         f"""
-                        SELECT u.id, u.doc_id, u.page_no, u.section, u.text, d.filename, d.title,
-                               dt.bbox_json
+                        SELECT u.id, u.doc_id, u.table_id, u.page_no, u.section, u.text, d.filename, d.title,
+                               dt.bbox_json, dt.caption AS table_caption, dt.markdown AS full_table_md
                         FROM units_fts f
                         JOIN units u ON u.id = f.rowid
                         JOIN documents d ON d.id = u.doc_id
@@ -877,11 +877,18 @@ class SQLiteBackend:
                 if uid in synth_table_units:
                     sr = synth_table_units[uid]
                     bbox = json.loads(sr["bbox_json"]) if sr.get("bbox_json") else []
+                    cap = str(sr.get("table_caption") or "").strip()
+                    md_body = str(sr.get("text") or "")
+                    full_md = str(sr.get("full_table_md") or "").strip()
+                    t_id_val = f"{sr['filename']}:t{sr['table_id']}" if sr.get("table_id") is not None else ""
+                    tbl_text = f"{cap}\n{md_body}".strip() if cap and cap not in md_body else md_body
                     results.append(
                         {
                             "cid": f"table::{sr['filename']}_u{uid}",
+                            "unit_id": uid,
                             "chunk_index": None,
-                            "text": f"[Table in section '{sr.get('section') or 'General'}']",
+                            "text": tbl_text or f"[Table in section '{sr.get('section') or 'General'}']",
+                            "parent_text": full_md,
                             "prev_text": "",
                             "next_text": "",
                             "page_no": int(sr["page_no"]),
@@ -890,7 +897,10 @@ class SQLiteBackend:
                             "section": str(sr.get("section") or ""),
                             "paper_id": str(sr["filename"]),
                             "paper_title": str(sr["title"] or sr["filename"]),
-                            "table_markdown": "\n\n".join(tables_list[:2]) if tables_list else None,
+                            "table_id": t_id_val,
+                            "full_table_md": full_md,
+                            "is_row_group": True,
+                            "table_markdown": "\n\n".join(tables_list[:2]) if tables_list else (md_body or None),
                             "figure_captions": [],
                             "signals": sorted(sigs),
                             "score": round(float(fused_scores[uid]), 6),
@@ -901,7 +911,7 @@ class SQLiteBackend:
                 u_row = conn.execute(
                     """
                     SELECT u.id, u.doc_id, u.parent_id, u.table_id, u.kind, u.ordinal, u.page_no, u.section, u.text,
-                           d.filename, d.title, dt.caption AS table_caption
+                           d.filename, d.title, dt.caption AS table_caption, dt.markdown AS full_table_md
                     FROM units u
                     JOIN documents d ON d.id = u.doc_id
                     LEFT JOIN doc_tables dt ON dt.id = u.table_id
@@ -921,6 +931,8 @@ class SQLiteBackend:
                     union_box = bboxes[0] if bboxes else []
                     cap = str(u_row["table_caption"] or "").strip()
                     md_body = str(u_row["text"] or "")
+                    full_md = str(u_row["full_table_md"] or "").strip()
+                    t_id_val = f"{u_row['filename']}:t{u_row['table_id']}" if u_row["table_id"] is not None else ""
                     sigs.add("table")
                     results.append(
                         {
@@ -928,7 +940,7 @@ class SQLiteBackend:
                             "unit_id": uid,
                             "chunk_index": None,
                             "text": f"{cap}\n{md_body}".strip() if cap and cap not in md_body else md_body,
-                            "parent_text": "",
+                            "parent_text": full_md,
                             "prev_text": "",
                             "next_text": "",
                             "page_no": int(u_row["page_no"]),
@@ -937,6 +949,9 @@ class SQLiteBackend:
                             "section": str(u_row["section"] or ""),
                             "paper_id": str(u_row["filename"]),
                             "paper_title": str(u_row["title"] or u_row["filename"]),
+                            "table_id": t_id_val,
+                            "full_table_md": full_md,
+                            "is_row_group": True,
                             "table_markdown": md_body,
                             "figure_captions": [],
                             "signals": sorted(sigs),

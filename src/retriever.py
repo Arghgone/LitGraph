@@ -456,6 +456,11 @@ class LitGraphRetriever:
                     existing.setdefault("_clause_idxs", set()).add(clause_idx)
                     if rec.get("table_markdown") and not existing.get("table_markdown"):
                         existing["table_markdown"] = rec["table_markdown"]
+                    for t_key in ("full_table_md", "table_id", "is_row_group"):
+                        if rec.get(t_key) and not existing.get(t_key):
+                            existing[t_key] = rec[t_key]
+                    if rec.get("is_row_group") and rec.get("parent_text") and not existing.get("parent_text"):
+                        existing["parent_text"] = rec["parent_text"]
 
         # 1. Soft mention boost (never hard-exclude the rest of the corpus on auto-detected mentions)
         full_unscoped = self.backend.retrieve_local(
@@ -564,6 +569,11 @@ class LitGraphRetriever:
                     existing["signals"] = sorted(set(existing.get("signals") or []) | set(rec.get("signals") or []))
                     if rec.get("table_markdown") and not existing.get("table_markdown"):
                         existing["table_markdown"] = rec["table_markdown"]
+                    for t_key in ("full_table_md", "table_id", "is_row_group"):
+                        if rec.get(t_key) and not existing.get(t_key):
+                            existing[t_key] = rec[t_key]
+                    if rec.get("is_row_group") and rec.get("parent_text") and not existing.get("parent_text"):
+                        existing["parent_text"] = rec["parent_text"]
 
         ranked = sorted(merged.values(), key=lambda r: float(r.get("score") or 0.0), reverse=True)
         return ranked[: max(cand_k, len(sub_queries) * 8)]

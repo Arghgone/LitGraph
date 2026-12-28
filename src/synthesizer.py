@@ -517,6 +517,30 @@ class LitGraphSynthesizer:
         }
         seen_tables: dict[str, str] = {}
         seen_parents: set[str] = set()
+        emitted_tables_by_page: dict[tuple[str, int], list[tuple[set[str], set[str]]]] = {}
+
+        def _table_data_row_count(md_str: str) -> int:
+            pipe_lines = [ln.strip() for ln in (md_str or "").splitlines() if ln.strip().startswith("|")]
+            if not pipe_lines:
+                return 0
+            sep_found = any(
+                re.match(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$", ln)
+                for ln in pipe_lines[1:3]
+            )
+            return max(0, len(pipe_lines) - (2 if sep_found else 1))
+
+        def _table_dedup_key(pid: str, pno: int, r: dict, raw_tbl: str) -> str:
+            t_id = str(r.get("table_id") or "").strip()
+            if t_id:
+                return f"{pid}::tid::{t_id}"
+            hdr = next((ln.strip() for ln in raw_tbl.splitlines() if "|" in ln), raw_tbl[:120])
+            hdr_norm = re.sub(r"\s+", " ", hdr.lower()).strip()
+            return f"{pid}::p{pno}::hdr::{hdr_norm}"
+
+        def _record_emitted_table(pid: str, pno: int, md_str: str) -> None:
+            nums = set(re.findall(r"\d+(?:\.\d+)?", md_str or ""))
+            words = set(re.findall(r"[a-z]{3,}", (md_str or "").lower()))
+            emitted_tables_by_page.setdefault((pid, pno), []).append((nums, words))
 
         def _bounded_parent_window(rec: dict, *, max_chars: int = 1600) -> str:
             pt = (rec.get("parent_text") or "").strip()
@@ -555,15 +579,31 @@ class LitGraphSynthesizer:
             if has_table:
                 raw_text = (r.get("text") or "").strip()
                 raw_tbl = r["table_markdown"].strip()
-                norm_key = re.sub(r"\s+", " ", raw_tbl)
-                if raw_text and "| ---" not in raw_text and raw_text != raw_tbl:
-                    parts.append(raw_text)
-                if norm_key in seen_tables:
-                    parts.append(f"[Table on Page {pno} already included in {seen_tables[norm_key]}]")
+                tbl_key = _table_dedup_key(pid, pno, r, raw_tbl)
+                if tbl_key in seen_tables:
+                    return ""
+                full_md = str(r.get("full_table_md") or "").strip()
+                is_rg = bool(r.get("is_row_group"))
+                full_fits = bool(full_md) and len(full_md) <= 2400 and _table_data_row_count(full_md) <= 24
+                if is_rg and full_fits:
+                    cap_txt = str(r.get("caption") or "").strip()
+                    if not cap_txt and raw_text and "| ---" not in raw_text and raw_text.splitlines():
+                        cand_cap = raw_text.splitlines()[0].strip()
+                        if cand_cap and "|" not in cand_cap and cand_cap not in full_md:
+                            cap_txt = cand_cap
+                    tbl_to_emit = f"{cap_txt}\n{full_md}".strip() if cap_txt and cap_txt not in full_md else full_md
+                    seen_tables[tbl_key] = eid
+                    _record_emitted_table(pid, pno, tbl_to_emit)
+                    parts.append(f"[Table | Source: {pid}, Page {pno}]:\n{tbl_to_emit}")
                 else:
-                    seen_tables[norm_key] = eid
+                    if raw_text and "| ---" not in raw_text and raw_text != raw_tbl:
+                        parts.append(raw_text)
+                    # Only suppress subsequent shards when the full table was actually emitted (not a partial row_group).
+                    if not is_rg:
+                        seen_tables[tbl_key] = eid
                     local_tbl_cap = min(table_cap, max(1600, int(max_unit_chars * 0.80))) if max_unit_chars else table_cap
                     tbl = format_tables_for_llm(raw_tbl, table_cap=max(800, local_tbl_cap), query=query)
+                    _record_emitted_table(pid, pno, tbl)
                     parts.append(f"[Table | Source: {pid}, Page {pno}]:\n{tbl}")
             else:
                 parent_id = r.get("parent_id")
@@ -578,6 +618,16 @@ class LitGraphSynthesizer:
                 else:
                     seen_parents.add(parent_key)
                     chunk_body = _build_chunk_body(r, pad_chars=140)
+                page_tables = emitted_tables_by_page.get((pid, pno)) or []
+                if page_tables and chunk_body:
+                    c_nums = set(re.findall(r"\d+(?:\.\d+)?", chunk_body))
+                    c_words = set(re.findall(r"[a-z]{3,}", chunk_body.lower()))
+                    if len(c_nums) >= 3 and c_words:
+                        if any(
+                            c_nums.issubset(t_nums) and (len(c_words & t_words) / len(c_words)) >= 0.70
+                            for t_nums, t_words in page_tables
+                        ):
+                            return ""
                 parts.append(chunk_body)
             if r.get("figure_captions"):
                 caps = "; ".join(r["figure_captions"][:2])
@@ -642,6 +692,9 @@ class LitGraphSynthesizer:
                         eid = f"E{eid_counter + 1}"
                         cap_for_unit = per_paper_floor if _round == 0 else max(1600, budget - used)
                         blk = _render_unit(eid, rec, max_unit_chars=cap_for_unit)
+                        if not blk:
+                            selected_idxs.add(orig_i)
+                            continue
                         if used + len(blk) <= budget or not blocks:
                             _next_eid()
                             blocks.append(blk)
@@ -671,6 +724,9 @@ class LitGraphSynthesizer:
                     continue
                 eid = f"E{eid_counter + 1}"
                 blk = _render_unit(eid, rec, max_unit_chars=rem)
+                if not blk:
+                    selected_idxs.add(orig_i)
+                    continue
                 if used + len(blk) <= budget or not blocks:
                     _next_eid()
                     blocks.append(blk)
@@ -689,6 +745,8 @@ class LitGraphSynthesizer:
                     continue
                 eid = f"E{eid_counter + 1}"
                 block = _render_unit(eid, r)
+                if not block:
+                    continue
                 if used + len(block) > budget and blocks:
                     remaining = budget - used
                     if remaining > 450:
