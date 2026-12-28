@@ -37,3 +37,9 @@ bench_rounds_v3.py
 models/fastembed_cache/
 heldout_pdfs/
 eval/.cache_*/
+
+# Eval corpora, generated reports & local review artifacts
+*.pdf
+eval/report_*.json
+eval/dashboard.html
+_review_bundle/
