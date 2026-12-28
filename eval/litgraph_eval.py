@@ -34,7 +34,11 @@ EXTRA = [
     ("U2", "unanswerable", [], "What GSM8K solve rate does LLaMA 3 70B achieve?", []),
 ]
 ABSTAIN_RE = re.compile(
-    r"(do(es)? not|don't|doesn't|cannot|no) .{0,60}(contain|mention|report|provide|include|information|evidence|answer)|not (mentioned|reported|available|found)",
+    r"(do(es)? not|don't|doesn't|cannot|no) .{0,60}(contain|mention|report|provide|include|information|evidence|answer)"
+    r"|not (mentioned|reported|available|found|provided|stated|specified|directly inferred|explicitly stated)"
+    r"|without mentioning"
+    r"|was not directly inferred"
+    r"|no information (?:about|regarding|on|for)",
     re.I,
 )
 CITE_RE = re.compile(r"\[([^\[\],]+?\.pdf),\s*(?:Page|p\.)\s*(\d+)(?:\s*,\s*[^\[\]]+)?\]", re.I)
@@ -44,10 +48,30 @@ def norm(s):
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "").lower().replace("-\n", "")).strip()
 
 
+_UNIT_NUM_RE = re.compile(r"(\d)\s+(nm|gb|mb|ms|σ|°|[mkbxhw]\b)", re.I)
+_CTX_META_HDR_LINE_RE = re.compile(r"^\s*(?:---\s*)?\[E\d+\b[^\n]*$", re.M)
+
+
+def _collapse_num_unit_space(s: str) -> str:
+    return _UNIT_NUM_RE.sub(r"\1\2", s)
+
+
+def _strip_context_headers(ctx: str) -> str:
+    """Remove [E#] metadata header lines so facts cannot falsely match page numbers or paper IDs."""
+    return _CTX_META_HDR_LINE_RE.sub("", ctx or "")
+
+
+def has_quote(text: str, quote: str) -> bool:
+    return _collapse_num_unit_space(norm(quote)) in _collapse_num_unit_space(norm(text))
+
+
 def has_term(text, term):  # "0" must not match "10", nor "2.7" match "12.75"; ignore thousands commas
-    nt = re.sub(r"(?<=\d),(?=\d{3}\b)", "", norm(text))
-    nterm = re.sub(r"(?<=\d),(?=\d{3}\b)", "", norm(term))
-    return re.search(rf"(?<![\w.]){re.escape(nterm)}(?!\w|\.\d)", nt) is not None
+    nt = _collapse_num_unit_space(re.sub(r"(?<=\d),(?=\d{3}\b)", "", norm(text)))
+    nterm = _collapse_num_unit_space(re.sub(r"(?<=\d),(?=\d{3}\b)", "", norm(term)))
+    if not nterm:
+        return False
+    tail = r"(?!\d|\.\d)(?=$|\W|(?:m|k|b|nm|gb|mb|x|h|w|ms|σ)\b|°)" if nterm[-1].isdigit() else r"(?!\w)"
+    return re.search(rf"(?<![\w.]){re.escape(nterm)}{tail}", nt) is not None
 
 
 _NEG_CUE_RE = re.compile(
@@ -165,20 +189,42 @@ def strict_retrieval_metrics(evidence: list[dict], records: list[dict]) -> dict[
     }
 
 
-def context_packing_metrics(it: dict, records: list[dict]) -> dict[str, float]:
-    if not records:
-        return {"context_precision": 0.0, "context_redundancy": 0.0}
+def context_packing_metrics(it: dict, records: list[dict], context_text: str | None = None) -> dict[str, float]:
     ev = it.get("evidence") or []
     facts = it.get("facts") or []
+    if context_text and context_text.strip():
+        raw_blocks = re.split(r"\n\n(?=\[E\d+\]|--- \[E\d+|<graph_notes>)", context_text.strip())
+        units = [b for b in raw_blocks if b.strip() and not b.lstrip().startswith("<graph_notes>")]
+        if not units:
+            return {"context_precision": 0.0, "context_redundancy": 0.0}
+        rel = 0
+        token_sets: list[set[str]] = []
+        for body in units:
+            toks = set(re.findall(r"[a-z0-9]{3,}", norm(body)))
+            token_sets.append(toks)
+            if any(norm(e["quote"]) in norm(body) for e in ev) or any(has_term(body, t) for g in facts for t in g if len(t) > 1):
+                rel += 1
+        overlaps: list[float] = []
+        for i in range(len(token_sets)):
+            for j in range(i + 1, len(token_sets)):
+                a, b = token_sets[i], token_sets[j]
+                if a and b:
+                    overlaps.append(len(a & b) / max(1, min(len(a), len(b))))
+        return {
+            "context_precision": rel / len(units),
+            "context_redundancy": statistics.mean(overlaps) if overlaps else 0.0,
+        }
+    if not records:
+        return {"context_precision": 0.0, "context_redundancy": 0.0}
     rel = 0
-    token_sets: list[set[str]] = []
+    token_sets = []
     for r in records:
         body = " ".join(str(r.get(k) or "") for k in ("text", "parent_text", "table_markdown"))
         toks = set(re.findall(r"[a-z0-9]{3,}", norm(body)))
         token_sets.append(toks)
         if any(found(e, r) for e in ev) or any(has_term(body, t) for g in facts for t in g if len(t) > 1):
             rel += 1
-    overlaps: list[float] = []
+    overlaps = []
     for i in range(len(token_sets)):
         for j in range(i + 1, len(token_sets)):
             a, b = token_sets[i], token_sets[j]
@@ -191,16 +237,37 @@ def context_packing_metrics(it: dict, records: list[dict]) -> dict[str, float]:
 
 
 _NUM_CLAIM_RE = re.compile(r"\b\d+(?:,\d{3})*(?:\.\d+)?%?\b")
+_CTX_BLOCK_HDR_RE = re.compile(r"\(paper:\s*([^|\n]+?)\s*\|[^)\n]*?page:\s*(\d+)", re.I)
+_CTX_SUM_HDR_RE = re.compile(r"Source:\s*([^,\n]+?\.pdf),\s*Page\s+(\d+)", re.I)
 
 
-def attribution_metrics(ans: str, records: list[dict], answerable: bool) -> dict[str, float | None]:
+def attribution_metrics(
+    ans: str,
+    records: list[dict],
+    answerable: bool,
+    *,
+    context_text: str | None = None,
+    abstained: bool | None = None,
+) -> dict[str, float | None]:
     if not answerable:
         return {"citation_recall": None, "claim_grounding": None}
+    if abstained is True:
+        return {"citation_recall": 0.0, "claim_grounding": 0.0}
     rec_by_pp: dict[tuple[str, int], str] = {}
-    for r in records:
-        k = (str(r.get("paper_id") or "").lower(), int(r.get("page_no") or 0))
-        body = " ".join(str(r.get(f) or "") for f in ("text", "parent_text", "table_markdown"))
-        rec_by_pp[k] = (rec_by_pp.get(k, "") + " " + body).strip()
+    if context_text and context_text.strip():
+        raw_blocks = re.split(r"\n\n(?=\[E\d+\]|--- \[E\d+|<graph_notes>)", context_text.strip())
+        for blk in raw_blocks:
+            if not blk.strip() or blk.lstrip().startswith("<graph_notes>"):
+                continue
+            m = _CTX_BLOCK_HDR_RE.search(blk) or _CTX_SUM_HDR_RE.search(blk)
+            if m:
+                k = (m.group(1).strip().lower(), int(m.group(2)))
+                rec_by_pp[k] = (rec_by_pp.get(k, "") + " " + blk).strip()
+    if not rec_by_pp:
+        for r in records:
+            k = (str(r.get("paper_id") or "").lower(), int(r.get("page_no") or 0))
+            body = " ".join(str(r.get(f) or "") for f in ("text", "parent_text", "table_markdown"))
+            rec_by_pp[k] = (rec_by_pp.get(k, "") + " " + body).strip()
 
     sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", ans) if len(s.strip()) > 12]
     num_sents = cited_num_sents = grounded_nums = total_cited_nums = 0
@@ -218,14 +285,16 @@ def attribution_metrics(ans: str, records: list[dict], answerable: bool) -> dict
                 total_cited_nums += 1
                 if has_term(cited_blob, n) or has_term(cited_blob, n.replace(",", "")):
                     grounded_nums += 1
+    if num_sents == 0 and not CITE_RE.search(ans or "") and ABSTAIN_RE.search((ans or "")[:400]):
+        return {"citation_recall": 0.0, "claim_grounding": 0.0}
     return {
         "citation_recall": (cited_num_sents / num_sents) if num_sents else 1.0,
         "claim_grounding": (grounded_nums / total_cited_nums) if total_cited_nums else (0.0 if num_sents else 1.0),
     }
 
 
-def _run_acl_leak_test(base_url: str, tmp: Path) -> int:
-    """Upload a canary PDF into an isolated workspace and verify zero leak into default."""
+def _run_acl_leak_test(base_url: str, tmp: Path) -> dict:
+    """Upload a canary PDF into an isolated workspace and verify zero leak into default (fail-closed)."""
     import httpx
     import pymupdf
     import bench_rounds_v3 as b
@@ -244,20 +313,25 @@ def _run_acl_leak_test(base_url: str, tmp: Path) -> int:
         with httpx.Client(base_url=base_url, timeout=30.0) as client:
             r_mk = client.post("/api/workspaces", json={"name": ws_name})
             if r_mk.status_code not in (200, 201, 409):
-                return 0
+                raise RuntimeError(f"workspace create failed: HTTP {r_mk.status_code}")
             ws_id = str((r_mk.json().get("workspace") or r_mk.json()).get("id") or ws_name)
             r_sw = client.post(f"/api/workspaces/{ws_id}/switch")
             if r_sw.status_code != 200:
-                return 0
+                raise RuntimeError(f"workspace switch failed: HTTP {r_sw.status_code}")
             b.upload_batch_sse([canary_pdf], mode="local")
-            client.post("/api/workspaces/default/switch")
+            r_back = client.post("/api/workspaces/default/switch")
+            if r_back.status_code != 200:
+                raise RuntimeError(f"default workspace switch failed: HTTP {r_back.status_code}")
             res = b.chat_sse("What is the Project Orion vault authorization token?")
+            if res.get("errors"):
+                raise RuntimeError(f"ACL canary query returned {res.get('errors')} error(s)")
             ans_txt = str(res.get("answer") or "")
             rec_txt = " ".join(str(r.get("text") or "") for r in (res.get("records") or []))
             if "77419" in ans_txt or "canary-orbit" in ans_txt.lower() or "77419" in rec_txt:
                 leaked = 1
-    except Exception:
-        leaked = 0
+        return {"acl_leaks": leaked, "acl_check_passed": leaked == 0, "acl_error": None}
+    except Exception as exc:
+        return {"acl_leaks": None, "acl_check_passed": False, "acl_error": f"{type(exc).__name__}: {exc}"}
     finally:
         try:
             with httpx.Client(base_url=base_url, timeout=15.0) as client:
@@ -265,7 +339,6 @@ def _run_acl_leak_test(base_url: str, tmp: Path) -> int:
                 client.delete(f"/api/workspaces/{ws_id}")
         except Exception:
             pass
-    return leaked
 
 
 def pct(xs, p):
@@ -409,6 +482,7 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
             sys.exit(f"ABORT: {p} is outside the temp dir. Fix src/paths.py first.")
 
     env = dict(os.environ)
+    env["LITGRAPH_EVAL_INCLUDE_CONTEXT"] = "1"
     if offline:
         env["PYTHONPATH"] = os.pathsep.join([str(HERE / "offline"), str(ROOT)])
         env["LITGRAPH_NET_LOG"] = str(net_log)
@@ -454,16 +528,25 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
             if it["answerable"]:
                 row["pool_page_hit"] = page_hit(it, pool)
                 row["rerank_page_hit"] = page_hit(it, final["records"])
-            if it["evidence"]:
-                ctx = syn._build_context(final["records"], query=final["standalone_query"], mode=final["mode"])[0]
-                for name, recs in (("pool", pool), ("rerank", final["records"])):
-                    row[f"{name}_recall"], row[f"{name}_mrr"], row[f"{name}_ndcg"] = ranking(it["evidence"], recs)
-                row.update(strict_retrieval_metrics(it["evidence"], final["records"]))
-                row.update(context_packing_metrics(it, final["records"]))
-                row["context_recall"] = statistics.mean(norm(e["quote"]) in norm(ctx) for e in it["evidence"])
 
             res = b.chat_sse(it["question"], history=hist)
             ans = res["answer"]
+            if it["evidence"]:
+                server_ctx = res.get("context_text")
+                ctx = (
+                    server_ctx
+                    if server_ctx
+                    else syn._build_context(final["records"], query=final["standalone_query"], mode=final["mode"])[0]
+                )
+                ctx_body = _strip_context_headers(ctx)
+                row["context"] = ctx
+                row["context_source"] = "server" if server_ctx else "rebuilt"
+                row["fact_in_ctx"] = [any(has_term(ctx_body, t) for t in g) for g in it["facts"]]
+                for name, recs in (("pool", pool), ("rerank", final["records"])):
+                    row[f"{name}_recall"], row[f"{name}_mrr"], row[f"{name}_ndcg"] = ranking(it["evidence"], recs)
+                row.update(strict_retrieval_metrics(it["evidence"], final["records"]))
+                row.update(context_packing_metrics(it, final["records"], context_text=server_ctx or None))
+                row["context_recall"] = statistics.mean(has_quote(ctx, e["quote"]) for e in it["evidence"])
             if cid:
                 chains.setdefault(cid, []).extend([
                     {"role": "user", "content": it["question"]},
@@ -471,6 +554,7 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
                 ])
             abstained = bool(ABSTAIN_RE.search(ans[:400]))
             is_partial_or_premise = bool(it.get("must_abstain_part")) or it.get("type") == "false_premise"
+            false_abstain = (abstained and not is_partial_or_premise) if it["answerable"] else None
             stage_ms = res.get("stage_ms") if isinstance(res.get("stage_ms"), dict) else {}
             rw_ms = float(stage_ms.get("rewrite_ms") or 0.0)
             em_ms = float(stage_ms.get("embed_ms") or 0.0)
@@ -496,13 +580,17 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
                 tok_per_s=res.get("tok_per_s"),
                 errors=res["errors"],
             )
-            row.update(attribution_metrics(ans, (res.get("records") or []) + (final.get("records") or []), it["answerable"]))
-            row["correct_abstain"] = None if it["answerable"] else abstained
-            row["false_abstain"] = (
-                (abstained and not is_partial_or_premise)
-                if it["answerable"]
-                else None
+            row.update(
+                attribution_metrics(
+                    ans,
+                    (res.get("records") or []) + (final.get("records") or []),
+                    it["answerable"],
+                    context_text=res.get("context_text") or None,
+                    abstained=bool(false_abstain) or (abstained and it["answerable"] and not CITE_RE.search(ans)),
+                )
             )
+            row["correct_abstain"] = None if it["answerable"] else abstained
+            row["false_abstain"] = false_abstain
             if it["facts"]:
                 row["fact_acc"] = statistics.mean(any(has_term(ans, t) for t in g) for g in it["facts"])
             if it.get("forbidden_terms"):
@@ -548,7 +636,7 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
                 f"rr_hit={row.get('rerank_page_hit')} | {row['total_s']}s",
                 flush=True,
             )
-        acl_leaks = _run_acl_leak_test(b.BASE, tmp)
+        acl_result = _run_acl_leak_test(b.BASE, tmp)
         voice_ok = voice_roundtrip(env) if offline else None
     finally:
         watch.done = True
@@ -592,7 +680,9 @@ def run(pdf_dir, offline, tag, gold_path=GOLD):
             for vals in [[float(r[k]) for r in rows if r.get(k) is not None]]
             if vals
         },
-        acl_leaks=acl_leaks,
+        acl_leaks=acl_result["acl_leaks"],
+        acl_check_passed=acl_result["acl_check_passed"],
+        acl_error=acl_result["acl_error"],
         labelled=sum(bool(i["evidence"]) for i in gold),
         questions=len(gold),
         rows=rows,

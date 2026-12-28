@@ -33,7 +33,10 @@ SYSTEM_PROMPT = (
 )
 
 
-_CITE_REF_RE = re.compile(r"\[([^\[\]]+?\.pdf),\s*(?:Page|p\.)\s*(\d+)\]", re.I)
+_CITE_REF_RE = re.compile(
+    r"\[([^\[\],]+?\.pdf),\s*(?:Pages?|pp?\.?)\s*(\d+)(?:\s*[-–]\s*(\d+))?(?:\s*,\s*[^\[\]]+)?\]",
+    re.I,
+)
 _EVID_BRACKET_RE = re.compile(r"\[(\s*E\d+(?:\s*(?:[-–]|,|;|\|)\s*[^\[\]]*)?)\]")
 _EVID_RANGE_RE = re.compile(r"\bE(\d+)\s*[-–]\s*E?(\d+)\b")
 _EVID_TOKEN_RE = re.compile(r"\bE(\d+)\b")
@@ -120,18 +123,21 @@ def validate_citations(
 
     def _replace(m: re.Match[str]) -> str:
         raw_pid = m.group(1).strip()
-        pno = int(m.group(2))
-        if (raw_pid.lower(), pno) in valid_pairs:
+        p_start = int(m.group(2))
+        p_end = int(m.group(3)) if m.group(3) else p_start
+        pages = list(range(p_start, p_end + 1)) if p_start <= p_end and (p_end - p_start) <= 50 else [p_start]
+        if all((raw_pid.lower(), pg) in valid_pairs for pg in pages):
             return m.group(0)
         warnings.append(
             {
                 "citation": m.group(0),
                 "paper_id": raw_pid,
-                "page_no": pno,
+                "page_no": p_start,
                 "reason": "not_in_retrieved_records",
             }
         )
-        return f"[unverified: {raw_pid}, p.{pno}]"
+        page_lbl = f"p.{p_start}-{p_end}" if p_end != p_start else f"p.{p_start}"
+        return f"[unverified: {raw_pid}, {page_lbl}]"
 
     cleaned = _CITE_REF_RE.sub(_replace, rewritten)
     return cleaned, warnings
@@ -271,7 +277,12 @@ def format_tables_for_llm(raw_table_md: str, *, table_cap: int, query: str = "")
 
 
 _PREMISE_QUERY_RE = re.compile(
-    r"\b(?:why\s+(?:did|does|was|were|has|have)|explain\s+why|how\s+did\b.{0,80}\bconclude|didn't|did\s+not\b.{0,60}\bconclude)\b",
+    r"\b(?:why\s+(?:did|does|was|were|has|have)|explain\s+why|how\s+did\b.{0,80}\bconclude"
+    r"|(?:didn't|did\s+not)\b.{0,60}\b(?:conclude|find|report|show|use|achieve|set))\b",
+    re.I,
+)
+_VALUE_VERIFY_RE = re.compile(
+    r"^\s*did\s+[^?]{2,80}\b(?:set|use|achieve|report|reach|find|conclude|obtain|yield)\b[^?]*\d",
     re.I,
 )
 _PREMISE_INSTRUCTION = (
@@ -283,7 +294,8 @@ _PREMISE_INSTRUCTION = (
 
 def _has_embedded_premise(query: str) -> bool:
     """Pure syntactic detector for questions carrying an embedded causal/factual premise."""
-    return bool(_PREMISE_QUERY_RE.search(query or ""))
+    q = query or ""
+    return bool(_PREMISE_QUERY_RE.search(q) or _VALUE_VERIFY_RE.search(q))
 
 
 class _PremiseCheckStripper:
