@@ -1,0 +1,1843 @@
+{
+  "seed": 142,
+  "description": "Lean E2E 30-query Dev panel (B4a). Strictly Dev only.",
+  "queries": [
+    {
+      "id": "vidore_vidore_v3_computer_science_127",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "Does server virtualization enable the creation of VMs, with each behaving like a physical computer, by using a hypervisor?",
+      "query_type": "boolean",
+      "query_format": "question",
+      "source_modality": "['Infographic', 'Text']",
+      "unanswerable": false,
+      "gold_answer": "Yes, server virtualization enables the creation of VMs, with each behaving like a physical computer, by using a hypervisor.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            256,
+            297,
+            298,
+            300,
+            302,
+            303,
+            359,
+            708,
+            709
+          ],
+          "bounding_boxes": [
+            {
+              "page": 256,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 185,
+                  "x2": 1511,
+                  "y1": 674,
+                  "y2": 1009
+                }
+              ]
+            },
+            {
+              "page": 297,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 109,
+                  "x2": 1503,
+                  "y1": 1849,
+                  "y2": 2030
+                }
+              ]
+            },
+            {
+              "page": 298,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 378,
+                  "x2": 820,
+                  "y1": 760,
+                  "y2": 1153
+                },
+                {
+                  "annotator": 0,
+                  "x1": 193,
+                  "x2": 1501,
+                  "y1": 287,
+                  "y2": 553
+                },
+                {
+                  "annotator": 0,
+                  "x1": 189,
+                  "x2": 1469,
+                  "y1": 199,
+                  "y2": 277
+                }
+              ]
+            },
+            {
+              "page": 300,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 185,
+                  "x2": 1359,
+                  "y1": 1624,
+                  "y2": 1664
+                }
+              ]
+            },
+            {
+              "page": 302,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 181,
+                  "x2": 1487,
+                  "y1": 1655,
+                  "y2": 1818
+                }
+              ]
+            },
+            {
+              "page": 303,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 211,
+                  "x2": 1459,
+                  "y1": 380,
+                  "y2": 465
+                }
+              ]
+            },
+            {
+              "page": 359,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 181,
+                  "x2": 1525,
+                  "y1": 139,
+                  "y2": 396
+                }
+              ]
+            },
+            {
+              "page": 708,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 183,
+                  "x2": 1509,
+                  "y1": 819,
+                  "y2": 1623
+                },
+                {
+                  "annotator": 0,
+                  "x1": 193,
+                  "x2": 856,
+                  "y1": 351,
+                  "y2": 665
+                }
+              ]
+            },
+            {
+              "page": 709,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 189,
+                  "x2": 1477,
+                  "y1": 1119,
+                  "y2": 1629
+                },
+                {
+                  "annotator": 0,
+                  "x1": 189,
+                  "x2": 1501,
+                  "y1": 714,
+                  "y2": 1112
+                },
+                {
+                  "annotator": 0,
+                  "x1": 187,
+                  "x2": 1467,
+                  "y1": 124,
+                  "y2": 705
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_106",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "What is the difference between XML and relational data in terms of data modeling?",
+      "query_type": "compare-contrast",
+      "query_format": "question",
+      "source_modality": "['Text']",
+      "unanswerable": false,
+      "gold_answer": "Relational data is stored in a tabular format with rows and columns, using a flat, schema-driven model that requires normalization and keys for relationships. In contrast, XML data is stored in a hierarchical, tree-based model that is self-describing and supports inherent ordering, allowing for flexible nesting and the storage of both atomic and aggregated data types without a fixed schema.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            77,
+            385,
+            388,
+            405,
+            407,
+            408,
+            410,
+            435
+          ],
+          "bounding_boxes": [
+            {
+              "page": 385,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 219,
+                  "x2": 1512,
+                  "y1": 1768,
+                  "y2": 1915
+                },
+                {
+                  "annotator": 1,
+                  "x1": 223,
+                  "x2": 1512,
+                  "y1": 1453,
+                  "y2": 1614
+                }
+              ]
+            },
+            {
+              "page": 388,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 194,
+                  "x2": 1499,
+                  "y1": 625,
+                  "y2": 932
+                }
+              ]
+            },
+            {
+              "page": 405,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 172,
+                  "x2": 1124,
+                  "y1": 150,
+                  "y2": 251
+                },
+                {
+                  "annotator": 0,
+                  "x1": 167,
+                  "x2": 1525,
+                  "y1": 609,
+                  "y2": 890
+                }
+              ]
+            },
+            {
+              "page": 407,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 190,
+                  "x2": 1506,
+                  "y1": 1688,
+                  "y2": 2031
+                },
+                {
+                  "annotator": 1,
+                  "x1": 151,
+                  "x2": 1504,
+                  "y1": 1694,
+                  "y2": 2033
+                }
+              ]
+            },
+            {
+              "page": 408,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 183,
+                  "x2": 1502,
+                  "y1": 323,
+                  "y2": 578
+                },
+                {
+                  "annotator": 1,
+                  "x1": 189,
+                  "x2": 1512,
+                  "y1": 380,
+                  "y2": 658
+                }
+              ]
+            },
+            {
+              "page": 410,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 187,
+                  "x2": 1559,
+                  "y1": 1259,
+                  "y2": 1499
+                },
+                {
+                  "annotator": 1,
+                  "x1": 179,
+                  "x2": 1512,
+                  "y1": 1335,
+                  "y2": 1480
+                }
+              ]
+            },
+            {
+              "page": 435,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 187,
+                  "x2": 1190,
+                  "y1": 1206,
+                  "y2": 1264
+                },
+                {
+                  "annotator": 0,
+                  "x1": 210,
+                  "x2": 1530,
+                  "y1": 1664,
+                  "y2": 1772
+                },
+                {
+                  "annotator": 1,
+                  "x1": 225,
+                  "x2": 1516,
+                  "y1": 1661,
+                  "y2": 1782
+                },
+                {
+                  "annotator": 1,
+                  "x1": 233,
+                  "x2": 1441,
+                  "y1": 289,
+                  "y2": 413
+                }
+              ]
+            },
+            {
+              "page": 77,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 188,
+                  "x2": 1504,
+                  "y1": 1714,
+                  "y2": 1834
+                },
+                {
+                  "annotator": 1,
+                  "x1": 180,
+                  "x2": 1498,
+                  "y1": 917,
+                  "y2": 1017
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_107",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "What are the key differences in data warehouses and data lakes?",
+      "query_type": "compare-contrast,enumerative",
+      "query_format": "question",
+      "source_modality": "['Infographic', 'Table', 'Text']",
+      "unanswerable": false,
+      "gold_answer": "The key differences in data warehouses and data lakes are:\n1. Data - A data warehouse is relational, whereas a data lake is both non-relational and relational.\n2. Schema - Designed before the implementation in the data warehouse, whereas it is written at the time of analysis in the data lake.\n3. Storage - expensive for a data warehouse and low-cost for a data lake.\n4. Performance - fastest query results for a data warehouse, and query results getting faster for a data lake.\n5. Users - Decision-makers for a data warehouse and data scientists for a data lake.\n6. Analysis - Batch reporting, business intelligence, and visualization for a data warehouse, while machine learning and predictive analysis for a data lake.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            412,
+            415,
+            416,
+            430,
+            435
+          ],
+          "bounding_boxes": [
+            {
+              "page": 412,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 177,
+                  "x2": 1501,
+                  "y1": 1061,
+                  "y2": 1805
+                }
+              ]
+            },
+            {
+              "page": 415,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 165,
+                  "x2": 1550,
+                  "y1": 611,
+                  "y2": 2051
+                }
+              ]
+            },
+            {
+              "page": 416,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 196,
+                  "x2": 1501,
+                  "y1": 325,
+                  "y2": 982
+                }
+              ]
+            },
+            {
+              "page": 430,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 184,
+                  "x2": 1448,
+                  "y1": 1102,
+                  "y2": 1216
+                },
+                {
+                  "annotator": 0,
+                  "x1": 187,
+                  "x2": 1511,
+                  "y1": 150,
+                  "y2": 240
+                }
+              ]
+            },
+            {
+              "page": 435,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 182,
+                  "x2": 1467,
+                  "y1": 1927,
+                  "y2": 2022
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_137",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "Advantages and disadvantages of a virtual data warehouse",
+      "query_type": "compare-contrast,enumerative,open-ended",
+      "query_format": "keyword",
+      "source_modality": "['Table', 'Text']",
+      "unanswerable": false,
+      "gold_answer": "Advantages of a virtual data warehouse include being built as a set of SQL views on underlying data sources, being subject-oriented and integrated, providing fast query results, and offering a single point of access without physical data. Disadvantages include requiring extra processing capacity from underlying data sources and the inability to keep track of historical data.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            412,
+            414,
+            415,
+            416,
+            434
+          ],
+          "bounding_boxes": [
+            {
+              "page": 412,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 181,
+                  "x2": 1598,
+                  "y1": 1068,
+                  "y2": 1983
+                }
+              ]
+            },
+            {
+              "page": 414,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 180,
+                  "x2": 1498,
+                  "y1": 1912,
+                  "y2": 2073
+                }
+              ]
+            },
+            {
+              "page": 415,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 150,
+                  "x2": 1553,
+                  "y1": 135,
+                  "y2": 438
+                }
+              ]
+            },
+            {
+              "page": 416,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 182,
+                  "x2": 1066,
+                  "y1": 314,
+                  "y2": 930
+                }
+              ]
+            },
+            {
+              "page": 434,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 183,
+                  "x2": 1550,
+                  "y1": 609,
+                  "y2": 695
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_6",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "Extract the main difference between compilers and interpreters regarding execution speed and memory usage.",
+      "query_type": "compare-contrast,extractive",
+      "query_format": "instruction",
+      "source_modality": "['Infographic', 'Table', 'Text']",
+      "unanswerable": false,
+      "gold_answer": "A compiler translates the entire program into machine code before execution, making it faster to run but requiring more memory because it generates a separate executable file. An interpreter translates code line by line during execution, resulting in slower performance with lower memory usage. It executes directly from the source code without producing an independent executable.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            158,
+            173,
+            212,
+            214,
+            324,
+            325,
+            355,
+            356
+          ],
+          "bounding_boxes": [
+            {
+              "page": 158,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 176,
+                  "x2": 1506,
+                  "y1": 1362,
+                  "y2": 1522
+                }
+              ]
+            },
+            {
+              "page": 173,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 189,
+                  "x2": 1506,
+                  "y1": 249,
+                  "y2": 623
+                }
+              ]
+            },
+            {
+              "page": 212,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 133,
+                  "x2": 1562,
+                  "y1": 328,
+                  "y2": 1005
+                }
+              ]
+            },
+            {
+              "page": 214,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 173,
+                  "x2": 1508,
+                  "y1": 302,
+                  "y2": 607
+                }
+              ]
+            },
+            {
+              "page": 324,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 155,
+                  "x2": 1526,
+                  "y1": 769,
+                  "y2": 2032
+                }
+              ]
+            },
+            {
+              "page": 325,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 187,
+                  "x2": 1547,
+                  "y1": 152,
+                  "y2": 348
+                },
+                {
+                  "annotator": 1,
+                  "x1": 150,
+                  "x2": 1516,
+                  "y1": 143,
+                  "y2": 1134
+                }
+              ]
+            },
+            {
+              "page": 355,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 172,
+                  "x2": 1564,
+                  "y1": 455,
+                  "y2": 1245
+                },
+                {
+                  "annotator": 1,
+                  "x1": 166,
+                  "x2": 1532,
+                  "y1": 624,
+                  "y2": 1247
+                }
+              ]
+            },
+            {
+              "page": 356,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 181,
+                  "x2": 1516,
+                  "y1": 1247,
+                  "y2": 1781
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_1186",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "What is the brief description of cognitive computing, and how is it correlated with Neuromorphic computing and Quantum Computing?",
+      "query_type": "compare-contrast,multi-hop",
+      "query_format": "question",
+      "source_modality": "['Text']",
+      "unanswerable": false,
+      "gold_answer": "Cognitive computing is a technology that tries to simulate a human's way of solving problems, such as Siri and Alexa. It is correlated with neuromorphic computing, which relies on hardware architecture modeled after the human brain, using hardware neurons and synapses to process information efficiently. It is also correlated with quantum computing, which uses qubits that can be both 0 and 1 at the same time, allowing for faster and more complex computations beyond classical computers.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            245,
+            425,
+            809,
+            810,
+            811
+          ],
+          "bounding_boxes": [
+            {
+              "page": 245,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 189,
+                  "x2": 1499,
+                  "y1": 604,
+                  "y2": 728
+                }
+              ]
+            },
+            {
+              "page": 425,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 160,
+                  "x2": 1538,
+                  "y1": 507,
+                  "y2": 694
+                }
+              ]
+            },
+            {
+              "page": 809,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 187,
+                  "x2": 1539,
+                  "y1": 289,
+                  "y2": 524
+                }
+              ]
+            },
+            {
+              "page": 810,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 194,
+                  "x2": 1518,
+                  "y1": 1620,
+                  "y2": 2025
+                }
+              ]
+            },
+            {
+              "page": 811,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 160,
+                  "x2": 1504,
+                  "y1": 502,
+                  "y2": 868
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_29",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "Explain the fundamental differences between schema-on-write and schema-on-read approaches in data management systems, including their respective strengths and limitations.",
+      "query_type": "compare-contrast,open-ended",
+      "query_format": "instruction",
+      "source_modality": "['Text']",
+      "unanswerable": false,
+      "gold_answer": "Schema-on-write defines the data structure before loading, ensuring data integrity and consistency, and is best suited for structured data but lacks flexibility. Schema-on-read applies the structure during analysis, offering agility for evolving data and supporting unstructured data, but risks becoming a data swamp without proper governance. Data warehouses use schema-on-write, while data lakes use schema-on-read.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            408,
+            409,
+            416
+          ],
+          "bounding_boxes": [
+            {
+              "page": 408,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 177,
+                  "x2": 1509,
+                  "y1": 1435,
+                  "y2": 1781
+                },
+                {
+                  "annotator": 0,
+                  "x1": 174,
+                  "x2": 1506,
+                  "y1": 486,
+                  "y2": 658
+                },
+                {
+                  "annotator": 0,
+                  "x1": 177,
+                  "x2": 998,
+                  "y1": 315,
+                  "y2": 377
+                }
+              ]
+            },
+            {
+              "page": 409,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 170,
+                  "x2": 1526,
+                  "y1": 945,
+                  "y2": 2047
+                },
+                {
+                  "annotator": 0,
+                  "x1": 151,
+                  "x2": 1521,
+                  "y1": 137,
+                  "y2": 482
+                }
+              ]
+            },
+            {
+              "page": 416,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 181,
+                  "x2": 1494,
+                  "y1": 1182,
+                  "y2": 1308
+                },
+                {
+                  "annotator": 0,
+                  "x1": 192,
+                  "x2": 579,
+                  "y1": 1018,
+                  "y2": 1072
+                },
+                {
+                  "annotator": 0,
+                  "x1": 170,
+                  "x2": 1509,
+                  "y1": 1646,
+                  "y2": 1873
+                },
+                {
+                  "annotator": 0,
+                  "x1": 201,
+                  "x2": 1499,
+                  "y1": 475,
+                  "y2": 588
+                },
+                {
+                  "annotator": 0,
+                  "x1": 184,
+                  "x2": 1506,
+                  "y1": 315,
+                  "y2": 403
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_18",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "Identify secure coding practices that can prevent buffer overflow vulnerabilities in C programs",
+      "query_type": "enumerative,extractive",
+      "query_format": "instruction",
+      "source_modality": "['Infographic', 'Table', 'Text']",
+      "unanswerable": false,
+      "gold_answer": "Secure coding practices to prevent buffer overflow vulnerabilities in C programs include: checking array bounds and ensuring null terminators, using safe functions like strncpy and fgets instead of unsafe ones like strcpy and gets, validating inputs and pointer usage, using modern tools like AddressSanitizer and Valgrind to detect memory errors, and ensuring character arrays are large enough to hold strings, including the null terminator.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            171,
+            873,
+            876,
+            877,
+            881,
+            882,
+            884,
+            885
+          ],
+          "bounding_boxes": [
+            {
+              "page": 171,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 165,
+                  "x2": 1550,
+                  "y1": 676,
+                  "y2": 846
+                },
+                {
+                  "annotator": 0,
+                  "x1": 155,
+                  "x2": 1511,
+                  "y1": 1023,
+                  "y2": 1122
+                },
+                {
+                  "annotator": 0,
+                  "x1": 165,
+                  "x2": 1518,
+                  "y1": 151,
+                  "y2": 396
+                }
+              ]
+            },
+            {
+              "page": 873,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 162,
+                  "x2": 1605,
+                  "y1": 330,
+                  "y2": 1332
+                }
+              ]
+            },
+            {
+              "page": 876,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 105,
+                  "x2": 1576,
+                  "y1": 116,
+                  "y2": 1571
+                }
+              ]
+            },
+            {
+              "page": 877,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 160,
+                  "x2": 1562,
+                  "y1": 156,
+                  "y2": 750
+                }
+              ]
+            },
+            {
+              "page": 881,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 171,
+                  "x2": 1496,
+                  "y1": 1012,
+                  "y2": 1957
+                },
+                {
+                  "annotator": 0,
+                  "x1": 183,
+                  "x2": 1516,
+                  "y1": 733,
+                  "y2": 863
+                },
+                {
+                  "annotator": 0,
+                  "x1": 177,
+                  "x2": 535,
+                  "y1": 598,
+                  "y2": 651
+                },
+                {
+                  "annotator": 0,
+                  "x1": 181,
+                  "x2": 1514,
+                  "y1": 295,
+                  "y2": 386
+                },
+                {
+                  "annotator": 0,
+                  "x1": 181,
+                  "x2": 977,
+                  "y1": 156,
+                  "y2": 209
+                }
+              ]
+            },
+            {
+              "page": 882,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 223,
+                  "x2": 1474,
+                  "y1": 1131,
+                  "y2": 1636
+                },
+                {
+                  "annotator": 0,
+                  "x1": 216,
+                  "x2": 1521,
+                  "y1": 158,
+                  "y2": 388
+                }
+              ]
+            },
+            {
+              "page": 884,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 189,
+                  "x2": 1570,
+                  "y1": 232,
+                  "y2": 631
+                }
+              ]
+            },
+            {
+              "page": 885,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 129,
+                  "x2": 1634,
+                  "y1": 200,
+                  "y2": 1606
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_1197",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "List all the required prerequisite versions of technologies and tools used to build a Todo application and define the impacts of React Native usage. ",
+      "query_type": "enumerative,multi-hop",
+      "query_format": "instruction",
+      "source_modality": "['Table', 'Text']",
+      "unanswerable": false,
+      "gold_answer": "To build a Todo application using React Native, the required versions of technologies and tools include React Native v0.67, Node v14.17.5, ExpressJS v4.17.2, MongooseJS v6.1.9, and Axios v0.21.0. React Native enables cross-platform mobile development using one codebase for iOS and Android, reducing effort while maintaining near-native performance.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            593,
+            595,
+            620,
+            635,
+            636,
+            639,
+            640,
+            643,
+            667
+          ],
+          "bounding_boxes": [
+            {
+              "page": 593,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 175,
+                  "x2": 1559,
+                  "y1": 917,
+                  "y2": 1404
+                }
+              ]
+            },
+            {
+              "page": 595,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 170,
+                  "x2": 1549,
+                  "y1": 1310,
+                  "y2": 1820
+                }
+              ]
+            },
+            {
+              "page": 620,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 155,
+                  "x2": 1539,
+                  "y1": 141,
+                  "y2": 574
+                }
+              ]
+            },
+            {
+              "page": 635,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 174,
+                  "x2": 1557,
+                  "y1": 141,
+                  "y2": 586
+                },
+                {
+                  "annotator": 1,
+                  "x1": 180,
+                  "x2": 1496,
+                  "y1": 149,
+                  "y2": 583
+                }
+              ]
+            },
+            {
+              "page": 636,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 187,
+                  "x2": 1480,
+                  "y1": 1816,
+                  "y2": 1925
+                }
+              ]
+            },
+            {
+              "page": 639,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 185,
+                  "x2": 1483,
+                  "y1": 1823,
+                  "y2": 2006
+                },
+                {
+                  "annotator": 1,
+                  "x1": 153,
+                  "x2": 1563,
+                  "y1": 1557,
+                  "y2": 1760
+                }
+              ]
+            },
+            {
+              "page": 640,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 183,
+                  "x2": 1463,
+                  "y1": 407,
+                  "y2": 595
+                }
+              ]
+            },
+            {
+              "page": 643,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 147,
+                  "x2": 1509,
+                  "y1": 112,
+                  "y2": 1326
+                }
+              ]
+            },
+            {
+              "page": 667,
+              "boxes": [
+                {
+                  "annotator": 1,
+                  "x1": 169,
+                  "x2": 1549,
+                  "y1": 1046,
+                  "y2": 1444
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "vidore_vidore_v3_computer_science_75",
+      "benchmark": "vidore_v3",
+      "subset": "vidore_v3_computer_science",
+      "query": "List the different types of operating system architectures and describe their structural characteristics and design principles.",
+      "query_type": "enumerative,open-ended",
+      "query_format": "instruction",
+      "source_modality": "['Infographic', 'Text']",
+      "unanswerable": false,
+      "gold_answer": "The different types of operating system architectures include: 1. Monolithic Architecture - All OS components are bundled in a single, large kernel. 2. Microkernel Architecture - The kernel has only essential services, with other functionalities added as plug-ins. 3. Layered Architecture - The OS is organized as a hierarchy of layers, each built upon the one beneath it. 4. Virtual Machine Architecture - The OS creates virtual machines, allowing multiple OS instances to run concurrently. 5. Exokernel Architecture - The kernel is minimized and strictly handles hardware protection and resource allocation. 6. Hybrid Architecture - Combines the benefits of other architectures, such as monolithic, microkernel, and plug-in OS designs.",
+      "required_evidence": [
+        {
+          "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "pages": [
+            64,
+            260,
+            266,
+            267,
+            268,
+            269,
+            270,
+            298,
+            300,
+            301,
+            303,
+            676,
+            708
+          ],
+          "bounding_boxes": [
+            {
+              "page": 260,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 179,
+                  "x2": 1522,
+                  "y1": 640,
+                  "y2": 764
+                }
+              ]
+            },
+            {
+              "page": 266,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 177,
+                  "x2": 1517,
+                  "y1": 1531,
+                  "y2": 2043
+                }
+              ]
+            },
+            {
+              "page": 267,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 183,
+                  "x2": 1504,
+                  "y1": 285,
+                  "y2": 1411
+                }
+              ]
+            },
+            {
+              "page": 268,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 186,
+                  "x2": 1545,
+                  "y1": 1176,
+                  "y2": 1548
+                },
+                {
+                  "annotator": 0,
+                  "x1": 174,
+                  "x2": 1508,
+                  "y1": 1769,
+                  "y2": 1976
+                }
+              ]
+            },
+            {
+              "page": 269,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 165,
+                  "x2": 1538,
+                  "y1": 121,
+                  "y2": 1314
+                }
+              ]
+            },
+            {
+              "page": 270,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 186,
+                  "x2": 1511,
+                  "y1": 1443,
+                  "y2": 1840
+                }
+              ]
+            },
+            {
+              "page": 298,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 179,
+                  "x2": 1530,
+                  "y1": 158,
+                  "y2": 634
+                }
+              ]
+            },
+            {
+              "page": 300,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 183,
+                  "x2": 1495,
+                  "y1": 337,
+                  "y2": 427
+                }
+              ]
+            },
+            {
+              "page": 301,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 187,
+                  "x2": 1545,
+                  "y1": 605,
+                  "y2": 729
+                },
+                {
+                  "annotator": 0,
+                  "x1": 189,
+                  "x2": 1474,
+                  "y1": 232,
+                  "y2": 317
+                }
+              ]
+            },
+            {
+              "page": 303,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 230,
+                  "x2": 1513,
+                  "y1": 1530,
+                  "y2": 1911
+                }
+              ]
+            },
+            {
+              "page": 64,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 175,
+                  "x2": 1509,
+                  "y1": 1096,
+                  "y2": 1652
+                }
+              ]
+            },
+            {
+              "page": 676,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 136,
+                  "x2": 1523,
+                  "y1": 574,
+                  "y2": 1976
+                }
+              ]
+            },
+            {
+              "page": 708,
+              "boxes": [
+                {
+                  "annotator": 0,
+                  "x1": 171,
+                  "x2": 1511,
+                  "y1": 1083,
+                  "y2": 1626
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "vidore__computer_science__Introduction_to_Computer_Science.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_bigdatatrends-120723191058-phpapp02_95_0",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Tutorial/Workshop",
+      "query": "What three tabs can be seen on Garmin Connect's interface in the image?",
+      "query_type": "single_page",
+      "source_modality": "Figure",
+      "unanswerable": false,
+      "gold_answer": "['Home', 'Features', 'Get Started']",
+      "answer_format": "List",
+      "required_evidence": [
+        {
+          "pdf_filename": "mmlb__bigdatatrends-120723191058-phpapp02_95.pdf",
+          "pages": [
+            5
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "mmlb__bigdatatrends-120723191058-phpapp02_95.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_2310.05634v2_2",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Academic paper",
+      "query": "How many tables include \"F1\" as a metric?",
+      "query_type": "cross_page",
+      "source_modality": "Table",
+      "unanswerable": false,
+      "gold_answer": "3",
+      "answer_format": "Int",
+      "required_evidence": [
+        {
+          "pdf_filename": "mmlb__2310.05634v2.pdf",
+          "pages": [
+            7,
+            9
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "mmlb__2310.05634v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_f86d073b0d735ac873a65d906ba82758_2",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Financial report",
+      "query": "WHAT IS ITC LIMITED LOGO COLOR?",
+      "query_type": "single_page",
+      "source_modality": "none",
+      "unanswerable": false,
+      "gold_answer": "Blue",
+      "answer_format": "Str",
+      "required_evidence": [
+        {
+          "pdf_filename": "mmlb__f86d073b0d735ac873a65d906ba82758.pdf",
+          "pages": [
+            0
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "mmlb__f86d073b0d735ac873a65d906ba82758.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_finalmediafindingspdf-141228031149-conversion-gate02_95_0",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Research report / Introduction",
+      "query": "How many districts were sampled during Wave III?",
+      "query_type": "single_page",
+      "source_modality": "Table",
+      "unanswerable": false,
+      "gold_answer": "44",
+      "answer_format": "Int",
+      "required_evidence": [
+        {
+          "pdf_filename": "mmlb__finalmediafindingspdf-141228031149-conversion-gate02_95.pdf",
+          "pages": [
+            9
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "mmlb__finalmediafindingspdf-141228031149-conversion-gate02_95.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_efd88e41c5f2606c57929cac6c1c0605_0",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Research report / Introduction",
+      "query": "Which individual lead this program?",
+      "query_type": "single_page",
+      "source_modality": "Pure-text (Plain-text)",
+      "unanswerable": false,
+      "gold_answer": "Allison Crimmins",
+      "answer_format": "Str",
+      "required_evidence": [
+        {
+          "pdf_filename": "mmlb__efd88e41c5f2606c57929cac6c1c0605.pdf",
+          "pages": [
+            14
+          ]
+        }
+      ],
+      "parent_pdfs": [
+        "mmlb__efd88e41c5f2606c57929cac6c1c0605.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_f86d073b0d735ac873a65d906ba82758_5",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Financial report",
+      "query": "What percentage of the shareholder was held by foreign companies and institutional investors as of March 31, 2017?",
+      "query_type": "unanswerable",
+      "source_modality": "none",
+      "unanswerable": true,
+      "gold_answer": "Not answerable",
+      "answer_format": "None",
+      "required_evidence": [],
+      "parent_pdfs": [
+        "mmlb__f86d073b0d735ac873a65d906ba82758.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_finalmediafindingspdf-141228031149-conversion-gate02_95_7",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Research report / Introduction",
+      "query": "How many percentage respondents in this survey access to internet more than two times per month?",
+      "query_type": "unanswerable",
+      "source_modality": "none",
+      "unanswerable": true,
+      "gold_answer": "Not answerable",
+      "answer_format": "None",
+      "required_evidence": [],
+      "parent_pdfs": [
+        "mmlb__finalmediafindingspdf-141228031149-conversion-gate02_95.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_germanwingsdigitalcrisisanalysis-150403064828-conversion-gate01_95_3",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Research report / Introduction",
+      "query": "How many Tweets are attributed to Boeing?",
+      "query_type": "unanswerable",
+      "source_modality": "none",
+      "unanswerable": true,
+      "gold_answer": "Not answerable",
+      "answer_format": "None",
+      "required_evidence": [],
+      "parent_pdfs": [
+        "mmlb__germanwingsdigitalcrisisanalysis-150403064828-conversion-gate01_95.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_finalmediafindingspdf-141228031149-conversion-gate02_95_4",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Research report / Introduction",
+      "query": "What is the color of Beijing in the map of Page 12?",
+      "query_type": "unanswerable",
+      "source_modality": "none",
+      "unanswerable": true,
+      "gold_answer": "Not answerable",
+      "answer_format": "None",
+      "required_evidence": [],
+      "parent_pdfs": [
+        "mmlb__finalmediafindingspdf-141228031149-conversion-gate02_95.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "mmlb_efis-140411041451-phpapp01_95_9",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Tutorial/Workshop",
+      "query": "How many outputs does the example EFI have?",
+      "query_type": "unanswerable",
+      "source_modality": "none",
+      "unanswerable": true,
+      "gold_answer": "Not answerable",
+      "answer_format": "None",
+      "required_evidence": [],
+      "parent_pdfs": [
+        "mmlb__efis-140411041451-phpapp01_95.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_7fbd729a-5e45-41ce-8c30-7c0b527a32c8",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "What is the significance of using a dominating pair of distributions in privacy accounting?",
+      "query_type": "abstractive",
+      "source_modality": "text-image",
+      "unanswerable": false,
+      "gold_answer": "A dominating pair of distributions helps provide an upper bound on the privacy curve, allowing for better understanding and management of privacy loss in subsampled mechanisms.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2405.20769v2.pdf",
+          "section_id": 8
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2405.20769v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_ab55b783-48a0-41a8-a6f6-681f793eed98",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "Is there an improvement in coding-rate when using duration-informed tokens compared to previous methods?",
+      "query_type": "extractive",
+      "source_modality": "text-table",
+      "unanswerable": false,
+      "gold_answer": "Yes, there is an improvement in coding-rate when using duration-informed tokens compared to previous methods.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2410.07168v2.pdf",
+          "section_id": 29
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2410.07168v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_45852ce7-70a8-4690-9c53-dfc80728d6f3",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "What matrix represents the relationship between observable GDP and unobservable state variables in the measurement equation?",
+      "query_type": "extractive",
+      "source_modality": "text",
+      "unanswerable": false,
+      "gold_answer": "The matrix \\(\\mathbf{F} = [1,1]\\) represents this relationship.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2411.17165v2.pdf",
+          "section_id": 13
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2411.17165v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_916782c6-e000-4e10-abbf-c13008f47cea",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "Are syllabic structures visible without a denoising objective?",
+      "query_type": "extractive",
+      "source_modality": "text-image",
+      "unanswerable": false,
+      "gold_answer": "Yes, syllabic structures are visible even without a denoising objective due to self-segmentation distillation.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2410.07168v2.pdf",
+          "section_id": 28
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2410.07168v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_9534f383-8f93-4f82-9b61-2534c7630d17",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "How does the system manage power supply to ensure low noise in its operations?",
+      "query_type": "abstractive",
+      "source_modality": "text-table",
+      "unanswerable": false,
+      "gold_answer": "The system uses batteries with a management system designed for low-noise power supply, which is shielded by two layers to further reduce interference.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2412.18252v2.pdf",
+          "section_id": 5
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2412.18252v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_7d7befe2-9e09-43e0-a5fd-002e9994732b",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "How do different amplifier structures compare in terms of precision and application suitability?",
+      "query_type": "abstractive",
+      "source_modality": "text",
+      "unanswerable": false,
+      "gold_answer": "Different amplifier structures have varying strengths; TIA offers high precision due to its low input burden voltage but requires precise resistors. Shunt amplifiers are simpler and cost-effective but less precise. Integrating-differentiating structures achieve low noise but may introduce nonlinearity errors affecting DC measurements' stability.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2412.18252v2.pdf",
+          "section_id": 2
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2412.18252v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_1d585069-a446-47fa-a74d-0387316ea330",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "In what areas do syllabic embeddings show potential for improvement based on current research findings?",
+      "query_type": "abstractive",
+      "source_modality": "text-table",
+      "unanswerable": false,
+      "gold_answer": "Syllabic embeddings could be improved in areas such as speaker identity detection, slot filling, and automatic speech verification due to their current limitations with handling longer sequences effectively.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2410.07168v2.pdf",
+          "section_id": 30
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2410.07168v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_c3c208e8-2e35-4a0c-b2bc-d3041a7df3ab",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "Is ensuring smoothness one of the goals when using the Hodrick-Prescott filter?",
+      "query_type": "extractive",
+      "source_modality": "text",
+      "unanswerable": false,
+      "gold_answer": "Yes.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2411.17165v2.pdf",
+          "section_id": 12
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2411.17165v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_f21d1f36-54f0-4bc3-8b82-61518dd75110",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "How do different resistance values affect current noise spectral density (NSD) in SCMS?",
+      "query_type": "abstractive",
+      "source_modality": "text-table-image",
+      "unanswerable": false,
+      "gold_answer": "Current NSD decreases with increasing resistance values; for instance, it is $4.07 \\mathrm{fA} / \\sqrt{\\mathrm{Hz}}$ at $1 \\mathrm{G} \\Omega$, $1.29 \\mathrm{fA} / \\sqrt{\\mathrm{Hz}}$ at $10 \\mathrm{G} \\Omega$, and $0.41 \\mathrm{fA} / \\sqrt{\\mathrm{Hz}}$ at $100 \\mathrm{G} \\Omega$. This indicates improved noise performance with higher resistances.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2412.18252v2.pdf",
+          "section_id": 7
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2412.18252v2.pdf"
+      ],
+      "split": "dev"
+    },
+    {
+      "id": "openrag_c83d5b4d-4547-4b4c-a5e9-a86a008c8254",
+      "benchmark": "openragbench",
+      "subset": "arxiv",
+      "query": "What is the purpose of the Sylber framework in speech processing?",
+      "query_type": "abstractive",
+      "source_modality": "text",
+      "unanswerable": false,
+      "gold_answer": "The Sylber framework aims to transform speech waveforms into syllabic embeddings that align with linguistic theories, offering potential for interpretable and efficient speech tokenization and scalable spoken language modeling.",
+      "required_evidence": [
+        {
+          "pdf_filename": "openrag__2410.07168v2.pdf",
+          "section_id": 12
+        }
+      ],
+      "parent_pdfs": [
+        "openrag__2410.07168v2.pdf"
+      ],
+      "split": "dev"
+    }
+  ],
+  "counts": {
+    "total": 30,
+    "vidore_v3": 10,
+    "mmlb_ans": 5,
+    "mmlb_unans": 5,
+    "openragbench": 10
+  }
+}

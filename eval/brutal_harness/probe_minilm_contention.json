@@ -1,0 +1,220 @@
+{
+  "model": "Xenova/ms-marco-MiniLM-L-6-v2",
+  "num_queries": 10,
+  "pair_token_lengths": {
+    "total_pairs": 220,
+    "min": 78,
+    "p50": 164.0,
+    "p95": 201.0,
+    "max": 279,
+    "mean": 162.96
+  },
+  "thread_settings": [
+    "default",
+    "2",
+    "4",
+    "6"
+  ],
+  "states": {
+    "stopped": {
+      "default": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 4195.2,
+        "mean_query_ms": 419.5,
+        "p50_query_ms": 408.27,
+        "p95_query_ms": 491.76,
+        "ms_per_pair": 19.07,
+        "actual_intra_op_threads": 0,
+        "ram_mb": 450.5,
+        "vram_mb": 178.0
+      },
+      "2": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 7537.3,
+        "mean_query_ms": 753.7,
+        "p50_query_ms": 638.65,
+        "p95_query_ms": 1288.69,
+        "ms_per_pair": 34.26,
+        "actual_intra_op_threads": 2,
+        "ram_mb": 453.2,
+        "vram_mb": 248.0
+      },
+      "4": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 4095.1,
+        "mean_query_ms": 409.5,
+        "p50_query_ms": 398.99,
+        "p95_query_ms": 457.1,
+        "ms_per_pair": 18.61,
+        "actual_intra_op_threads": 4,
+        "ram_mb": 454.3,
+        "vram_mb": 248.0
+      },
+      "6": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 4028.3,
+        "mean_query_ms": 402.8,
+        "p50_query_ms": 387.53,
+        "p95_query_ms": 471.45,
+        "ms_per_pair": 18.31,
+        "actual_intra_op_threads": 6,
+        "ram_mb": 455.7,
+        "vram_mb": 248.0
+      }
+    },
+    "idle": {
+      "default": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 4002.8,
+        "mean_query_ms": 400.3,
+        "p50_query_ms": 385.98,
+        "p95_query_ms": 511.04,
+        "ms_per_pair": 18.19,
+        "actual_intra_op_threads": 0,
+        "ram_mb": 5061.2,
+        "vram_mb": 5211.0
+      },
+      "2": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 5907.4,
+        "mean_query_ms": 590.7,
+        "p50_query_ms": 570.91,
+        "p95_query_ms": 694.32,
+        "ms_per_pair": 26.85,
+        "actual_intra_op_threads": 2,
+        "ram_mb": 5060.0,
+        "vram_mb": 5211.0
+      },
+      "4": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 4399.6,
+        "mean_query_ms": 440.0,
+        "p50_query_ms": 433.8,
+        "p95_query_ms": 511.35,
+        "ms_per_pair": 20.0,
+        "actual_intra_op_threads": 4,
+        "ram_mb": 5061.6,
+        "vram_mb": 5211.0
+      },
+      "6": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 3870.0,
+        "mean_query_ms": 387.0,
+        "p50_query_ms": 378.01,
+        "p95_query_ms": 429.71,
+        "ms_per_pair": 17.59,
+        "actual_intra_op_threads": 6,
+        "ram_mb": 5061.7,
+        "vram_mb": 5211.0
+      }
+    },
+    "right_after": {
+      "default": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 3988.7,
+        "mean_query_ms": 398.9,
+        "p50_query_ms": 395.72,
+        "p95_query_ms": 470.42,
+        "ms_per_pair": 18.13,
+        "actual_intra_op_threads": 0,
+        "ram_mb": 5080.7,
+        "vram_mb": 5211.0
+      },
+      "2": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 5840.8,
+        "mean_query_ms": 584.1,
+        "p50_query_ms": 551.75,
+        "p95_query_ms": 699.88,
+        "ms_per_pair": 26.55,
+        "actual_intra_op_threads": 2,
+        "ram_mb": 5093.3,
+        "vram_mb": 5181.0
+      },
+      "4": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 7670.3,
+        "mean_query_ms": 767.0,
+        "p50_query_ms": 724.87,
+        "p95_query_ms": 901.31,
+        "ms_per_pair": 34.86,
+        "actual_intra_op_threads": 4,
+        "ram_mb": 5107.3,
+        "vram_mb": 5228.0
+      },
+      "6": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 5283.5,
+        "mean_query_ms": 528.4,
+        "p50_query_ms": 524.9,
+        "p95_query_ms": 606.51,
+        "ms_per_pair": 24.02,
+        "actual_intra_op_threads": 6,
+        "ram_mb": 5122.7,
+        "vram_mb": 5215.0
+      }
+    },
+    "during_gen": {
+      "default": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 4870.6,
+        "mean_query_ms": 487.1,
+        "p50_query_ms": 473.1,
+        "p95_query_ms": 602.58,
+        "ms_per_pair": 22.14,
+        "actual_intra_op_threads": 0,
+        "ram_mb": 5135.1,
+        "vram_mb": 5214.0
+      },
+      "2": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 11696.2,
+        "mean_query_ms": 1169.6,
+        "p50_query_ms": 1133.36,
+        "p95_query_ms": 1359.3,
+        "ms_per_pair": 53.16,
+        "actual_intra_op_threads": 2,
+        "ram_mb": 5164.2,
+        "vram_mb": 5215.0
+      },
+      "4": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 6700.1,
+        "mean_query_ms": 670.0,
+        "p50_query_ms": 654.62,
+        "p95_query_ms": 766.2,
+        "ms_per_pair": 30.46,
+        "actual_intra_op_threads": 4,
+        "ram_mb": 5170.4,
+        "vram_mb": 5215.0
+      },
+      "6": {
+        "queries": 10,
+        "total_pairs": 220,
+        "total_ms": 5301.1,
+        "mean_query_ms": 530.1,
+        "p50_query_ms": 519.38,
+        "p95_query_ms": 631.52,
+        "ms_per_pair": 24.1,
+        "actual_intra_op_threads": 6,
+        "ram_mb": 5185.2,
+        "vram_mb": 5215.0
+      }
+    }
+  }
+}
