@@ -369,23 +369,58 @@ class LitGraphReranker:
             # Physical-core count avoids hyperthread oversubscription on CPU ONNX
             threads = min(8, max(2, (os.cpu_count() or 4) // 2))
             FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            req_dev = os.getenv("LITGRAPH_RERANKER_DEVICE", "auto").strip().lower()
+            use_cuda = False
+            if req_dev != "cpu":
+                try:
+                    import onnxruntime as ort
+
+                    if "CUDAExecutionProvider" in ort.get_available_providers():
+                        if req_dev == "cuda":
+                            use_cuda = True
+                        else:
+                            # Auto: only use GPU when >= 512 MB VRAM is free
+                            import subprocess
+
+                            out = subprocess.check_output(
+                                ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                                stderr=subprocess.DEVNULL,
+                                text=True,
+                                timeout=2,
+                            ).strip()
+                            free_mb = max((int(ln.strip()) for ln in out.splitlines() if ln.strip().isdigit()), default=0)
+                            use_cuda = free_mb >= 512
+                except Exception:
+                    use_cuda = False
             try:
                 from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-                with timed_span("rerank.model_load", model=self.model_name, threads=threads):
-                    try:
-                        self._encoder = TextCrossEncoder(
-                            model_name=self.model_name,
-                            cache_dir=str(FASTEMBED_CACHE_DIR),
-                            threads=threads,
-                            providers=["CPUExecutionProvider"],
-                        )
-                    except TypeError:
-                        self._encoder = TextCrossEncoder(
-                            model_name=self.model_name,
-                            cache_dir=str(FASTEMBED_CACHE_DIR),
-                            threads=threads,
-                        )
+                with timed_span("rerank.model_load", model=self.model_name, threads=threads, cuda=use_cuda):
+                    loaded = False
+                    if use_cuda:
+                        try:
+                            self._encoder = TextCrossEncoder(
+                                model_name=self.model_name,
+                                cache_dir=str(FASTEMBED_CACHE_DIR),
+                                providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+                            )
+                            loaded = True
+                        except Exception:
+                            loaded = False
+                    if not loaded:
+                        try:
+                            self._encoder = TextCrossEncoder(
+                                model_name=self.model_name,
+                                cache_dir=str(FASTEMBED_CACHE_DIR),
+                                threads=threads,
+                                providers=["CPUExecutionProvider"],
+                            )
+                        except TypeError:
+                            self._encoder = TextCrossEncoder(
+                                model_name=self.model_name,
+                                cache_dir=str(FASTEMBED_CACHE_DIR),
+                                threads=threads,
+                            )
                 # Tune ONNX SessionOptions directly when fastembed exposes an underlying session
                 try:
                     import onnxruntime as ort
