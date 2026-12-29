@@ -582,8 +582,11 @@ class LitGraphRetriever:
             for pid, sc in infer_papers_by_topic(clause, catalog, min_score=1.4, max_papers=2):
                 cat_scores[pid] = max(cat_scores.get(pid, 0.0), sc * 0.70)
 
-        # Broad corpus-wide hybrid scan (top 60) with top-2 chunk RR per paper (length-debiased)
-        probe = self.backend.retrieve_local(query, q_emb, top_k=60)
+        # Broad corpus-wide hybrid scan (top 60, lightweight unhydrated) for length-debiased paper routing
+        try:
+            probe = self.backend.retrieve_local(query, q_emb, top_k=60, hydrate=False)
+        except TypeError:
+            probe = self.backend.retrieve_local(query, q_emb, top_k=60)
         per_paper_rr: dict[str, list[float]] = {}
         for rank, rec in enumerate(probe, start=1):
             pid = str(rec.get("paper_id") or "")
@@ -898,23 +901,34 @@ class LitGraphRetriever:
 
         rl_cache: dict[tuple, list[dict]] = {}
 
-        def _cached_rl(q_str, q_emb, top_k=6, *, paper_ids=None, lexical_query=None):
+        def _cached_rl(q_str, q_emb, top_k=6, *, paper_ids=None, lexical_query=None, hydrate=True):
             key = (
                 q_str,
                 int(top_k),
                 tuple(sorted(paper_ids)) if paper_ids else None,
                 lexical_query,
+                bool(hydrate),
             )
             cached = rl_cache.get(key)
             if cached is not None:
                 return [dict(item) for item in cached]
-            res = orig_rl(
-                q_str,
-                q_emb,
-                top_k=top_k,
-                paper_ids=paper_ids,
-                lexical_query=lexical_query,
-            )
+            try:
+                res = orig_rl(
+                    q_str,
+                    q_emb,
+                    top_k=top_k,
+                    paper_ids=paper_ids,
+                    lexical_query=lexical_query,
+                    hydrate=hydrate,
+                )
+            except TypeError:
+                res = orig_rl(
+                    q_str,
+                    q_emb,
+                    top_k=top_k,
+                    paper_ids=paper_ids,
+                    lexical_query=lexical_query,
+                )
             rl_cache[key] = [dict(item) for item in res]
             return res
 

@@ -839,6 +839,7 @@ class SQLiteBackend:
         *,
         paper_ids: set[str] | None = None,
         lexical_query: str | None = None,
+        hydrate: bool = True,
     ) -> list[dict]:
         self._ensure_vec_cache()
         if not self._vec_unit_ids:
@@ -972,6 +973,37 @@ class SQLiteBackend:
             top_uids = [uid for uid, _ in sorted(fused_scores.items(), key=lambda kv: kv[1], reverse=True)[:top_k]]
             if not top_uids:
                 return []
+
+            if not hydrate:
+                # Lightweight routing-only return: skip 1-hop parent/neighbor/table/figure/box hydration
+                placeholders = ",".join("?" for _ in top_uids)
+                lite_rows = conn.execute(
+                    f"""
+                    SELECT u.id, u.page_no, u.section, d.filename, d.title
+                    FROM units u
+                    JOIN documents d ON d.id = u.doc_id
+                    WHERE u.id IN ({placeholders})
+                    """,
+                    tuple(top_uids),
+                ).fetchall()
+                by_uid = {int(r["id"]): r for r in lite_rows}
+                out_lite: list[dict] = []
+                for uid in top_uids:
+                    r = by_uid.get(uid)
+                    if r is None:
+                        continue
+                    out_lite.append({
+                        "cid": f"{r['filename']}_u{uid}",
+                        "unit_id": uid,
+                        "paper_id": str(r["filename"]),
+                        "paper_title": str(r["title"] or r["filename"]),
+                        "page_no": int(r["page_no"]),
+                        "section": str(r["section"] or ""),
+                        "text": "",
+                        "signals": sorted(fused_signals.get(uid) or set()),
+                        "score": round(float(fused_scores[uid]), 6),
+                    })
+                return out_lite
 
             # 5. Hydrate winners + 1-hop expansion (prev/next ordinal, page tables, page figures, tight boxes)
             t0 = time.perf_counter()
