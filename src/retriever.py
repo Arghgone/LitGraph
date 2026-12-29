@@ -883,6 +883,64 @@ class LitGraphRetriever:
         active_paper_ids: list[str] | None = None,
         history: list[dict[str, str]] | None = None,
     ) -> dict:
+        """Public retrieve entrypoint with a strictly per-query retrieve_local dedup cache."""
+        backend = self.backend
+        orig_rl = getattr(backend, "retrieve_local", None)
+        if orig_rl is None:
+            return self._retrieve_inner(
+                query,
+                top_k=top_k,
+                rerank=rerank,
+                decompose=decompose,
+                active_paper_ids=active_paper_ids,
+                history=history,
+            )
+
+        rl_cache: dict[tuple, list[dict]] = {}
+
+        def _cached_rl(q_str, q_emb, top_k=6, *, paper_ids=None, lexical_query=None):
+            key = (
+                q_str,
+                int(top_k),
+                tuple(sorted(paper_ids)) if paper_ids else None,
+                lexical_query,
+            )
+            cached = rl_cache.get(key)
+            if cached is not None:
+                return [dict(item) for item in cached]
+            res = orig_rl(
+                q_str,
+                q_emb,
+                top_k=top_k,
+                paper_ids=paper_ids,
+                lexical_query=lexical_query,
+            )
+            rl_cache[key] = [dict(item) for item in res]
+            return res
+
+        backend.retrieve_local = _cached_rl
+        try:
+            return self._retrieve_inner(
+                query,
+                top_k=top_k,
+                rerank=rerank,
+                decompose=decompose,
+                active_paper_ids=active_paper_ids,
+                history=history,
+            )
+        finally:
+            backend.retrieve_local = orig_rl
+
+    def _retrieve_inner(
+        self,
+        query: str,
+        top_k: int | None = None,
+        *,
+        rerank: bool | None = None,
+        decompose: bool | None = None,
+        active_paper_ids: list[str] | None = None,
+        history: list[dict[str, str]] | None = None,
+    ) -> dict:
         t0 = time.perf_counter()
         settings = get_settings()
         k = top_k if top_k is not None else settings.top_k
