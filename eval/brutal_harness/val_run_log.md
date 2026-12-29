@@ -8,3 +8,5 @@
 | 2026-12-29 | `1034298` (Run 1 baseline, `M1` `62b773b`) | `b2_m1_local_all_dev_val.json` | Run 1 baseline (`M1`) | 331 | 0.7764 | 0.3949 / 0.7640 | 0.6739 / 0.6382 | 1.0000 |
 | 2026-12-29 | `5180cc3` + Fix #1 uncommitted (selective EasyOCR GPU) | `b2_m1_local_ocr_all_dev_val.json` | Fix #1 selective local auto-OCR on 18 flagged PDFs | 331 | 0.7976 | 0.3909 / 0.7640 | 0.8261 / 0.6840 | 1.0000 |
 | 2026-12-29 | `3358f21` + #2 uncommitted (`LITGRAPH_ENABLE_TRIGRAM=0`) | `b2_m1_local_ocr_notri_all_dev_val.json` | Fix #2 trigram-off ablation | 331 | 0.7855 | 0.3885 / 0.7480 | 0.8261 / 0.6731 | 1.0000 |
+| 2026-12-29 | `110c336` + #2 uncommitted (rare-token trigram `0.05%`) | `b2_m1_local_ocr_raretri_all_dev_val.json` | Fix #2 corpus-scaled rare-token trigram (`GATE FAIL` on Val MMLB unscoped) | 331 | 0.7885 | 0.3877 / 0.7520 | 0.8261 / 0.6708 | 1.0000 |
+| 2026-12-29 | `ebcb825` + Fix #3 v2 uncommitted (full trigram + hydration deferral) | `b2_m1_local_ocr_fix3_all_dev_val.json` | Fix #3 single-doc protection in `_select_diverse_topk` | 331 | 0.8006 | 0.3967 / 0.7680 | 0.8261 / 0.6840 | 1.0000 |

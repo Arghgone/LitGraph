@@ -131,12 +131,13 @@ def _select_diverse_topk(
     for pid in ordered_pids:
         if pid in target_set and (global_best - best_score[pid]) <= min_rel_margin:
             qualifying.append(pid)
-        elif (global_best - best_score[pid]) <= (min_rel_margin * 0.65):
+        elif (global_best - best_score[pid]) <= (min_rel_margin * 0.45):
             qualifying.append(pid)
+    # Single dominant PDF (no genuine multi-document score competition): return pure rerank order
+    # without forcing distractor floor slots or artificially capping the winning PDF.
     if len(qualifying) < 2:
-        qualifying = sorted(by_paper.keys(), key=lambda p: best_score[p], reverse=True)
-    else:
-        qualifying.sort(key=lambda p: best_score[p], reverse=True)
+        return sorted(content, key=_score, reverse=True)[:top_k]
+    qualifying.sort(key=lambda p: best_score[p], reverse=True)
 
     picked: list[dict] = []
     seen_cids: set[str] = set()
