@@ -461,6 +461,7 @@ class LitGraphReranker:
         target_papers: list[str] | None = None,
         min_per_paper: int = 0,
         score_driven: bool = False,
+        max_cands: int = 22,
     ) -> list[dict]:
         """Score candidates across 1+ queries, apply MMR dedup, and gate on sigmoid relative margin."""
         effective_max_per_page = self.default_max_per_page if max_per_page is None else max_per_page
@@ -488,7 +489,7 @@ class LitGraphReranker:
             deduped_records.append(r)
 
         scored_queries = valid_queries[:3]
-        scored_records = _cap_per_doc_pool(deduped_records, max_cands=22)
+        scored_records = _cap_per_doc_pool(deduped_records, max_cands=max(22, int(max_cands)))
 
         t0 = time.perf_counter()
         joined_q = " ".join(scored_queries)
