@@ -752,6 +752,92 @@ class LitGraphRetriever:
             ordered = self.backend.hydrate_units(ordered)
         return ordered
 
+    def _expand_pool_with_graph(
+        self,
+        query: str,
+        q_emb: list[float],
+        ordered: list[dict],
+        targets: list[str],
+        *,
+        max_linked: int = 3,
+        per_linked_k: int = 2,
+    ) -> tuple[list[dict], int]:
+        """1-hop doc_links expansion strictly for MULTI_PAPER and GLOBAL modes.
+
+        Returns (expanded_pool, n_added_candidates). Safe no-op when doc_links is empty.
+        """
+        expand_fn = getattr(self.backend, "expand_doc_links", None)
+        if not callable(expand_fn) or max_linked <= 0:
+            return ordered, 0
+
+        seed_pids: list[str] = []
+        for pid in targets:
+            if pid and pid != "knowledge-graph" and pid not in seed_pids:
+                seed_pids.append(pid)
+        for rec in sorted(ordered, key=lambda r: float(r.get("score") or 0.0), reverse=True):
+            pid = str(rec.get("paper_id") or "")
+            if pid and pid != "knowledge-graph" and pid not in seed_pids:
+                seed_pids.append(pid)
+            if len(seed_pids) >= max(4, len(targets) + 2):
+                break
+        if not seed_pids:
+            return ordered, 0
+
+        q_terms = _content_tokens(query)
+        linked = expand_fn(seed_pids, query_terms=q_terms, max_docs=max_linked)
+        if not linked:
+            return ordered, 0
+
+        seen_cids = {str(r.get("cid") or "") for r in ordered if r.get("cid")}
+        paper_counts: Counter[str] = Counter(
+            str(r.get("paper_id") or "") for r in ordered if r.get("paper_id")
+        )
+        added: list[dict] = []
+        for edge in linked:
+            lpid = str(edge.get("paper_id") or "")
+            if not lpid or lpid == "knowledge-graph":
+                continue
+            if paper_counts.get(lpid, 0) >= per_linked_k:
+                continue
+            need_k = max(1, per_linked_k - paper_counts.get(lpid, 0))
+            try:
+                hits = self.backend.retrieve_local(
+                    query,
+                    q_emb,
+                    top_k=need_k,
+                    paper_ids={lpid},
+                    lexical_query=query,
+                    hydrate=False,
+                )
+            except TypeError:
+                hits = self.backend.retrieve_local(
+                    query,
+                    q_emb,
+                    top_k=need_k,
+                    paper_ids={lpid},
+                    lexical_query=query,
+                )
+            for h in hits:
+                cid = str(h.get("cid") or "")
+                if not cid or cid in seen_cids:
+                    continue
+                item = dict(h)
+                sigs = list(item.get("signals") or [])
+                if "graph_1hop" not in sigs:
+                    sigs.append("graph_1hop")
+                item["signals"] = sigs
+                item["graph_link_type"] = edge.get("link_type") or ""
+                item["graph_via"] = edge.get("via") or ""
+                seen_cids.add(cid)
+                paper_counts[lpid] += 1
+                added.append(item)
+
+        if not added:
+            return ordered, 0
+        if any(r.get("_needs_hydrate") for r in added) and hasattr(self.backend, "hydrate_units"):
+            added = self.backend.hydrate_units(added)
+        return ordered + added, len(added)
+
     def _federated_clause_candidates(
         self,
         full_query: str,
@@ -1184,6 +1270,14 @@ class LitGraphRetriever:
                     cand_k=max(40, k * 6),
                     mentioned=mentioned,
                 )
+            candidates, graph_added = self._expand_pool_with_graph(
+                effective_query,
+                q_emb,
+                candidates,
+                targets,
+                max_linked=6,
+                per_linked_k=2,
+            )
             recall_ms += (time.perf_counter() - t_r0) * 1000
             raw_candidates = list(candidates)
             effective_k = min(10, max(k, 8))
@@ -1194,7 +1288,7 @@ class LitGraphRetriever:
                     candidates,
                     top_k=len(candidates),
                     score_driven=True,
-                    max_cands=36,
+                    max_cands=36 + graph_added,
                 )
                 reranked = _select_diverse_topk(
                     reranked_all,
@@ -1263,6 +1357,14 @@ class LitGraphRetriever:
                 pool_cap=32,
                 broad_k=60,
             )
+            combined_hits, graph_added = self._expand_pool_with_graph(
+                effective_query,
+                q_emb,
+                combined_hits,
+                targets,
+                max_linked=3,
+                per_linked_k=2,
+            )
             recall_ms += (time.perf_counter() - t_r0) * 1000
             raw_candidates.extend(combined_hits)
             if use_rerank and combined_hits:
@@ -1274,7 +1376,7 @@ class LitGraphRetriever:
                     top_k=len(combined_hits),
                     target_papers=targets,
                     min_per_paper=1,
-                    max_cands=32,
+                    max_cands=32 + graph_added,
                 )
                 records = _select_diverse_topk(
                     reranked_all,

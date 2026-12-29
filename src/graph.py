@@ -104,6 +104,19 @@ class GraphBackend:
     def refresh_internal_links(self, ast_dir=None) -> int:
         return 0
 
+    def rebuild_doc_links(self) -> dict:
+        return {"total": 0, "by_type": {}, "elapsed_ms": 0.0}
+
+    def expand_doc_links(
+        self,
+        seed_paper_ids: list[str],
+        *,
+        query_terms: list[str] | None = None,
+        max_docs: int = 4,
+        min_weight: float = 0.25,
+    ) -> list[dict]:
+        return []
+
     def retrieve_local(
         self,
         query: str,
