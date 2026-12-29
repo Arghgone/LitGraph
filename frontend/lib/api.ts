@@ -24,6 +24,8 @@ export interface StatusResponse {
   hybrid_warm_online: boolean;
   streaming_stt_available?: boolean;
   streaming_stt_engine?: string | null;
+  tinyasr_available?: boolean;
+  tinyasr_engine?: string | null;
   corpus_count: number;
   defaults: StatusDefaults;
 }
@@ -689,6 +691,8 @@ export interface VoiceStatus {
   tts_loaded: string | null;
   streaming_stt_available?: boolean;
   streaming_stt_engine?: string | null;
+  tinyasr_available?: boolean;
+  tinyasr_engine?: string | null;
   voices: VoiceOption[];
 }
 

@@ -205,21 +205,21 @@ export default function LitgraphWorkbench() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("af_heart");
-  const [sttModel, setSttModel] = useState("tiny.en");
+  const [sttModel, setSttModel] = useState("tinyasr");
   const [autoReadReplies, setAutoReadReplies] = useState(false);
 
   useEffect(() => {
     try {
       const v = window.localStorage.getItem("litgraph_tts_voice");
       const m = window.localStorage.getItem("litgraph_stt_model");
-      const migrated = window.localStorage.getItem("litgraph_stt_default_tiny_v1");
+      const migratedTinyAsr = window.localStorage.getItem("litgraph_stt_default_tinyasr_v1");
       const a = window.localStorage.getItem("litgraph_auto_read");
       if (v) setTtsVoice(v);
-      if (!migrated) {
-        window.localStorage.setItem("litgraph_stt_default_tiny_v1", "1");
-        if (!m || m === "auto") {
-          window.localStorage.setItem("litgraph_stt_model", "tiny.en");
-          setSttModel("tiny.en");
+      if (!migratedTinyAsr) {
+        window.localStorage.setItem("litgraph_stt_default_tinyasr_v1", "1");
+        if (!m || m === "auto" || m === "tiny.en") {
+          window.localStorage.setItem("litgraph_stt_model", "tinyasr");
+          setSttModel("tinyasr");
         } else {
           setSttModel(m);
         }

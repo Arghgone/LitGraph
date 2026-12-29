@@ -864,6 +864,469 @@ export async function startWebSocketStreamingRecorder(
 }
 
 /**
+ * Persistent singleton Web Worker client for Telegram's offline TinyASR (WASM SIMD).
+ */
+export interface TinyAsrRecorderHandle {
+  stop: () => Promise<{ text: string; durationSec: number; peak: number }>;
+  cancel: () => void;
+}
+
+export interface TinyAsrRecorderOptions {
+  apiBase?: string;
+  deviceId?: string;
+  acronyms?: string[];
+  onLevel?: (rms01: number) => void;
+  onPartial?: (text: string) => void;
+  onError?: (message: string) => void;
+  maxDurationSec?: number;
+  onMaxDuration?: () => void;
+}
+
+const TINYASR_BASE_ACRONYMS: Record<string, string> = {
+  pdf: "PDF",
+  pdfs: "PDFs",
+  llm: "LLM",
+  llms: "LLMs",
+  rag: "RAG",
+  ai: "AI",
+  ml: "ML",
+  nlp: "NLP",
+  ocr: "OCR",
+  api: "API",
+  sql: "SQL",
+  sqlite: "SQLite",
+  arxiv: "arXiv",
+  litgraph: "LitGraph",
+  dft: "DFT",
+  bft: "BFT",
+  gpu: "GPU",
+  cpu: "CPU",
+  ram: "RAM",
+  vram: "VRAM",
+};
+
+const TINYASR_ACRONYM_STOPWORDS = new Set([
+  "the", "of", "and", "for", "with", "from", "that", "this", "into", "over", "under",
+  "using", "in", "on", "at", "to", "by", "as", "is", "are", "was", "were", "be", "an",
+  "or", "no", "not", "via", "vs", "per", "all", "new", "our", "its", "can", "may", "how",
+  "why", "who", "what", "when",
+]);
+
+function normalizeKnownAcronyms(text: string, extraAcronyms?: string[]): string {
+  if (!text) return "";
+  const map: Record<string, string> = { ...TINYASR_BASE_ACRONYMS };
+  if (extraAcronyms) {
+    for (const raw of extraAcronyms) {
+      const clean = raw.trim();
+      const k = clean.toLowerCase();
+      if (clean.length >= 2 && clean.length <= 10 && !TINYASR_ACRONYM_STOPWORDS.has(k)) {
+        map[k] = clean;
+      }
+    }
+  }
+  return text.replace(/\b([A-Za-z][A-Za-z0-9'-]*)\b/g, (tok) => {
+    const mapped = map[tok.toLowerCase()];
+    return mapped ?? tok;
+  });
+}
+
+class TinyAsrWorkerClient {
+  private worker: Worker | null = null;
+  private readyPromise: Promise<void> | null = null;
+  private initialized = false;
+  private activeOnPartial: ((text: string) => void) | null = null;
+  private activeOnError: ((msg: string) => void) | null = null;
+  private finalResolve: ((text: string) => void) | null = null;
+  private startResolve: (() => void) | null = null;
+  private startReject: ((err: Error) => void) | null = null;
+
+  private ensureWorker(): Worker {
+    if (this.worker) return this.worker;
+    if (typeof Worker === "undefined") {
+      throw new Error("Web Workers unavailable in this browser");
+    }
+    const w = new Worker("/tinyasr-worker.js");
+    w.onmessage = (ev: MessageEvent<{ type?: string; text?: string; detail?: string }>) => {
+      const m = ev.data || {};
+      if (m.type === "started") {
+        const r = this.startResolve;
+        this.startResolve = null;
+        this.startReject = null;
+        r?.();
+        return;
+      }
+      if (m.type === "partial" && typeof m.text === "string") {
+        this.activeOnPartial?.(m.text);
+        return;
+      }
+      if (m.type === "final" && typeof m.text === "string") {
+        const r = this.finalResolve;
+        this.finalResolve = null;
+        r?.(m.text);
+        return;
+      }
+      if (m.type === "error") {
+        const detail = m.detail || "TinyASR worker error";
+        if (this.startReject) {
+          const rej = this.startReject;
+          this.startResolve = null;
+          this.startReject = null;
+          rej(new Error(detail));
+        } else {
+          this.activeOnError?.(detail);
+        }
+      }
+    };
+    w.onerror = (ev) => {
+      const msg = ev.message || "TinyASR worker failed to load";
+      if (this.startReject) {
+        const rej = this.startReject;
+        this.startResolve = null;
+        this.startReject = null;
+        rej(new Error(msg));
+      } else {
+        this.activeOnError?.(msg);
+      }
+    };
+    this.worker = w;
+    return w;
+  }
+
+  async ensureReady(apiBase?: string): Promise<void> {
+    if (this.initialized && this.worker) return;
+    if (this.readyPromise) return this.readyPromise;
+    const base = apiBase ?? getApiBase();
+    const w = this.ensureWorker();
+    this.readyPromise = new Promise<void>((resolve, reject) => {
+      const onInitMsg = (ev: MessageEvent<{ type?: string; detail?: string }>) => {
+        const m = ev.data || {};
+        if (m.type === "ready") {
+          w.removeEventListener("message", onInitMsg);
+          this.initialized = true;
+          resolve();
+        } else if (m.type === "error") {
+          w.removeEventListener("message", onInitMsg);
+          this.readyPromise = null;
+          reject(new Error(m.detail || "TinyASR init failed"));
+        }
+      };
+      w.addEventListener("message", onInitMsg);
+      w.postMessage({ type: "init", apiBase: base, lang: "en" });
+    });
+    return this.readyPromise;
+  }
+
+  async startSession(
+    onPartial: (text: string) => void,
+    onError: (msg: string) => void
+  ): Promise<void> {
+    const w = this.ensureWorker();
+    this.activeOnPartial = onPartial;
+    this.activeOnError = onError;
+    await new Promise<void>((resolve, reject) => {
+      this.startResolve = resolve;
+      this.startReject = reject;
+      w.postMessage({ type: "start", lang: "en" });
+    });
+  }
+
+  pushPcm(pcm: Float32Array): void {
+    if (!this.worker || pcm.length === 0) return;
+    this.worker.postMessage({ type: "push", pcm }, [pcm.buffer]);
+  }
+
+  async finish(lastPartial: string, timeoutMs = 2500): Promise<string> {
+    if (!this.worker) return lastPartial;
+    return new Promise<string>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (this.finalResolve) {
+          this.finalResolve = null;
+          this.activeOnPartial = null;
+          this.activeOnError = null;
+          resolve(lastPartial);
+        }
+      }, timeoutMs);
+      this.finalResolve = (txt: string) => {
+        window.clearTimeout(timer);
+        this.activeOnPartial = null;
+        this.activeOnError = null;
+        resolve(txt);
+      };
+      this.worker!.postMessage({ type: "finish" });
+    });
+  }
+
+  cancel(): void {
+    this.activeOnPartial = null;
+    this.activeOnError = null;
+    this.finalResolve = null;
+    this.startResolve = null;
+    this.startReject = null;
+    try {
+      this.worker?.postMessage({ type: "cancel" });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+let tinyAsrClientSingleton: TinyAsrWorkerClient | null = null;
+
+function getTinyAsrClient(): TinyAsrWorkerClient {
+  if (!tinyAsrClientSingleton) {
+    tinyAsrClientSingleton = new TinyAsrWorkerClient();
+  }
+  return tinyAsrClientSingleton;
+}
+
+export function preloadTinyAsr(apiBase?: string): void {
+  if (typeof window === "undefined" || typeof Worker === "undefined") return;
+  void getTinyAsrClient()
+    .ensureReady(apiBase)
+    .catch(() => {
+      /* silent warm-up; startTinyAsrRecorder will surface/fallback cleanly */
+    });
+}
+
+export async function startTinyAsrRecorder(
+  opts: TinyAsrRecorderOptions = {}
+): Promise<TinyAsrRecorderHandle> {
+  const client = getTinyAsrClient();
+  await client.ensureReady(opts.apiBase);
+
+  const audioConstraints: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    channelCount: 1,
+    ...(opts.deviceId && opts.deviceId !== "default" ? { deviceId: { ideal: opts.deviceId } } : {}),
+  };
+
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new AudioCtx();
+  if (ctx.state === "suspended") {
+    await ctx.resume().catch(() => {});
+  }
+
+  let lastPartial = "";
+  try {
+    await client.startSession(
+      (rawText) => {
+        const clean = normalizeKnownAcronyms(rawText, opts.acronyms);
+        lastPartial = clean;
+        opts.onPartial?.(clean);
+      },
+      (msg) => opts.onError?.(msg)
+    );
+  } catch (err) {
+    stream.getTracks().forEach((t) => t.stop());
+    ctx.close().catch(() => {});
+    throw err;
+  }
+
+  const inputRate = ctx.sampleRate || 48000;
+  const ratio = inputRate / 16000;
+  const CHUNK_SAMPLES = 1440; // ~90ms at 16 kHz
+  const maxDurationSec = opts.maxDurationSec ?? 60;
+  const maxSamples16k = Math.floor(16000 * maxDurationSec);
+
+  const source = ctx.createMediaStreamSource(stream);
+  const dummySink = ctx.createMediaStreamDestination();
+
+  let carry: Float32Array<ArrayBufferLike> = new Float32Array(0);
+  let resamplePos = 0;
+  const pending16k: number[] = [];
+  let totalSamples16k = 0;
+  let maxPeakOverall = 0;
+  let smoothedLevel = 0;
+  let stopped = false;
+  let maxHitFired = false;
+
+  let workletNode: AudioWorkletNode | null = null;
+  let scriptNode: ScriptProcessorNode | null = null;
+  let workletBlobUrl: string | null = null;
+  let watchdogTimer: number | null = null;
+  let sawAnyFrame = false;
+
+  const flushChunk = (count: number) => {
+    if (count <= 0) return;
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i++) out[i] = pending16k[i];
+    pending16k.splice(0, count);
+    client.pushPcm(out);
+  };
+
+  const pushFrame = (samples: Float32Array) => {
+    if (stopped || samples.length === 0) return;
+    let sum = 0;
+    let framePeak = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > framePeak) framePeak = a;
+      sum += samples[i] * samples[i];
+    }
+    const rms = Math.sqrt(sum / samples.length);
+    if (framePeak > maxPeakOverall) maxPeakOverall = framePeak;
+
+    const visual = Math.min(1, Math.pow(rms * 14.0, 0.85));
+    smoothedLevel = smoothedLevel * 0.6 + visual * 0.4;
+    opts.onLevel?.(smoothedLevel);
+
+    if (totalSamples16k >= maxSamples16k) {
+      if (!maxHitFired) {
+        maxHitFired = true;
+        opts.onMaxDuration?.();
+      }
+      return;
+    }
+
+    if (Math.abs(ratio - 1.0) < 1e-6) {
+      for (let i = 0; i < samples.length; i++) {
+        pending16k.push(samples[i]);
+        totalSamples16k += 1;
+      }
+    } else {
+      let merged: Float32Array<ArrayBufferLike>;
+      if (carry.length > 0) {
+        merged = new Float32Array(carry.length + samples.length);
+        merged.set(carry, 0);
+        merged.set(samples, carry.length);
+      } else {
+        merged = samples;
+      }
+      while (resamplePos + ratio <= merged.length) {
+        const fStart = resamplePos;
+        const fEnd = resamplePos + ratio;
+        const iStart = Math.floor(fStart);
+        const iEnd = Math.min(merged.length - 1, Math.floor(fEnd));
+        let acc = 0;
+        let weight = 0;
+        for (let j = iStart; j <= iEnd; j++) {
+          const w = Math.min(fEnd, j + 1) - Math.max(fStart, j);
+          if (w > 0) {
+            acc += merged[j] * w;
+            weight += w;
+          }
+        }
+        pending16k.push(weight > 0 ? acc / weight : 0);
+        totalSamples16k += 1;
+        resamplePos = fEnd;
+      }
+      const consumed = Math.floor(resamplePos);
+      if (consumed > 0 && consumed <= merged.length) {
+        carry = merged.slice(consumed);
+        resamplePos -= consumed;
+      } else {
+        carry = merged;
+      }
+    }
+
+    while (pending16k.length >= CHUNK_SAMPLES) {
+      flushChunk(CHUNK_SAMPLES);
+    }
+  };
+
+  const attachScriptFallback = () => {
+    if (stopped || scriptNode) return;
+    try {
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.disconnect();
+        workletNode = null;
+      }
+    } catch {}
+    scriptNode = ctx.createScriptProcessor(2048, 1, 1);
+    scriptNode.onaudioprocess = (ev) => {
+      sawAnyFrame = true;
+      const ch = ev.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(ch.length);
+      copy.set(ch);
+      pushFrame(copy);
+    };
+    source.connect(scriptNode);
+    scriptNode.connect(dummySink);
+  };
+
+  let usedWorklet = false;
+  if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
+    try {
+      workletBlobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+      await ctx.audioWorklet.addModule(workletBlobUrl);
+      workletNode = new AudioWorkletNode(ctx, "litgraph-pcm-processor");
+      workletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+        if (ev.data) {
+          sawAnyFrame = true;
+          pushFrame(ev.data);
+        }
+      };
+      source.connect(workletNode);
+      workletNode.connect(dummySink);
+      usedWorklet = true;
+      watchdogTimer = window.setTimeout(() => {
+        if (!stopped && !sawAnyFrame) attachScriptFallback();
+      }, 350);
+    } catch {
+      usedWorklet = false;
+    }
+  }
+
+  if (!usedWorklet) {
+    attachScriptFallback();
+  }
+
+  const cleanupAudio = () => {
+    stopped = true;
+    if (watchdogTimer !== null) {
+      window.clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
+    try {
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.disconnect();
+        workletNode = null;
+      }
+      if (scriptNode) {
+        scriptNode.onaudioprocess = null;
+        scriptNode.disconnect();
+        scriptNode = null;
+      }
+      source.disconnect();
+      dummySink.disconnect();
+    } catch {}
+    if (workletBlobUrl) {
+      URL.revokeObjectURL(workletBlobUrl);
+      workletBlobUrl = null;
+    }
+    stream.getTracks().forEach((t) => t.stop());
+    ctx.close().catch(() => {});
+  };
+
+  return {
+    stop: async () => {
+      const peak = maxPeakOverall;
+      const durationSec = totalSamples16k / 16000;
+      cleanupAudio();
+      if (pending16k.length > 0) {
+        flushChunk(pending16k.length);
+      }
+      const rawFinal = await client.finish(lastPartial, 2500);
+      const finalText = normalizeKnownAcronyms(rawFinal || lastPartial, opts.acronyms).trim();
+      return { text: finalText, durationSec, peak };
+    },
+    cancel: () => {
+      cleanupAudio();
+      pending16k.length = 0;
+      client.cancel();
+    },
+  };
+}
+
+/**
  * LocalAgreement / trailing-word stabilization for live STT previews.
  * - Longest common word prefix across consecutive polls = confirmed stable text.
  * - While speech is still ongoing (no pause yet) and the latest transcript extends

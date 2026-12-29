@@ -51,8 +51,12 @@ from src.streaming_stt import (
     preload_streaming_stt_async,
 )
 from src.voice_engine import (
+    TINYASR_ALLOWED_FILES,
+    TINYASR_ENGINE,
     _maybe_evict_idle as _evict_idle_voice_models,
+    is_tinyasr_available,
     synthesize_wav_bytes,
+    tinyasr_assets_dir,
     transcribe_wav_bytes,
     unload_voice_models,
     voice_status,
@@ -785,6 +789,8 @@ def get_status() -> dict[str, Any]:
         "hybrid_warm_online": hybrid_online,
         "streaming_stt_available": is_streaming_stt_available(),
         "streaming_stt_engine": STREAMING_STT_ENGINE if is_streaming_stt_available() else None,
+        "tinyasr_available": is_tinyasr_available(),
+        "tinyasr_engine": TINYASR_ENGINE if is_tinyasr_available() else None,
         "corpus_count": len(corpus),
         "defaults": {
             "top_k": s.top_k,
@@ -2578,9 +2584,28 @@ def _reconcile_cached_docs_into_db(retriever: LitGraphRetriever) -> int:
 def api_voice_status() -> dict[str, Any]:
     out = voice_status()
     streaming_ok = is_streaming_stt_available()
+    tinyasr_ok = is_tinyasr_available()
     out["streaming_stt_available"] = streaming_ok
     out["streaming_stt_engine"] = STREAMING_STT_ENGINE if streaming_ok else None
+    out["tinyasr_available"] = tinyasr_ok
+    out["tinyasr_engine"] = TINYASR_ENGINE if tinyasr_ok else None
     return out
+
+
+@app.get("/api/voice/tinyasr/{filename}")
+def api_voice_tinyasr_asset(filename: str) -> FileResponse:
+    media_type = TINYASR_ALLOWED_FILES.get(filename)
+    if not media_type:
+        raise HTTPException(status_code=404, detail="Unknown TinyASR asset")
+    asset_path = (tinyasr_assets_dir() / filename).resolve()
+    base_dir = tinyasr_assets_dir().resolve()
+    if asset_path.parent != base_dir or not asset_path.is_file():
+        raise HTTPException(status_code=404, detail="TinyASR asset not found")
+    return FileResponse(
+        path=str(asset_path),
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 def _extract_workspace_acronyms(active_paper_id: str = "") -> list[str]:

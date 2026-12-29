@@ -55,7 +55,7 @@ export function SettingsDrawer({
   onOpenDiagnostics,
   ttsVoice = "af_heart",
   onChangeTtsVoice,
-  sttModel = "tiny.en",
+  sttModel = "tinyasr",
   onChangeSttModel,
   autoReadReplies = false,
   onToggleAutoRead,
@@ -262,22 +262,27 @@ export function SettingsDrawer({
                   <span
                     className="shrink-0 whitespace-nowrap text-[10px]"
                     title={
-                      voiceStatus?.streaming_stt_available && sttModel === "auto"
-                        ? "Zipformer live + base.en polish"
-                        : undefined
+                      voiceStatus?.tinyasr_available && sttModel === "tinyasr"
+                        ? "TinyASR WASM SIMD (36 MB local)"
+                        : voiceStatus?.streaming_stt_available && sttModel === "auto"
+                          ? "Zipformer live + base.en polish"
+                          : undefined
                     }
                   >
                     {voiceStatus
                       ? (() => {
                           const streamingOk = Boolean(voiceStatus.streaming_stt_available);
+                          const tinyAsrOk = Boolean(voiceStatus.tinyasr_available);
                           const sttLabel =
-                            sttModel === "zipformer" && streamingOk
-                              ? "ZIPFORMER"
-                              : sttModel === "auto" && streamingOk
-                                ? "HYBRID"
-                                : sttModel === "tiny.en" || sttModel === "base.en" || sttModel === "small.en"
-                                  ? sttModel.toUpperCase()
-                                  : (voiceStatus.stt_tier || "TINY.EN").toUpperCase();
+                            sttModel === "tinyasr" && tinyAsrOk
+                              ? "TINYASR"
+                              : sttModel === "zipformer" && streamingOk
+                                ? "ZIPFORMER"
+                                : sttModel === "auto" && streamingOk
+                                  ? "HYBRID"
+                                  : sttModel === "tiny.en" || sttModel === "base.en" || sttModel === "small.en"
+                                    ? sttModel.toUpperCase()
+                                    : (voiceStatus.stt_tier || "TINY.EN").toUpperCase();
                           return `STT: ${sttLabel} · TTS ${voiceStatus.tts_tier}`;
                         })()
                       : "Checking…"}
@@ -311,8 +316,9 @@ export function SettingsDrawer({
                 {onChangeSttModel && (() => {
                   const cachedList = voiceStatus?.cached_stt_tiers ?? voiceStatus?.stt?.cached_tiers;
                   const streamingAvailable = voiceStatus?.streaming_stt_available;
+                  const tinyAsrAvailable = voiceStatus?.tinyasr_available;
                   const tierOpts: Array<{ id: string; label: string }> = [
-                    { id: "tiny.en", label: "tiny.en (Fastest)" },
+                    { id: "tiny.en", label: "tiny.en (Fastest Whisper)" },
                     { id: "base.en", label: "base.en (Balanced)" },
                     { id: "small.en", label: "small.en (Best)" },
                   ];
@@ -324,13 +330,8 @@ export function SettingsDrawer({
                         onChange={(e) => onChangeSttModel(e.target.value)}
                         className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#949cfe]/60"
                       >
-                        <option value="auto">
-                          {streamingAvailable
-                            ? "Auto (Instant Live + Accurate Polish)"
-                            : "Auto (Memory-Aware)"}
-                        </option>
-                        <option value="zipformer" disabled={streamingAvailable === false}>
-                          zipformer (Instant Live){streamingAvailable === false ? " (unavailable)" : ""}
+                        <option value="tinyasr" disabled={tinyAsrAvailable === false}>
+                          TinyASR (Instant Offline · 32 MB){tinyAsrAvailable === false ? " (unavailable)" : ""}
                         </option>
                         {tierOpts.map((opt) => {
                           const isCached = !cachedList || cachedList.includes(opt.id);
@@ -340,6 +341,14 @@ export function SettingsDrawer({
                             </option>
                           );
                         })}
+                        <option value="auto">
+                          {streamingAvailable
+                            ? "auto (Hybrid Zipformer + base.en)"
+                            : "Auto (Memory-Aware)"}
+                        </option>
+                        <option value="zipformer" disabled={streamingAvailable === false}>
+                          zipformer (Instant Live){streamingAvailable === false ? " (unavailable)" : ""}
+                        </option>
                       </select>
                     </label>
                   );

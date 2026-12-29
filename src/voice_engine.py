@@ -29,6 +29,33 @@ VOICE_DIR = ROOT / "data" / "models" / "voice"
 STT_CACHE_DIR = VOICE_DIR / "stt"
 IDLE_UNLOAD_SEC = 300.0  # Reclaim RAM after 5 min idle
 
+TINYASR_ENGINE = "tinyasr-en-ru-uk"
+TINYASR_ALLOWED_FILES = {
+    "tinyasr.wasm": "application/wasm",
+    "tinyasr-relaxed.wasm": "application/wasm",
+    "en-ru-uk.tzf": "application/octet-stream",
+    "silero_vad.onnx": "application/octet-stream",
+}
+
+
+def tinyasr_assets_dir() -> Path:
+    """Resolve local TinyASR offline asset directory (overridable via LITGRAPH_TINYASR_MODEL_DIR)."""
+    env_dir = os.environ.get("LITGRAPH_TINYASR_MODEL_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    return ROOT / "models" / "tinyasr"
+
+
+def is_tinyasr_available() -> bool:
+    """Return True iff the required TinyASR WASM and model assets are staged locally."""
+    d = tinyasr_assets_dir()
+    if not d.is_dir():
+        return False
+    return all(
+        (d / fn).is_file() and (d / fn).stat().st_size > 0
+        for fn in ("en-ru-uk.tzf", "silero_vad.onnx", "tinyasr.wasm")
+    )
+
 DEFAULT_KOKORO_VOICES = [
     {"id": "af_heart", "label": "Heart (US Female)", "lang": "en-us"},
     {"id": "af_bella", "label": "Bella (US Female)", "lang": "en-us"},

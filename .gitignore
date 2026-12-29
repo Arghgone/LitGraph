@@ -15,6 +15,9 @@ models/*.exe
 models/*.bat
 models/*.onnx
 models/sherpa-onnx-streaming-zipformer-en-2023-06-26/
+models/tinyasr/
+models/*.tzf
+models/*.wasm
 *.log
 # Data & Caches
 data/

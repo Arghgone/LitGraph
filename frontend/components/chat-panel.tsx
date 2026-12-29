@@ -11,11 +11,14 @@ import { ArrowUp, BookOpen, Bookmark, Check, ChevronDown, ChevronUp, Copy, EyeOf
 
 import { exportAudit, getVoiceStatus, synthesizeSpeechOffline, transcribeAudioOffline, warmupOfflineStt, type CorpusItem, type EvidenceRecord, type VoiceStatus } from "@/lib/api";
 import {
+  preloadTinyAsr,
   splitSpeechChunks,
   stabilizePartialTranscript,
   startOfflineMicRecorder,
+  startTinyAsrRecorder,
   startWebSocketStreamingRecorder,
   type OfflineRecorderHandle,
+  type TinyAsrRecorderHandle,
   type WebSocketStreamingRecorderHandle,
 } from "@/lib/offline-audio";
 import { soundFX } from "@/lib/sound";
@@ -111,14 +114,20 @@ function formatSourcePaperLabel(rawId: string): string {
 function useLiveVoiceDictation(
   onCommit: (spoken: string) => void,
   disabled: boolean,
-  sttModel = "tiny.en",
+  sttModel = "tinyasr",
   activePaperId?: string | null,
-  streamingAvailable = false
+  streamingAvailable = false,
+  tinyAsrAvailable = false,
+  activePaperAcronyms: string[] = []
 ) {
   const activePaperIdRef = useRef(activePaperId);
   activePaperIdRef.current = activePaperId;
   const streamingAvailableRef = useRef(streamingAvailable);
   streamingAvailableRef.current = streamingAvailable;
+  const tinyAsrAvailableRef = useRef(tinyAsrAvailable);
+  tinyAsrAvailableRef.current = tinyAsrAvailable;
+  const activePaperAcronymsRef = useRef(activePaperAcronyms);
+  activePaperAcronymsRef.current = activePaperAcronyms;
   const [supported, setSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const [thinking, setThinking] = useState(false);
@@ -141,6 +150,7 @@ function useLiveVoiceDictation(
 
   const recorderRef = useRef<OfflineRecorderHandle | null>(null);
   const wsRecorderRef = useRef<WebSocketStreamingRecorderHandle | null>(null);
+  const tinyAsrRecorderRef = useRef<TinyAsrRecorderHandle | null>(null);
   const finalAbortRef = useRef<AbortController | null>(null);
   const stoppingVoiceRef = useRef(false);
   const stopGenRef = useRef(0);
@@ -160,6 +170,8 @@ function useLiveVoiceDictation(
       finalAbortRef.current?.abort();
       wsRecorderRef.current?.cancel();
       wsRecorderRef.current = null;
+      tinyAsrRecorderRef.current?.cancel();
+      tinyAsrRecorderRef.current = null;
       recorderRef.current?.cancel();
       recorderRef.current = null;
     };
@@ -203,6 +215,10 @@ function useLiveVoiceDictation(
       wsRecorderRef.current.cancel();
       wsRecorderRef.current = null;
     }
+    if (tinyAsrRecorderRef.current) {
+      tinyAsrRecorderRef.current.cancel();
+      tinyAsrRecorderRef.current = null;
+    }
     if (recorderRef.current) {
       recorderRef.current.cancel();
       recorderRef.current = null;
@@ -224,6 +240,63 @@ function useLiveVoiceDictation(
     if (stoppingVoiceRef.current) return;
     stoppingVoiceRef.current = true;
     const myGen = ++stopGenRef.current;
+
+    // TinyASR WASM Worker path (continuous listening -> polishing -> settling morph)
+    const taRec = tinyAsrRecorderRef.current;
+    if (taRec) {
+      audioLevelRef.current = 0;
+      const currentDraft = (prevDisplayedPartialRef.current || latestPartialRef.current).trim();
+      setListening(false);
+      setPolishing(true);
+      setThinking(true);
+      try {
+        const stopped = await taRec.stop();
+        if (stopGenRef.current !== myGen) return;
+        tinyAsrRecorderRef.current = null;
+        const finalText = (stopped.text || latestPartialRef.current).trim();
+        if (!finalText) {
+          resetVoiceOverlay();
+          showTransientError(
+            stopped.peak < 0.0005 || stopped.durationSec < 0.15
+              ? "No mic audio detected — check Settings → Voice → Microphone"
+              : "Could not hear clear speech — try speaking closer to the mic"
+          );
+          return;
+        }
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        const unchanged = !currentDraft || finalText === currentDraft;
+        if (reduced || unchanged) {
+          onCommitRef.current(finalText);
+          setErrorMsg(null);
+          resetVoiceOverlay();
+          return;
+        }
+        pendingFinalCommitRef.current = finalText;
+        setPolishing(false);
+        setThinking(false);
+        setPolishedTranscript(finalText);
+        setSettling(true);
+        if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = setTimeout(() => {
+          if (stopGenRef.current === myGen) completeSettle();
+        }, 650);
+      } catch (err) {
+        if (stopGenRef.current === myGen) {
+          tinyAsrRecorderRef.current = null;
+          const fallback = latestPartialRef.current.trim();
+          if (fallback) {
+            onCommitRef.current(fallback);
+            setErrorMsg(null);
+          } else {
+            showTransientError(err instanceof Error ? err.message : "TinyASR transcription failed");
+          }
+          resetVoiceOverlay();
+        }
+      }
+      return;
+    }
 
     // WebSocket Zipformer path: 0ms commit in pure "zipformer" mode, or continuous
     // listening -> polishing -> settling in-place morph in Hybrid "auto" mode.
@@ -312,7 +385,7 @@ function useLiveVoiceDictation(
         if (stopped.wav.size > 44 && durationSec >= 0.15) {
           try {
             const res = await transcribeAudioOffline(stopped.wav, {
-              model: sttModelRef.current,
+              model: sttModelRef.current === "tinyasr" ? "tiny.en" : sttModelRef.current,
               partial: false,
               signal: abortCtrl.signal,
               activePaperId: activePaperIdRef.current ?? undefined,
@@ -397,6 +470,37 @@ function useLiveVoiceDictation(
       /* ignore */
     }
 
+    if (sttModelRef.current === "tinyasr" && tinyAsrAvailableRef.current) {
+      try {
+        const taHandle = await startTinyAsrRecorder({
+          deviceId,
+          acronyms: activePaperAcronymsRef.current,
+          maxDurationSec: 60,
+          onLevel: (lv) => {
+            audioLevelRef.current = lv;
+          },
+          onPartial: (text) => {
+            if (!text) return;
+            setErrorMsg(null);
+            latestPartialRef.current = text;
+            prevRawPartialRef.current = text;
+            prevDisplayedPartialRef.current = text;
+            setTranscript(text);
+          },
+          onError: (msg) => showTransientError(msg),
+          onMaxDuration: () => {
+            void stop(false);
+          },
+        });
+        tinyAsrRecorderRef.current = taHandle;
+        setListening(true);
+        return;
+      } catch (err) {
+        console.warn("[LitGraph STT] TinyASR unavailable, falling back to tiny.en:", err);
+        tinyAsrRecorderRef.current = null;
+      }
+    }
+
     const isHybridAuto = sttModelRef.current === "auto" && streamingAvailableRef.current;
     const isPureZipformer = sttModelRef.current === "zipformer";
     const wantStreaming = isHybridAuto || isPureZipformer;
@@ -448,7 +552,8 @@ function useLiveVoiceDictation(
       }
     }
 
-    warmupOfflineStt(sttModelRef.current);
+    const whisperModel = sttModelRef.current === "tinyasr" ? "tiny.en" : sttModelRef.current;
+    warmupOfflineStt(whisperModel);
     try {
       const handle = await startOfflineMicRecorder({
         deviceId,
@@ -463,7 +568,7 @@ function useLiveVoiceDictation(
         },
         onPartialAudio: async (wav, signal, meta) => {
           const res = await transcribeAudioOffline(wav, {
-            model: sttModelRef.current,
+            model: whisperModel,
             partial: true,
             signal,
             activePaperId: activePaperIdRef.current ?? undefined,
@@ -1014,7 +1119,7 @@ export function ChatPanel({
   profileName = "",
   activeWorkspace = "default",
   ttsVoice = "af_heart",
-  sttModel = "tiny.en",
+  sttModel = "tinyasr",
   autoReadReplies = false,
   onNewChat,
   onToggleIncognito,
@@ -1165,6 +1270,15 @@ export function ChatPanel({
     };
   }, []);
   const streamingSttAvailable = Boolean(voiceGate?.streaming_stt_available);
+  const tinyAsrAvailable = Boolean(voiceGate?.tinyasr_available);
+  const activePaperAcronyms = useMemo(() => {
+    if (!activePdfPaperId) return [];
+    const match = (corpus ?? []).find(
+      (c) => c.paper_id.toLowerCase() === activePdfPaperId.toLowerCase()
+    );
+    const title = match?.title || "";
+    return title ? (title.match(/\b[A-Z]{2,7}\b/g) ?? []) : [];
+  }, [activePdfPaperId, corpus]);
   useEffect(() => {
     if ((sttModel === "zipformer" || sttModel === "auto") && streamingSttAvailable) {
       warmupOfflineStt("zipformer");
@@ -1175,10 +1289,12 @@ export function ChatPanel({
     composerDisabled,
     sttModel,
     activePdfPaperId,
-    streamingSttAvailable
+    streamingSttAvailable,
+    tinyAsrAvailable,
+    activePaperAcronyms
   );
   const sttBlocked = voiceGate
-    ? !(streamingSttAvailable || Boolean(voiceGate.stt?.available ?? voiceGate.stt_ready))
+    ? !(tinyAsrAvailable || streamingSttAvailable || Boolean(voiceGate.stt?.available ?? voiceGate.stt_ready))
     : false;
   const ttsBlocked = voiceGate ? !(voiceGate.tts?.available ?? voiceGate.tts_ready) : false;
   const sttBlockReason = voiceGate?.stt?.reason || "Offline STT model not available";
@@ -2678,10 +2794,12 @@ export function ChatPanel({
                   tabIndex={-1}
                   onMouseEnter={() => {
                     if (sttBlocked) return;
-                    if (sttModel === "auto" && streamingSttAvailable) {
+                    if (sttModel === "tinyasr" && tinyAsrAvailable) {
+                      preloadTinyAsr();
+                    } else if (sttModel === "auto" && streamingSttAvailable) {
                       warmupOfflineStt("base.en");
                     } else {
-                      warmupOfflineStt(sttModel);
+                      warmupOfflineStt(sttModel === "tinyasr" ? "tiny.en" : sttModel);
                     }
                   }}
                   onMouseDown={(e) => e.preventDefault()}
