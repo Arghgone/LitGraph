@@ -17,9 +17,11 @@ Strict rules enforced:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
+import pickle
 import re
 import sqlite3
 import sys
@@ -47,7 +49,87 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--smoke-pdfs", default="")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--no-resume", action="store_true")
+    ap.add_argument("--sqlite-cache", default="", help="Optional path to eval-only SQLite KV cache DB")
     return ap.parse_args()
+
+
+def _canonicalize_for_key(obj: Any) -> Any:
+    """Convert args/kwargs (including numpy arrays) into a deterministic JSON-serializable structure."""
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    if isinstance(obj, (list, tuple)):
+        return [_canonicalize_for_key(x) for x in obj]
+    if isinstance(obj, (set, frozenset)):
+        items = [_canonicalize_for_key(x) for x in obj]
+        return {"__set__": sorted(items, key=lambda x: json.dumps(x, sort_keys=True, default=str))}
+    if isinstance(obj, dict):
+        return {str(k): _canonicalize_for_key(v) for k, v in sorted(obj.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(obj, (bytes, bytearray)):
+        return {"__bytes__": hashlib.sha256(bytes(obj)).hexdigest()}
+    if hasattr(obj, "tobytes") and hasattr(obj, "shape") and hasattr(obj, "dtype"):
+        raw = obj.tobytes()
+        return {
+            "__ndarray__": True,
+            "shape": list(obj.shape),
+            "dtype": str(obj.dtype),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+    return {"__repr__": repr(obj)}
+
+
+class EvalSQLiteCache:
+    """Eval-only SQLite KV cache for backend.retrieve_local & backend.hydrate_units (never used in src/)."""
+
+    def __init__(self, cache_path: Path, corpus_db_path: Path) -> None:
+        self.cache_path = cache_path
+        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        st = corpus_db_path.stat()
+        self.db_size = int(st.st_size)
+        self.db_mtime_ns = int(st.st_mtime_ns)
+        self.hits = 0
+        self.misses = 0
+        self._conn = sqlite3.connect(str(self.cache_path), timeout=30)
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS kv_cache (key TEXT PRIMARY KEY, payload BLOB NOT NULL)"
+        )
+        self._conn.commit()
+
+    def make_key(self, method_name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+        doc = {
+            "db_size": self.db_size,
+            "db_mtime_ns": self.db_mtime_ns,
+            "method": method_name,
+            "args": _canonicalize_for_key(args),
+            "kwargs": _canonicalize_for_key(kwargs),
+        }
+        raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
+    def get(self, key: str) -> tuple[Any, float] | None:
+        row = self._conn.execute("SELECT payload FROM kv_cache WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            self.misses += 1
+            return None
+        self.hits += 1
+        return pickle.loads(row[0])
+
+    def put(self, key: str, result: Any, elapsed_ms: float) -> None:
+        blob = pickle.dumps((result, float(elapsed_ms)), protocol=pickle.HIGHEST_PROTOCOL)
+        self._conn.execute(
+            "INSERT OR REPLACE INTO kv_cache (key, payload) VALUES (?, ?)",
+            (key, sqlite3.Binary(blob)),
+        )
+        self._conn.commit()
+
+    def count(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) FROM kv_cache").fetchone()
+        return int(row[0]) if row else 0
+
+    def close(self) -> None:
+        try:
+            self._conn.close()
+        except Exception:
+            pass
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -562,7 +644,7 @@ def main() -> int:
     from src.retriever import LitGraphRetriever
 
     # Monkey-patch timing wrappers for embed_ms / sqlite_ms (read-only, zero src edits)
-    stage_t = {"embed_ms": 0.0, "sqlite_ms": 0.0}
+    stage_t = {"embed_ms": 0.0, "sqlite_ms": 0.0, "est_sqlite_ms": 0.0}
     orig_embed_texts = sg.embed_texts
 
     def _timed_embed_texts(*a, **kw):
@@ -585,13 +667,50 @@ def main() -> int:
     scdb.get_workspace_paths = _patched_gwp
     backend = scdb.SQLiteBackend(workspace_id="default")
 
+    eval_cache: EvalSQLiteCache | None = None
+    if str(args.sqlite_cache or "").strip():
+        eval_cache = EvalSQLiteCache(Path(args.sqlite_cache).resolve(), db_path)
+        print(f"[{args.label}] Eval SQLite cache enabled: {eval_cache.cache_path} (existing entries={eval_cache.count()})", flush=True)
+
     orig_ret_local = backend.retrieve_local
     def _timed_ret_local(*a, **kw):
+        if eval_cache is not None:
+            key = eval_cache.make_key("retrieve_local", a, kw)
+            hit = eval_cache.get(key)
+            if hit is not None:
+                res, uncached_ms = hit
+                stage_t["est_sqlite_ms"] += uncached_ms
+                return res
+            t0 = time.perf_counter()
+            res = orig_ret_local(*a, **kw)
+            el = (time.perf_counter() - t0) * 1000.0
+            stage_t["sqlite_ms"] += el
+            stage_t["est_sqlite_ms"] += el
+            eval_cache.put(key, res, el)
+            return res
         t0 = time.perf_counter()
         res = orig_ret_local(*a, **kw)
         stage_t["sqlite_ms"] += (time.perf_counter() - t0) * 1000.0
         return res
     backend.retrieve_local = _timed_ret_local
+
+    if eval_cache is not None and hasattr(backend, "hydrate_units"):
+        orig_hydrate = backend.hydrate_units
+        def _cached_hydrate(*a, **kw):
+            key = eval_cache.make_key("hydrate_units", a, kw)
+            hit = eval_cache.get(key)
+            if hit is not None:
+                res, uncached_ms = hit
+                stage_t["est_sqlite_ms"] += uncached_ms
+                return res
+            t0 = time.perf_counter()
+            res = orig_hydrate(*a, **kw)
+            el = (time.perf_counter() - t0) * 1000.0
+            stage_t["sqlite_ms"] += el
+            stage_t["est_sqlite_ms"] += el
+            eval_cache.put(key, res, el)
+            return res
+        backend.hydrate_units = _cached_hydrate
 
     inner_reranker = get_reranker()
     proxy = RerankerCaptureProxy(inner_reranker)
@@ -633,10 +752,11 @@ def main() -> int:
         q_text = str(q.get("query") or "")
         parent_pdfs = q.get("parent_pdfs") or []
 
-        def _exec_one(active_pids: list[str] | None, scope_label: str) -> tuple[dict[str, Any], float, float, float, float]:
+        def _exec_one(active_pids: list[str] | None, scope_label: str) -> tuple[dict[str, Any], float, float, float, float, float]:
             proxy.reset()
             stage_t["embed_ms"] = 0.0
             stage_t["sqlite_ms"] = 0.0
+            stage_t["est_sqlite_ms"] = 0.0
             t0 = time.perf_counter()
             res = retriever.retrieve(
                 q_text,
@@ -654,16 +774,16 @@ def main() -> int:
                 parsed_pages=parsed_pages,
                 scope_label=scope_label,
             )
-            return sc, tot_ms, stage_t["embed_ms"], stage_t["sqlite_ms"], proxy.rerank_ms
+            return sc, tot_ms, stage_t["embed_ms"], stage_t["sqlite_ms"], stage_t["est_sqlite_ms"], proxy.rerank_ms
 
         unscoped_sc = None
         if bm == "mmlongbench_doc" and parent_pdfs:
             # Primary = doc-scoped (and also record unscoped for answerables)
-            primary_sc, tot_ms, emb_ms, sq_ms, rr_ms = _exec_one(parent_pdfs, "doc_scoped")
+            primary_sc, tot_ms, emb_ms, sq_ms, est_sq_ms, rr_ms = _exec_one(parent_pdfs, "doc_scoped")
             if not q.get("unanswerable"):
-                unscoped_sc, _, _, _, _ = _exec_one(None, "unscoped")
+                unscoped_sc, _, _, _, _, _ = _exec_one(None, "unscoped")
         else:
-            primary_sc, tot_ms, emb_ms, sq_ms, rr_ms = _exec_one(None, "corpus_wide")
+            primary_sc, tot_ms, emb_ms, sq_ms, est_sq_ms, rr_ms = _exec_one(None, "corpus_wide")
 
         row = {
             "id": qid,
@@ -675,6 +795,7 @@ def main() -> int:
             "total_ms": round(tot_ms, 1),
             "embed_ms": round(emb_ms, 1),
             "sqlite_ms": round(sq_ms, 1),
+            "est_sqlite_ms": round(est_sq_ms, 1),
             "rerank_ms": round(rr_ms, 1),
             **primary_sc,
         }
@@ -700,6 +821,17 @@ def main() -> int:
     dev_rows = [r for r in ordered_rows if r["split"] == "dev"]
     val_rows = [r for r in ordered_rows if r["split"] == "val"]
 
+    cache_stats = None
+    if eval_cache is not None:
+        cache_stats = {
+            "path": str(eval_cache.cache_path),
+            "entries": eval_cache.count(),
+            "hits": eval_cache.hits,
+            "misses": eval_cache.misses,
+        }
+        print(f"[{args.label}] Eval SQLite cache stats: {cache_stats}", flush=True)
+        eval_cache.close()
+
     report = {
         "label": args.label,
         "repo_root": str(repo_root),
@@ -710,6 +842,7 @@ def main() -> int:
         "peak_ram_mb": peak_ram,
         "peak_vram_mb": peak_vram,
         "wall_s": round(time.perf_counter() - t_all, 1),
+        "sqlite_cache": cache_stats,
         "page_normalization": {
             "vidore_v3": "native 1-indexed in queries_unified.json",
             "mmlongbench_doc": "native 1-indexed (clamp max(1, p))",

@@ -8,19 +8,227 @@ import re
 import threading
 import time
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
-from src.config import FASTEMBED_CACHE_DIR, get_settings
+from src.config import FASTEMBED_CACHE_DIR, MODELS_DIR, get_settings
 from src.telemetry import log_event, timed_span
 
 MD_SEP_LINE_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _RERANKER_LOCK = threading.RLock()
 _RERANKER_CACHE: dict[tuple[str, bool], "LitGraphReranker"] = {}
+DEFAULT_MINILM_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
 
 
 def _sigmoid(logit: float) -> float:
     return 1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, logit))))
+
+
+def _prob_to_logit(prob: float, *, eps: float = 1e-6) -> float:
+    p = max(eps, min(1.0 - eps, float(prob)))
+    return math.log(p / (1.0 - p))
+
+
+def _resolve_reranker_model_name(model_name: str | None = None) -> str:
+    """Resolve explicit model_name > LITGRAPH_RERANKER_MODEL > settings.reranker_model."""
+    if model_name and model_name.strip():
+        return model_name.strip()
+    env_override = os.getenv("LITGRAPH_RERANKER_MODEL", "").strip()
+    if env_override:
+        return env_override
+    return get_settings().reranker_model
+
+
+def _resolve_local_ettin_dir(model_name: str) -> Path | None:
+    """Return local Ettin/ModernBERT ONNX directory when model_name selects it."""
+    norm = (model_name or "").strip()
+    if not norm:
+        return None
+    low = norm.lower().replace("\\", "/")
+    if low in {
+        "ettin-reranker-150m-v1",
+        "cross-encoder/ettin-reranker-150m-v1",
+        "ettin_reranker_150m_v1",
+    }:
+        cand = MODELS_DIR / "ettin_reranker_150m_v1"
+        if (cand / "onnx").is_dir() and (cand / "tokenizer.json").is_file():
+            return cand
+        return None
+    p = Path(norm)
+    if p.is_dir() and (p / "onnx").is_dir() and (p / "tokenizer.json").is_file():
+        return p
+    return None
+
+
+def _filter_onnx_inputs(feeds: dict[str, Any], expected_names: set[str]) -> dict[str, Any]:
+    """Keep only inputs declared by session.get_inputs() (ModernBERT omits token_type_ids)."""
+    return {k: v for k, v in feeds.items() if k in expected_names}
+
+
+def _map_rerank_scores(
+    raw_score: float,
+    *,
+    is_probability: bool,
+    logit_bias: float = 0.0,
+    logit_scale: float = 1.0,
+) -> tuple[float, float]:
+    """Return (cal_logit, confidence) on a unified MiniLM-compatible logit scale with confidence=sigmoid(cal_logit)."""
+    val = float(raw_score)
+    if not math.isfinite(val):
+        return -20.0, 0.0
+    if is_probability:
+        conf = max(0.0, min(1.0, val))
+        logit = _prob_to_logit(conf)
+        return logit, conf
+    scale = max(0.05, float(logit_scale))
+    cal_logit = (val - float(logit_bias)) * scale
+    conf = _sigmoid(cal_logit)
+    return cal_logit, conf
+
+
+def _gelu_np(x: Any) -> Any:
+    """Exact GELU activation in NumPy (matching torch.nn.GELU)."""
+    import numpy as np
+
+    vec_erf = np.vectorize(math.erf, otypes=[np.float32])
+    return 0.5 * x * (1.0 + vec_erf(x / math.sqrt(2.0)))
+
+
+class _EttinHead:
+    """NumPy implementation of Ettin/ModernBERT modules.json scoring head."""
+
+    def __init__(self, model_dir: Path) -> None:
+        import numpy as np
+        from safetensors.numpy import load_file
+
+        d2 = load_file(str(model_dir / "2_Dense" / "model.safetensors"))
+        ln = load_file(str(model_dir / "3_LayerNorm" / "model.safetensors"))
+        d4 = load_file(str(model_dir / "4_Dense" / "model.safetensors"))
+        self.w2 = d2["linear.weight"].astype(np.float32)
+        self.ln_w = ln.get("norm.weight", ln.get("weight")).astype(np.float32)
+        self.ln_b = ln.get("norm.bias", ln.get("bias")).astype(np.float32)
+        self.w4 = d4["linear.weight"].astype(np.float32)
+        self.b4 = d4["linear.bias"].astype(np.float32)
+
+    def __call__(self, last_hidden: Any) -> Any:
+        import numpy as np
+
+        x = last_hidden[:, 0, :].astype(np.float32)
+        x = _gelu_np(x @ self.w2.T)
+        mean = x.mean(axis=-1, keepdims=True)
+        var = x.var(axis=-1, keepdims=True)
+        x = (x - mean) / np.sqrt(var + 1e-5)
+        x = x * self.ln_w + self.ln_b
+        return (x @ self.w4.T + self.b4).reshape(-1)
+
+
+class _EttinOnnxCrossEncoder:
+    """GPU ONNX Runtime cross-encoder wrapper for ModernBERT/Ettin with dynamic padding."""
+
+    def __init__(self, model_dir: Path, *, max_length: int = 1024) -> None:
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        if hasattr(ort, "preload_dlls"):
+            try:
+                ort.preload_dlls(directory="")
+            except Exception:
+                pass
+
+        onnx_path = model_dir / "onnx" / "model_O4.onnx"
+        if not onnx_path.is_file():
+            onnx_path = model_dir / "onnx" / "model.onnx"
+        if not onnx_path.is_file():
+            raise FileNotFoundError(f"No ONNX model found under {model_dir / 'onnx'}")
+
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self._sess = ort.InferenceSession(
+            str(onnx_path),
+            sess_options=so,
+            providers=[
+                ("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}),
+                "CPUExecutionProvider",
+            ],
+        )
+        if "CUDAExecutionProvider" not in self._sess.get_providers():
+            raise RuntimeError(f"CUDAExecutionProvider unavailable for Ettin ONNX: {self._sess.get_providers()}")
+
+        self._input_names = {i.name for i in self._sess.get_inputs()}
+        out_shape = self._sess.get_outputs()[0].shape
+        self._head = _EttinHead(model_dir) if len(out_shape) == 3 else None
+        self._tok = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
+        self._pad_id = self._tok.token_to_id("[PAD]")
+        if self._pad_id is None:
+            self._pad_id = 0
+        self.max_length = int(max_length)
+        self.onnx_path = onnx_path
+        self.is_probability = False
+        # Exact mean/std moment-matched against MiniLM on 20 Dev queries (bias=7.6061, scale=1.9006)
+        self.logit_bias = float(os.getenv("LITGRAPH_RERANKER_LOGIT_BIAS", "7.6061") or 7.6061)
+        self.logit_scale = float(os.getenv("LITGRAPH_RERANKER_LOGIT_SCALE", "1.9006") or 1.9006)
+        self.doc_max_chars = int(os.getenv("LITGRAPH_RERANKER_DOC_MAX_CHARS", "720") or 720)
+        self.manages_batching = True
+
+    def _run_encoded_batch(self, encs: list[Any]) -> list[float]:
+        import numpy as np
+
+        max_len = max(len(e.ids) for e in encs)
+        bs = len(encs)
+        input_ids = np.full((bs, max_len), self._pad_id, dtype=np.int64)
+        attention_mask = np.zeros((bs, max_len), dtype=np.int64)
+        token_type_ids = np.zeros((bs, max_len), dtype=np.int64)
+        for i, e in enumerate(encs):
+            length = len(e.ids)
+            input_ids[i, :length] = e.ids
+            attention_mask[i, :length] = e.attention_mask
+        feeds = _filter_onnx_inputs(
+            {
+                "input_ids": input_ids,
+                "attention_mask": attention_mask,
+                "token_type_ids": token_type_ids,
+            },
+            self._input_names,
+        )
+        arr = self._sess.run(None, feeds)[0]
+        if arr.ndim == 3 and self._head is not None:
+            scores = self._head(arr)
+        else:
+            scores = np.asarray(arr, dtype=np.float32).reshape(-1)
+        return [float(s) if math.isfinite(float(s)) else -20.0 for s in scores]
+
+    @staticmethod
+    def _adaptive_batch_size(max_len: int) -> int:
+        if max_len <= 384:
+            return 16
+        if max_len <= 640:
+            return 8
+        return 4
+
+    def rerank(self, query: str, documents: list[str], batch_size: int | None = None) -> list[float]:
+        if not documents:
+            return []
+        self._tok.enable_truncation(max_length=self.max_length)
+        self._tok.no_padding()
+        encs = self._tok.encode_batch([(query, d) for d in documents])
+        # Sort by exact token length and pick adaptive VRAM-safe micro-batch size by chunk length
+        order = sorted(range(len(encs)), key=lambda i: len(encs[i].ids))
+        out = [-20.0] * len(encs)
+        pos = 0
+        while pos < len(order):
+            cap = int(batch_size) if batch_size is not None else self._adaptive_batch_size(len(encs[order[pos]].ids))
+            # If the next item in the sorted window jumps into a larger length tier, tighten cap immediately
+            probe_end = min(len(order), pos + cap)
+            tier_max = len(encs[order[probe_end - 1]].ids)
+            if batch_size is None:
+                cap = min(cap, self._adaptive_batch_size(tier_max))
+            idxs = order[pos : pos + max(1, cap)]
+            sub_scores = self._run_encoded_batch([encs[i] for i in idxs])
+            for idx, sc in zip(idxs, sub_scores):
+                out[idx] = sc
+            pos += len(idxs)
+        return out
 
 
 def _text_cosine(a: Counter[str], b: Counter[str]) -> float:
@@ -75,7 +283,7 @@ def _query_centered_window(text: str, query: str, max_chars: int = 560) -> str:
 
 
 def _build_candidate_doc(rec: dict, query: str = "", *, max_chars: int = 720) -> str:
-    """Assemble a query-centered passage + table snippet capped at 720 chars for fast CPU cross-attention."""
+    """Assemble a query-centered passage + table snippet capped at max_chars (720 for MiniLM, 3600 for Ettin)."""
     parts: list[str] = []
     title = (rec.get("paper_title") or rec.get("paper_id") or "").strip()
     section = (rec.get("section") or "").strip()
@@ -87,13 +295,16 @@ def _build_candidate_doc(rec: dict, query: str = "", *, max_chars: int = 720) ->
     header += f" | Page {page_no}"
     parts.append(header)
 
+    text_cap = max(560, int(max_chars * 0.78)) if max_chars > 720 else 560
+    tbl_cap = max(420, int(max_chars * 0.35)) if max_chars > 720 else 420
+
     text = (rec.get("text") or "").strip()
     if text:
-        parts.append(_query_centered_window(text, query, max_chars=560))
+        parts.append(_query_centered_window(text, query, max_chars=text_cap))
 
     tbl = (rec.get("table_markdown") or "").strip()
     if tbl:
-        parts.append(f"Table:\n{_compact_table_for_ce(tbl, max_chars=420)}")
+        parts.append(f"Table:\n{_compact_table_for_ce(tbl, max_chars=tbl_cap)}")
 
     figs = rec.get("figure_captions") or []
     if figs:
@@ -347,11 +558,14 @@ class LitGraphReranker:
 
     def __init__(self, model_name: str | None = None, *, enabled: bool | None = None):
         s = get_settings()
-        self.model_name = model_name or s.reranker_model
+        self.model_name = _resolve_reranker_model_name(model_name)
         self.enabled = s.reranker_enabled if enabled is None else enabled
         self.default_max_per_page = s.reranker_max_per_page
         self._encoder: Any = None
         self._load_failed = False
+        self._is_probability = False
+        self._logit_bias = 0.0
+        self._logit_scale = 1.0
         self._lock = threading.RLock()
 
     def _ensure_loaded(self) -> Any | None:
@@ -392,15 +606,49 @@ class LitGraphReranker:
                             use_cuda = free_mb >= 512
                 except Exception:
                     use_cuda = False
+
+            # Optional Ettin/ModernBERT GPU ONNX backend (falls back to fast CPU MiniLM if CUDA unavailable/tight)
+            ettin_dir = _resolve_local_ettin_dir(self.model_name)
+            if ettin_dir is not None:
+                if use_cuda:
+                    try:
+                        max_len = int(os.getenv("LITGRAPH_RERANKER_MAX_LENGTH", "1024") or 1024)
+                        with timed_span("rerank.model_load", model=self.model_name, backend="ettin_onnx_cuda", max_length=max_len):
+                            enc = _EttinOnnxCrossEncoder(ettin_dir, max_length=max_len)
+                        self._encoder = enc
+                        self._is_probability = enc.is_probability
+                        self._logit_bias = enc.logit_bias
+                        self._logit_scale = enc.logit_scale
+                        return self._encoder
+                    except Exception as exc:
+                        log_event(
+                            "rerank.model_load",
+                            "ettin_cuda_fallback_minilm_cpu",
+                            model=self.model_name,
+                            error=f"{type(exc).__name__}: {exc}",
+                            status="warn",
+                        )
+                else:
+                    log_event(
+                        "rerank.model_load",
+                        "ettin_vram_guard_fallback_minilm_cpu",
+                        model=self.model_name,
+                        status="warn",
+                    )
+                fallback_model = DEFAULT_MINILM_MODEL
+                use_cuda = False
+            else:
+                fallback_model = self.model_name
+
             try:
                 from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-                with timed_span("rerank.model_load", model=self.model_name, threads=threads, cuda=use_cuda):
+                with timed_span("rerank.model_load", model=fallback_model, threads=threads, cuda=use_cuda):
                     loaded = False
                     if use_cuda:
                         try:
                             self._encoder = TextCrossEncoder(
-                                model_name=self.model_name,
+                                model_name=fallback_model,
                                 cache_dir=str(FASTEMBED_CACHE_DIR),
                                 providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
                             )
@@ -410,14 +658,14 @@ class LitGraphReranker:
                     if not loaded:
                         try:
                             self._encoder = TextCrossEncoder(
-                                model_name=self.model_name,
+                                model_name=fallback_model,
                                 cache_dir=str(FASTEMBED_CACHE_DIR),
                                 threads=threads,
                                 providers=["CPUExecutionProvider"],
                             )
                         except TypeError:
                             self._encoder = TextCrossEncoder(
-                                model_name=self.model_name,
+                                model_name=fallback_model,
                                 cache_dir=str(FASTEMBED_CACHE_DIR),
                                 threads=threads,
                             )
@@ -457,6 +705,8 @@ class LitGraphReranker:
         """Score docs using length-sorted micro-batches so padding stays minimal, preserving original order."""
         if not docs:
             return []
+        if getattr(encoder, "manages_batching", False):
+            return [float(sc) for sc in encoder.rerank(query, docs)]
         if len(docs) <= batch_size:
             try:
                 return [float(sc) for sc in encoder.rerank(query, docs, batch_size=len(docs))]
@@ -528,7 +778,8 @@ class LitGraphReranker:
 
         t0 = time.perf_counter()
         joined_q = " ".join(scored_queries)
-        docs = [_build_candidate_doc(r, query=joined_q) for r in scored_records]
+        doc_max_chars = int(getattr(encoder, "doc_max_chars", 720) or 720)
+        docs = [_build_candidate_doc(r, query=joined_q, max_chars=doc_max_chars) for r in scored_records]
         top1_before = f"{scored_records[0].get('paper_id')}:p.{scored_records[0].get('page_no')}"
 
         # Sparse cross-encoding: score ALL candidates vs full query (q0),
@@ -580,11 +831,16 @@ class LitGraphReranker:
                 best_ce = 0.70 * full_q_sc + 0.30 * max_all
             else:
                 best_ce = max_all
-            conf = _sigmoid(best_ce)
+            mapped_logit, conf = _map_rerank_scores(
+                best_ce,
+                is_probability=self._is_probability,
+                logit_bias=self._logit_bias,
+                logit_scale=self._logit_scale,
+            )
             item["_q_scores"] = q_scores_for_rec
             item["_ce_pairs_scored"] = len(sparse_pairs)
             item["wrrf_score"] = item.get("score", 0.0)
-            item["rerank_score"] = round(best_ce, 4)
+            item["rerank_score"] = round(mapped_logit, 4)
             item["confidence"] = round(conf, 4)
             item["low_confidence"] = False
             sigs = set(item.get("signals") or [])
@@ -778,7 +1034,7 @@ def get_reranker(
 ) -> LitGraphReranker:
     """Thread-safe cached LitGraphReranker accessor keyed by (model_name, enabled)."""
     s = get_settings()
-    resolved_model = model_name or s.reranker_model
+    resolved_model = _resolve_reranker_model_name(model_name)
     resolved_enabled = s.reranker_enabled if enabled is None else bool(enabled)
     key = (resolved_model, resolved_enabled)
     with _RERANKER_LOCK:

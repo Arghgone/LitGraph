@@ -1,0 +1,4494 @@
+{
+  "meta": {
+    "db_path": "D:\\Litgraph\\data\\workspaces\\now\\corpus.db",
+    "paper_count": 13,
+    "split": "all",
+    "repeats": 3,
+    "timestamp": "2026-12-29T21:34:25"
+  },
+  "splits": {
+    "dev": {
+      "overall": {
+        "count": 60,
+        "all_evidence_recall@5": 0.6333,
+        "all_evidence_recall@8": 0.7333,
+        "partial_evidence_recall@5": 0.8056,
+        "partial_evidence_recall@8": 0.8722,
+        "mrr_first_hit": 0.8315,
+        "mrr_all_hits": 0.5409,
+        "pre_rerank_all_evidence_recall": 0.8333,
+        "miss_diagnosis": {
+          "reranker_dropped": 6,
+          "missing_bridge_paper": 3,
+          "total_retrieval_miss": 0,
+          "table_or_chunk_gap": 7
+        },
+        "total_misses_at_8": 16,
+        "latency_p50_ms": 547.48,
+        "latency_p95_ms": 841.97
+      },
+      "by_bucket": {
+        "single_paper_fact": {
+          "count": 15,
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.9222,
+          "mrr_all_hits": 0.9222,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "miss_diagnosis": {
+            "reranker_dropped": 0,
+            "missing_bridge_paper": 0,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 0
+          },
+          "total_misses_at_8": 0,
+          "latency_p50_ms": 374.13,
+          "latency_p95_ms": 671.37
+        },
+        "cross_paper_bridge": {
+          "count": 15,
+          "all_evidence_recall@5": 0.5333,
+          "all_evidence_recall@8": 0.7333,
+          "partial_evidence_recall@5": 0.7333,
+          "partial_evidence_recall@8": 0.8667,
+          "mrr_first_hit": 0.7917,
+          "mrr_all_hits": 0.2445,
+          "pre_rerank_all_evidence_recall": 0.8667,
+          "miss_diagnosis": {
+            "reranker_dropped": 2,
+            "missing_bridge_paper": 0,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 2
+          },
+          "total_misses_at_8": 4,
+          "latency_p50_ms": 694.28,
+          "latency_p95_ms": 967.11
+        },
+        "synonym_drift": {
+          "count": 15,
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.9667,
+          "mrr_all_hits": 0.9667,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "miss_diagnosis": {
+            "reranker_dropped": 0,
+            "missing_bridge_paper": 0,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 0
+          },
+          "total_misses_at_8": 0,
+          "latency_p50_ms": 354.38,
+          "latency_p95_ms": 632.44
+        },
+        "corpus_synthesis": {
+          "count": 15,
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.2,
+          "partial_evidence_recall@5": 0.4889,
+          "partial_evidence_recall@8": 0.6222,
+          "mrr_first_hit": 0.6456,
+          "mrr_all_hits": 0.0302,
+          "pre_rerank_all_evidence_recall": 0.4667,
+          "miss_diagnosis": {
+            "reranker_dropped": 4,
+            "missing_bridge_paper": 3,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 5
+          },
+          "total_misses_at_8": 12,
+          "latency_p50_ms": 694.64,
+          "latency_p95_ms": 910.92
+        }
+      },
+      "items": [
+        {
+          "id": "fact_d01",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the Sen1Floods11 flood event selection study, what is the cross-event transfer gap in water IoU between the within-event diagonal and off-diagonal cells?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            374.77,
+            365.56,
+            372.14
+          ],
+          "latency_median_ms": 372.14,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.6,
+            "sqlite_ms": 88.3,
+            "rerank_ms": 226.4
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "fact_d02",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "According to Table 1 of the environment-aware flood labeling paper, what water IoU and labeled chip count does continental stratification achieve at k in {2, 3}?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            604.47,
+            594.2,
+            617.18
+          ],
+          "latency_median_ms": 604.47,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 31.9,
+            "sqlite_ms": 213.9,
+            "rerank_ms": 326.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "fact_d03",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the image-only representation comparison table for Sen1Floods11 event selection, what mean held-out water IoU does environmental (ours) achieve compared to image: encoder?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            374.13,
+            365.66,
+            378.7
+          ],
+          "latency_median_ms": 374.13,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 22.3,
+            "sqlite_ms": 91.5,
+            "rerank_ms": 221.0
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "fact_d04",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "How many ICU stays, unique patients, and hospital admissions are in the final MIMIC-IV v2.2 cohort used by HiSAR?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            684.91,
+            695.34,
+            701.2
+          ],
+          "latency_median_ms": 695.34,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 28.9,
+            "sqlite_ms": 264.6,
+            "rerank_ms": 360.1
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "fact_d05",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "What one-hour and 24-hour observation-space R2 scores does HiSAR achieve compared with STraTS?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            295.37,
+            275.27,
+            286.18
+          ],
+          "latency_median_ms": 286.18,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 12.9,
+            "sqlite_ms": 71.9,
+            "rerank_ms": 182.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "fact_d06",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In HiSAR's latent trajectory geometry evaluation, what Cohen's d separation between stable and deteriorating cohorts is reported for Clin-JEPA*, Flat-struct, STraTS, and HiSAR?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            368.16,
+            366.32,
+            358.82
+          ],
+          "latency_median_ms": 366.32,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.4,
+            "sqlite_ms": 85.8,
+            "rerank_ms": 203.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "fact_d07",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "How many patients and admissions are in the final cohort used to evaluate CLiPS?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            305.95,
+            309.06,
+            337.82
+          ],
+          "latency_median_ms": 309.06,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 11.3,
+            "sqlite_ms": 101.5,
+            "rerank_ms": 197.1
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "fact_d08",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In CLiPS Table 4 on demographic compatibility, what judge-flagged visit rate and rule-conflict rate does CLiPS achieve compared to ETHOS?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            571.92,
+            583.04,
+            562.36
+          ],
+          "latency_median_ms": 571.92,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 27.5,
+            "sqlite_ms": 194.8,
+            "rerank_ms": 284.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "fact_d09",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the cosmological-model-independent H0 paper, what is the baseline SN + TD7 + GW posterior median for H0 and lambda_int,0?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            328.74,
+            308.3,
+            306.76
+          ],
+          "latency_median_ms": 308.3,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.7,
+            "sqlite_ms": 29.6,
+            "rerank_ms": 236.1
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "fact_d10",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the supernova feedback black hole accretion study, what Bondi-normalized accretion rate is reported for the noSN n0 and noSN n3 runs?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            360.39,
+            359.52,
+            349.03
+          ],
+          "latency_median_ms": 359.52,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 17.0,
+            "sqlite_ms": 31.1,
+            "rerank_ms": 273.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf"
+          ]
+        },
+        {
+          "id": "fact_d11",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "For the 128-bit telemetry channel with one or two marks, what minimax excess range (in millionths of a bit per report) is proved with five bits of communication?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            376.35,
+            452.8,
+            354.4
+          ],
+          "latency_median_ms": 376.35,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.4,
+            "sqlite_ms": 57.9,
+            "rerank_ms": 254.1
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf"
+          ]
+        },
+        {
+          "id": "fact_d12",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the Marathwada grid substation compliance audit, what are the UOR (%) and Peak Temp (C) recorded for SUB-10 in Table A-1?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            575.38,
+            530.28,
+            563.62
+          ],
+          "latency_median_ms": 563.62,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 35.4,
+            "sqlite_ms": 144.0,
+            "rerank_ms": 326.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.3333,
+          "mrr_all_hits": 0.3333,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_erratum_2026.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "fact_d13",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the external auditor dispute memo for MSED-AUD-2026-881, what audited fleet-wide UOR results after restoring the six harmonic trips at SUB-06?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            347.86,
+            354.01,
+            370.77
+          ],
+          "latency_median_ms": 354.01,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.5,
+            "sqlite_ms": 79.7,
+            "rerank_ms": 235.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_erratum_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "fact_d14",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the Si-in-Al DFT diffusion paper Table 1, what vacancy formation energy Ef (in eV) is reported for PBE versus PBEsol?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            482.37,
+            475.68,
+            483.31
+          ],
+          "latency_median_ms": 482.37,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 29.3,
+            "sqlite_ms": 149.9,
+            "rerank_ms": 249.1
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf"
+          ]
+        },
+        {
+          "id": "fact_d15",
+          "bucket": "single_paper_fact",
+          "split": "dev",
+          "query": "In the wind-integrated power system adequacy surrogate paper, what forced outage rate range and retired fraction distribution are used for the IEEE RTS-79 conventional fleet?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            491.89,
+            489.94,
+            540.68
+          ],
+          "latency_median_ms": 491.89,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 32.7,
+            "sqlite_ms": 157.6,
+            "rerank_ms": 305.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d01",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How do the two papers co-authored by Guanglin Zhou and Sebastiano Barbieri differ in how they evaluate EHR models on MIMIC-IV?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            890.01,
+            808.55,
+            840.85
+          ],
+          "latency_median_ms": 840.85,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 31.9,
+            "sqlite_ms": 363.6,
+            "rerank_ms": 381.1
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.0,
+          "partial_evidence_recall@8": 0.5,
+          "mrr_first_hit": 0.125,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.09456.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.36566.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d02",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How do clinical safety checks for bleeding or anticoagulant risk appear in both the autoregressive patient simulator and the medical-history ICU foundation model?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            569.14,
+            537.25,
+            542.94
+          ],
+          "latency_median_ms": 542.94,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 31.8,
+            "sqlite_ms": 175.4,
+            "rerank_ms": 288.1
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.1667,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d03",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "Compare how pre-admission or longitudinal patient state is constructed in hierarchical world modeling versus history-conditioned critical care foundation models.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            1129.62,
+            1003.99,
+            986.38
+          ],
+          "latency_median_ms": 1003.99,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 25.4,
+            "sqlite_ms": 332.0,
+            "rerank_ms": 572.4
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 0.5,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.09456.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.36566.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d04",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How do the two flood modeling studies complement each other across upstream hazard mapping and downstream building-level financial damage estimation?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            709.11,
+            695.96,
+            716.39
+          ],
+          "latency_median_ms": 709.11,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 22.1,
+            "sqlite_ms": 324.9,
+            "rerank_ms": 308.4
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "2612.32882.pdf",
+            "2612.09456.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d05",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "What role do supernovae play differently in the extragalactic distance-ladder paper compared with the galactic-nucleus gas simulation study?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            255.17,
+            244.0,
+            250.85
+          ],
+          "latency_median_ms": 250.85,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.6,
+            "sqlite_ms": 44.7,
+            "rerank_ms": 164.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.15168.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.15168.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d06",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "Compare the fleet-wide outage ratio claimed in the Marathwada substation Annex C correction notice against the independent panel's dispute memo.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            723.18,
+            704.49,
+            694.37
+          ],
+          "latency_median_ms": 704.49,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.3,
+            "sqlite_ms": 280.8,
+            "rerank_ms": 352.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_erratum_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.15168.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d07",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How do battery energy storage metrics appear in the probabilistic power adequacy surrogate study versus the regional grid substation audit?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            694.28,
+            646.84,
+            649.72
+          ],
+          "latency_median_ms": 649.72,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 27.1,
+            "sqlite_ms": 207.3,
+            "rerank_ms": 351.7
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_erratum_2026.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d08",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "Compare how privacy leakage is quantified in synthetic clinical trajectory generation versus compressed randomized response telemetry.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            591.98,
+            634.21,
+            616.09
+          ],
+          "latency_median_ms": 616.09,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 25.0,
+            "sqlite_ms": 226.9,
+            "rerank_ms": 313.3
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.2,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.26805.pdf",
+            "2612.09457.pdf",
+            "2612.09456.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.26805.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d09",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How does parameter or model misspecification sensitivity affect downstream conclusions in both first-principles precipitate microstructure simulation and retiree annuity demand?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            516.86,
+            544.66,
+            491.77
+          ],
+          "latency_median_ms": 516.86,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 27.1,
+            "sqlite_ms": 165.8,
+            "rerank_ms": 255.1
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.25,
+          "mrr_all_hits": 0.1429,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d10",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "Contrast how strict timestamp release auditing prevents data leakage or miscounting in both hospital EHR evaluation and substation telemetry logging.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            766.55,
+            801.08,
+            875.07
+          ],
+          "latency_median_ms": 801.08,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 34.7,
+            "sqlite_ms": 305.3,
+            "rerank_ms": 466.0
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.125,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d11",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "Compare the cross-hospital generalization protocol using eICU-CRD and MIMIC-IV with the cross-event generalization failure on Kuro Siwo.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            746.53,
+            825.82,
+            801.02
+          ],
+          "latency_median_ms": 801.02,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 26.2,
+            "sqlite_ms": 255.2,
+            "rerank_ms": 464.5
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.00052.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d12",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How is Monte Carlo sampling used differently for cosmological posterior estimation versus chronological power-system adequacy simulation?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            743.17,
+            680.48,
+            736.82
+          ],
+          "latency_median_ms": 736.82,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.9,
+            "sqlite_ms": 179.4,
+            "rerank_ms": 514.3
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.2,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "2612.15168.pdf",
+            "2612.26805.pdf",
+            "2612.25353.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d13",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "Compare the neural/distributional modeling of bounded relative flood damage against gradient-boosted regression for skewed power-system outage hours.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            715.11,
+            649.58,
+            668.04
+          ],
+          "latency_median_ms": 668.04,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.3,
+            "sqlite_ms": 228.5,
+            "rerank_ms": 397.4
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 0.5,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.36325.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.36325.pdf",
+            "2612.00052.pdf",
+            "2612.09456.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36325.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d14",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How do both the patient-history foundation model and the EHR world model avoid relying solely on raw clinical free-text serialization?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            550.3,
+            355.93,
+            511.92
+          ],
+          "latency_median_ms": 511.92,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.7,
+            "sqlite_ms": 104.6,
+            "rerank_ms": 357.2
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.3333,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "bridge_d15",
+          "bucket": "cross_paper_bridge",
+          "split": "dev",
+          "query": "How do both the annuity demand paper and the flood event selection paper test whether a simple proxy captures the true decision-relevant factor?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            779.54,
+            577.23,
+            536.68
+          ],
+          "latency_median_ms": 577.23,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.1,
+            "sqlite_ms": 78.0,
+            "rerank_ms": 408.9
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 0.5,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 2,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.00052.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf"
+          ]
+        },
+        {
+          "id": "syn_d01",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "What unplanned power interruption rate was reported in the initial draft versus the post-calibration correction notice of the substation filing?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            690.89,
+            694.06,
+            662.35
+          ],
+          "latency_median_ms": 690.89,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 20.8,
+            "sqlite_ms": 138.6,
+            "rerank_ms": 467.2
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_erratum_2026.pdf",
+            "2612.36325.pdf",
+            "2612.09457.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36325.pdf",
+            "2612.32882.pdf"
+          ]
+        },
+        {
+          "id": "syn_d02",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "What value of the cosmic expansion rate today is inferred when combining Type Ia stellar explosions, gravitational-wave distance beacons, and time-delay lensing?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            447.01,
+            364.15,
+            369.61
+          ],
+          "latency_median_ms": 369.61,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 10.7,
+            "sqlite_ms": 20.6,
+            "rerank_ms": 321.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "syn_d03",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "How accurately does the energy-grid machine-learning approximator predict hours of unserved electricity demand with and without rechargeable battery packs?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            312.72,
+            321.84,
+            301.24
+          ],
+          "latency_median_ms": 312.72,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 9.9,
+            "sqlite_ms": 22.4,
+            "rerank_ms": 254.5
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "syn_d04",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "What fraction of silicon precipitate dissolution and interface density is controlled by the exchange-correlation approximation chosen in ab-initio atomic diffusion calculations?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            348.17,
+            347.75,
+            324.81
+          ],
+          "latency_median_ms": 347.75,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.7,
+            "sqlite_ms": 24.7,
+            "rerank_ms": 266.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf"
+          ]
+        },
+        {
+          "id": "syn_d05",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "How does a retiree's aversion to longevity-table estimation error reduce purchases of guaranteed lifetime payout contracts?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            318.6,
+            317.87,
+            292.11
+          ],
+          "latency_median_ms": 317.87,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 8.9,
+            "sqlite_ms": 19.8,
+            "rerank_ms": 249.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf"
+          ]
+        },
+        {
+          "id": "syn_d06",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "When a browser compresses a perturbed bit-vector by transmitting only a lookup address into a shared table, how many uplink bits preserve exact statistical privacy?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            359.62,
+            334.13,
+            418.39
+          ],
+          "latency_median_ms": 359.62,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 11.0,
+            "sqlite_ms": 27.4,
+            "rerank_ms": 361.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf"
+          ]
+        },
+        {
+          "id": "syn_d07",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "In radar-based inundation mapping from space, how does backscatter statistics selection compare against pretrained image embeddings for choosing disaster scenes to annotate?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            280.8,
+            326.79,
+            381.85
+          ],
+          "latency_median_ms": 326.79,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.5,
+            "sqlite_ms": 29.7,
+            "rerank_ms": 308.3
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "syn_d08",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "How does a spatial neural mixture model represent the excess probability mass at zero loss and total destruction in federal flood insurance claims?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            512.78,
+            428.39,
+            511.01
+          ],
+          "latency_median_ms": 511.01,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 17.8,
+            "sqlite_ms": 81.2,
+            "rerank_ms": 389.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf"
+          ]
+        },
+        {
+          "id": "syn_d09",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "In critical-care medical chart modeling, how does removing a vasopressor medication alter the simulated mean arterial pressure rollout?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            343.18,
+            382.15,
+            312.78
+          ],
+          "latency_median_ms": 343.18,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 12.4,
+            "sqlite_ms": 30.9,
+            "rerank_ms": 245.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "syn_d10",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "Why does an autoregressive hospital-stay generator apply a decoding mask to prevent age- or sex-impossible billing codes?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            298.08,
+            249.15,
+            238.97
+          ],
+          "latency_median_ms": 249.15,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 9.9,
+            "sqlite_ms": 22.1,
+            "rerank_ms": 192.5
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "syn_d11",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "How much reduction in false bedside medication alarms is reported in the UCI critical care cohort when patient pre-arrival history is included at 50% sensitivity?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            358.76,
+            358.43,
+            336.37
+          ],
+          "latency_median_ms": 358.43,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 9.5,
+            "sqlite_ms": 49.1,
+            "rerank_ms": 262.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "syn_d12",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "In the galactic-center hydrodynamic runs, how does the radius of stellar-explosion bubbles compare to the gravitational capture radius of the central compact object?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            353.7,
+            322.38,
+            375.7
+          ],
+          "latency_median_ms": 353.7,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.0,
+            "sqlite_ms": 17.6,
+            "rerank_ms": 316.0
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf"
+          ]
+        },
+        {
+          "id": "syn_d13",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "What fraction of variance in unseen-disaster water segmentation accuracy is explained by the difficulty of the target region rather than the training subset?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            354.38,
+            367.58,
+            392.21
+          ],
+          "latency_median_ms": 367.58,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 9.2,
+            "sqlite_ms": 23.2,
+            "rerank_ms": 343.3
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "syn_d14",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "Which lens mass-profile degeneracy links the expansion rate to gravitational lensing time delays when stellar velocity dispersions are omitted?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            346.62,
+            295.98,
+            374.56
+          ],
+          "latency_median_ms": 346.62,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 11.6,
+            "sqlite_ms": 20.1,
+            "rerank_ms": 326.0
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "syn_d15",
+          "bucket": "synonym_drift",
+          "split": "dev",
+          "query": "How do the electricity adequacy authors measure feature importance attribution and check it against exact capacity-outage probability derivatives?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            465.9,
+            420.31,
+            443.73
+          ],
+          "latency_median_ms": 443.73,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 20.3,
+            "sqlite_ms": 71.9,
+            "rerank_ms": 322.4
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "synth_d01",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Across all three healthcare and ICU papers in the corpus, compare the datasets, cohort sizes, and primary clinical evaluation objectives.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            610.29,
+            675.33,
+            691.85
+          ],
+          "latency_median_ms": 675.33,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 10.9,
+            "sqlite_ms": 170.3,
+            "rerank_ms": 481.8
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.09457.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "synth_d02",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Compare how grid and power-system reliability is assessed across the wind-storage surrogate paper, the substation compliance audit, and the external auditor dispute memo.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            655.55,
+            603.86,
+            651.1
+          ],
+          "latency_median_ms": 651.1,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 9.8,
+            "sqlite_ms": 143.9,
+            "rerank_ms": 469.3
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "synth_regulatory_audit_2026.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_erratum_2026.pdf",
+            "2612.36325.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "synth_d03",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Synthesize how neural or tree-based models handle uncertainty and distributional outputs across the flood catastrophe vulnerability study, the power adequacy surrogate, and the ICU foundation model.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            702.73,
+            750.31,
+            709.05
+          ],
+          "latency_median_ms": 709.05,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.4,
+            "sqlite_ms": 241.0,
+            "rerank_ms": 417.6
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.36325.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.00052.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "synth_d04",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Across the corpus, which studies explicitly test out-of-distribution or cross-domain generalization, and what key quantitative failures or gains do they report?",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            605.82,
+            663.61,
+            647.01
+          ],
+          "latency_median_ms": 647.01,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.3,
+            "sqlite_ms": 201.3,
+            "rerank_ms": 401.8
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 0.25,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.36325.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "2612.00052.pdf",
+            "2612.26805.pdf",
+            "2612.32494.pdf",
+            "2612.26805.pdf",
+            "2612.36325.pdf",
+            "2612.26805.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "synth_d05",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Compare how physical first-principles or simulation models are used across the cosmology H0 paper, the supernova-feedback accretion paper, and the Si-in-Al DFT diffusion paper.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            692.3,
+            739.5,
+            754.27
+          ],
+          "latency_median_ms": 739.5,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 11.3,
+            "sqlite_ms": 261.9,
+            "rerank_ms": 452.2
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.3333,
+          "mrr_first_hit": 0.3333,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.15168.pdf",
+            "2612.25353.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.25353.pdf",
+            "2612.15168.pdf",
+            "2612.39074.pdf",
+            "2612.00052.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.15168.pdf",
+            "2612.39074.pdf"
+          ]
+        },
+        {
+          "id": "synth_d06",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Which papers in the corpus evaluate privacy, leakage prevention, or audit integrity, and what specific mechanisms do they use?",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            766.22,
+            671.68,
+            694.64
+          ],
+          "latency_median_ms": 694.64,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 15.4,
+            "sqlite_ms": 138.6,
+            "rerank_ms": 508.0
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.26805.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.26805.pdf",
+            "2612.09457.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "synth_d07",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Compare the baseline comparison strategies across the Sen1Floods11 event-selection paper, the HiSAR world model, and the CLiPS patient simulator.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            800.89,
+            772.14,
+            746.76
+          ],
+          "latency_median_ms": 772.14,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 12.0,
+            "sqlite_ms": 220.0,
+            "rerank_ms": 494.4
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.00052.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.00052.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "synth_d08",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "How do studies in the corpus measure decision-relevant efficiency or cost savings — across annotation chips, training compute, and communication bits?",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            588.54,
+            660.26,
+            654.49
+          ],
+          "latency_median_ms": 654.49,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 9.4,
+            "sqlite_ms": 196.6,
+            "rerank_ms": 431.7
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.1429,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.09456.pdf",
+            "2612.26805.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf"
+          ]
+        },
+        {
+          "id": "synth_d09",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Compare the role of calibration, error bars, or statistical significance testing across the cosmology H0 measurement, the flood event-selection study, and the ICU alert precision analysis.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            658.57,
+            1046.33,
+            956.6
+          ],
+          "latency_median_ms": 956.6,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 28.4,
+            "sqlite_ms": 441.3,
+            "rerank_ms": 409.5
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.3333,
+          "mrr_all_hits": 0.1429,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.15168.pdf",
+            "2612.00052.pdf",
+            "2612.36566.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "synth_d10",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Contrast how real-world observational or administrative datasets are combined or curated across flood mapping, flood insurance claims, and clinical EHR modeling.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            718.46,
+            776.84,
+            662.9
+          ],
+          "latency_median_ms": 718.46,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.3,
+            "sqlite_ms": 324.9,
+            "rerank_ms": 267.2
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.3333,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "missing_bridge_paper",
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.00052.pdf",
+            "2612.32494.pdf"
+          ],
+          "missing_papers_pre": [
+            "2612.32494.pdf"
+          ],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.09456.pdf",
+            "2612.00052.pdf",
+            "2612.09457.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "synth_d11",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "How do ablation or mechanism-control experiments isolate what drives performance in HiSAR, CLiPS, and the ICU history foundation model?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            758.87,
+            688.98,
+            725.11
+          ],
+          "latency_median_ms": 725.11,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.3,
+            "sqlite_ms": 345.1,
+            "rerank_ms": 334.7
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.1667,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.15168.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "synth_d12",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Compare how environmental, economic, and physical hazards are modeled across the two flood studies and the retiree longevity/annuity paper.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            733.85,
+            736.91,
+            676.34
+          ],
+          "latency_median_ms": 733.85,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 15.6,
+            "sqlite_ms": 296.7,
+            "rerank_ms": 314.6
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.00052.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.32882.pdf",
+            "2612.36566.pdf",
+            "2612.32882.pdf",
+            "2612.36566.pdf"
+          ]
+        },
+        {
+          "id": "synth_d13",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Summarize the key quantitative conflicts or discrepancies uncovered in the regulatory audit pack, the annuity puzzle paper, and the Si-in-Al diffusion study.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            320.13,
+            318.2,
+            345.29
+          ],
+          "latency_median_ms": 320.13,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.2,
+            "sqlite_ms": 43.8,
+            "rerank_ms": 244.9
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.0,
+          "partial_evidence_recall@8": 0.3333,
+          "mrr_first_hit": 0.1429,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "missing_bridge_paper",
+          "n_required_evidence": 3,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.39074.pdf",
+            "synth_regulatory_erratum_2026.pdf"
+          ],
+          "missing_papers_pre": [
+            "2612.39074.pdf",
+            "synth_regulatory_erratum_2026.pdf"
+          ],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf"
+          ]
+        },
+        {
+          "id": "synth_d14",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Compare how benchmark tables structure comparisons across the flood event-selection study, the compressed randomized response paper, and the cosmology H0 letter.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            922.86,
+            795.13,
+            863.14
+          ],
+          "latency_median_ms": 863.14,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 20.7,
+            "sqlite_ms": 450.0,
+            "rerank_ms": 332.4
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.0,
+          "partial_evidence_recall@8": 0.3333,
+          "mrr_first_hit": 0.125,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.15168.pdf",
+            "2612.26805.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.26805.pdf",
+            "2612.32882.pdf",
+            "2612.00052.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.26805.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "synth_d15",
+          "bucket": "corpus_synthesis",
+          "split": "dev",
+          "query": "Which three papers report explicit limitations regarding simplifying assumptions (such as 2D geometry, restricted mark weights, or non-deterministic kernels)?",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            726.36,
+            708.58,
+            674.63
+          ],
+          "latency_median_ms": 708.58,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.2,
+            "sqlite_ms": 287.0,
+            "rerank_ms": 328.6
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.3333,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "missing_bridge_paper",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.26805.pdf",
+            "2612.39074.pdf"
+          ],
+          "missing_papers_pre": [
+            "2612.39074.pdf"
+          ],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.00052.pdf",
+            "2612.36566.pdf",
+            "2612.26805.pdf",
+            "2612.32882.pdf",
+            "2612.36566.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf"
+          ]
+        }
+      ]
+    },
+    "holdout": {
+      "overall": {
+        "count": 40,
+        "all_evidence_recall@5": 0.65,
+        "all_evidence_recall@8": 0.7,
+        "partial_evidence_recall@5": 0.8,
+        "partial_evidence_recall@8": 0.8458,
+        "mrr_first_hit": 0.8425,
+        "mrr_all_hits": 0.5346,
+        "pre_rerank_all_evidence_recall": 0.85,
+        "miss_diagnosis": {
+          "reranker_dropped": 6,
+          "missing_bridge_paper": 4,
+          "total_retrieval_miss": 0,
+          "table_or_chunk_gap": 2
+        },
+        "total_misses_at_8": 12,
+        "latency_p50_ms": 543.83,
+        "latency_p95_ms": 801.27
+      },
+      "by_bucket": {
+        "single_paper_fact": {
+          "count": 10,
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "miss_diagnosis": {
+            "reranker_dropped": 0,
+            "missing_bridge_paper": 0,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 0
+          },
+          "total_misses_at_8": 0,
+          "latency_p50_ms": 406.64,
+          "latency_p95_ms": 577.07
+        },
+        "cross_paper_bridge": {
+          "count": 10,
+          "all_evidence_recall@5": 0.6,
+          "all_evidence_recall@8": 0.7,
+          "partial_evidence_recall@5": 0.8,
+          "partial_evidence_recall@8": 0.85,
+          "mrr_first_hit": 0.95,
+          "mrr_all_hits": 0.2543,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "miss_diagnosis": {
+            "reranker_dropped": 3,
+            "missing_bridge_paper": 0,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 0
+          },
+          "total_misses_at_8": 3,
+          "latency_p50_ms": 658.93,
+          "latency_p95_ms": 762.96
+        },
+        "synonym_drift": {
+          "count": 10,
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.87,
+          "mrr_all_hits": 0.87,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "miss_diagnosis": {
+            "reranker_dropped": 0,
+            "missing_bridge_paper": 0,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 0
+          },
+          "total_misses_at_8": 0,
+          "latency_p50_ms": 315.11,
+          "latency_p95_ms": 698.13
+        },
+        "corpus_synthesis": {
+          "count": 10,
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.1,
+          "partial_evidence_recall@5": 0.4,
+          "partial_evidence_recall@8": 0.5333,
+          "mrr_first_hit": 0.55,
+          "mrr_all_hits": 0.0143,
+          "pre_rerank_all_evidence_recall": 0.4,
+          "miss_diagnosis": {
+            "reranker_dropped": 3,
+            "missing_bridge_paper": 4,
+            "total_retrieval_miss": 0,
+            "table_or_chunk_gap": 2
+          },
+          "total_misses_at_8": 9,
+          "latency_p50_ms": 751.25,
+          "latency_p95_ms": 872.06
+        }
+      },
+      "items": [
+        {
+          "id": "fact_h01",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In Table 2 of the Sen1Floods11 paper, how many chips and what Köppen climate class are listed for the Mekong and USA events?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            570.29,
+            582.62,
+            584.32
+          ],
+          "latency_median_ms": 582.62,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 28.3,
+            "sqlite_ms": 165.8,
+            "rerank_ms": 353.2
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "fact_h02",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In the Sen1Floods11 candidate-event screening Table 11, what terrain extrapolation multiple is reported for Nepal (Bagmati) compared to Bangladesh (Sylhet)?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            365.33,
+            375.23,
+            355.44
+          ],
+          "latency_median_ms": 365.33,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.3,
+            "sqlite_ms": 80.0,
+            "rerank_ms": 239.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "fact_h03",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "What latent dimension, Transformer layer count, and attention head count does HiSAR's action-conditioned predictor use?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            514.3,
+            539.96,
+            542.18
+          ],
+          "latency_median_ms": 539.96,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 27.9,
+            "sqlite_ms": 206.3,
+            "rerank_ms": 268.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "fact_h04",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In CLiPS Table 1 on patient-context grounding, what all-categories F1 score is achieved under correct context versus other-patient context?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            471.52,
+            477.3,
+            428.5
+          ],
+          "latency_median_ms": 471.52,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.8,
+            "sqlite_ms": 151.7,
+            "rerank_ms": 206.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "fact_h05",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In the CLiPS ablation study (Table 6), how much does removing the demographic mask change RD-F1 and judge-flagged visit rate?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            368.91,
+            381.03,
+            362.82
+          ],
+          "latency_median_ms": 368.91,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.7,
+            "sqlite_ms": 94.6,
+            "rerank_ms": 225.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "fact_h06",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "How many Pantheon+ light curves and how many SNe Ia with z > 0.01 are used in the model-independent H0 letter?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            541.0,
+            526.35,
+            527.67
+          ],
+          "latency_median_ms": 527.67,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 27.4,
+            "sqlite_ms": 117.1,
+            "rerank_ms": 347.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "fact_h07",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In the supernova feedback simulation paper, what specific heat index gamma and mean molecular weight mu are adopted for the ideal gas?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            489.0,
+            486.22,
+            519.56
+          ],
+          "latency_median_ms": 489.0,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 30.5,
+            "sqlite_ms": 172.6,
+            "rerank_ms": 274.0
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf"
+          ]
+        },
+        {
+          "id": "fact_h08",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In the dual-LLM extraction audit of the UCI ICU foundation model paper, what exact four-state agreement percentage and Cohen's kappa were verified?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            384.79,
+            367.69,
+            361.84
+          ],
+          "latency_median_ms": 367.69,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 12.6,
+            "sqlite_ms": 107.3,
+            "rerank_ms": 221.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "fact_h09",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In Table 1 of the annuity puzzle paper, what is the life-expectancy gap (in years) relative to the Gompertz life table when fear halves demand?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            293.73,
+            285.57,
+            316.42
+          ],
+          "latency_median_ms": 293.73,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.9,
+            "sqlite_ms": 41.5,
+            "rerank_ms": 222.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf"
+          ]
+        },
+        {
+          "id": "fact_h10",
+          "bucket": "single_paper_fact",
+          "split": "holdout",
+          "query": "In the Marathwada substation telemetry ledger Table A-1, what are the UOR (%) and RTE (%) for SUB-01 and SUB-08?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            327.8,
+            343.45,
+            329.22
+          ],
+          "latency_median_ms": 329.22,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.3,
+            "sqlite_ms": 33.8,
+            "rerank_ms": 242.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_erratum_2026.pdf",
+            "2612.36566.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h01",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "How does the handling of permanent water versus flood hazard zones differ between the satellite SAR event-selection study and the U.S. NFIP claims paper?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            617.4,
+            638.75,
+            613.15
+          ],
+          "latency_median_ms": 617.4,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 27.0,
+            "sqlite_ms": 196.4,
+            "rerank_ms": 348.0
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.2,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h02",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "Compare the mortality or acute deterioration evaluation metrics used in HiSAR versus UCI ICU FM.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            710.98,
+            677.41,
+            672.25
+          ],
+          "latency_median_ms": 677.41,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 28.0,
+            "sqlite_ms": 249.3,
+            "rerank_ms": 350.3
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.00052.pdf",
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h03",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "How do both the annuity puzzle paper and the cosmological H0 paper reason about tension between model assumptions and observed benchmarks?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            672.4,
+            764.98,
+            668.94
+          ],
+          "latency_median_ms": 672.4,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.9,
+            "sqlite_ms": 280.1,
+            "rerank_ms": 321.4
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 0.5,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.15168.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.15168.pdf",
+            "2612.25353.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.25353.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h04",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "Contrast the spatial coordinate handling in flood vulnerability regression with the spatial/geographic distance baseline in flood event selection.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            682.17,
+            694.75,
+            756.77
+          ],
+          "latency_median_ms": 694.75,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 13.9,
+            "sqlite_ms": 334.1,
+            "rerank_ms": 361.8
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 0.5,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.36566.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "2612.15168.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h05",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "How does the compressed randomized response paper's communication-privacy tradeoff relate to CLiPS's privacy risk evaluation of synthetic patient trajectories?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            379.53,
+            343.31,
+            333.64
+          ],
+          "latency_median_ms": 343.31,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.5,
+            "sqlite_ms": 97.9,
+            "rerank_ms": 195.1
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.2,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h06",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "Compare how the two papers on energy systems handle outage events — probabilistic grid shortfalls versus substation-level relay trips.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            760.49,
+            776.32,
+            741.4
+          ],
+          "latency_median_ms": 760.49,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 27.5,
+            "sqlite_ms": 295.7,
+            "rerank_ms": 357.9
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_erratum_2026.pdf",
+            "2612.36325.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.15168.pdf",
+            "2612.36325.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36325.pdf",
+            "synth_regulatory_audit_2026.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h07",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "How do the astrophysics papers handle numerical convergence or chain-length diagnostics in their main computations?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            252.25,
+            245.82,
+            258.18
+          ],
+          "latency_median_ms": 252.25,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.2,
+            "sqlite_ms": 45.3,
+            "rerank_ms": 164.0
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 0.5,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 2,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.25353.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.15168.pdf",
+            "2612.25353.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.25353.pdf",
+            "2612.26805.pdf",
+            "2612.15168.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h08",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "Compare the training/evaluation split strategies used to prevent leakage in HiSAR and in the CLiPS simulator.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            668.75,
+            649.11,
+            698.77
+          ],
+          "latency_median_ms": 668.75,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 22.5,
+            "sqlite_ms": 332.9,
+            "rerank_ms": 306.2
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09456.pdf",
+            "2612.00052.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h09",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "How does sensitivity to interface mobility in Si precipitation compare to sensitivity to storage dispatch rules in power adequacy?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            539.81,
+            537.89,
+            604.78
+          ],
+          "latency_median_ms": 539.81,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 20.6,
+            "sqlite_ms": 228.4,
+            "rerank_ms": 299.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "2612.39074.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf"
+          ]
+        },
+        {
+          "id": "bridge_h10",
+          "bucket": "cross_paper_bridge",
+          "split": "holdout",
+          "query": "Compare how donor/wrong-patient context controls are used in CLiPS versus UCI ICU FM.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            679.33,
+            623.03,
+            641.23
+          ],
+          "latency_median_ms": 641.23,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.1,
+            "sqlite_ms": 247.0,
+            "rerank_ms": 338.0
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.5,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.1429,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 2,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "syn_h01",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "In the space-time cosmological distance analysis, how does the inferred current-epoch expansion parameter shift when stellar kinematics are dropped?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            272.55,
+            289.59,
+            290.37
+          ],
+          "latency_median_ms": 289.59,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 18.0,
+            "sqlite_ms": 45.7,
+            "rerank_ms": 198.7
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf",
+            "2612.15168.pdf"
+          ]
+        },
+        {
+          "id": "syn_h02",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "What fraction of rated electricity generation capacity in the synthetic wind-and-battery test system is lost to unexpected generator failures?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            297.97,
+            304.87,
+            287.64
+          ],
+          "latency_median_ms": 297.97,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.2,
+            "sqlite_ms": 61.8,
+            "rerank_ms": 184.7
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf"
+          ]
+        },
+        {
+          "id": "syn_h03",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "How does the phase-field alloy study define the dimensionless ratio comparing interface reaction length scale against solute travel distance?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            268.57,
+            254.76,
+            258.11
+          ],
+          "latency_median_ms": 258.11,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 20.1,
+            "sqlite_ms": 50.8,
+            "rerank_ms": 160.1
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf",
+            "2612.39074.pdf"
+          ]
+        },
+        {
+          "id": "syn_h04",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "At what price-return ratio (expected payout per dollar paid) does demand for retirement longevity insurance disappear under baseline fear?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            317.56,
+            313.86,
+            322.65
+          ],
+          "latency_median_ms": 317.56,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 20.9,
+            "sqlite_ms": 41.9,
+            "rerank_ms": 229.5
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf"
+          ]
+        },
+        {
+          "id": "syn_h05",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "In the privacy-preserving browser telemetry paper, what communication cost in bits is required if the client and server share NO common randomness?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            566.3,
+            545.04,
+            542.63
+          ],
+          "latency_median_ms": 545.04,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 26.8,
+            "sqlite_ms": 179.9,
+            "rerank_ms": 300.6
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.5,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf",
+            "2612.26805.pdf"
+          ]
+        },
+        {
+          "id": "syn_h06",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "Which weather/climate descriptor variables show the strongest negative rank correlation with unseen-region flood segmentation accuracy?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            274.48,
+            268.0,
+            287.91
+          ],
+          "latency_median_ms": 274.48,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 15.3,
+            "sqlite_ms": 53.1,
+            "rerank_ms": 197.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "syn_h07",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "What fraction of treatment-requiring diagnoses in the synthetic medical trajectory generator go without any plausible drug therapy?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            314.96,
+            315.27,
+            305.69
+          ],
+          "latency_median_ms": 314.96,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 15.1,
+            "sqlite_ms": 45.9,
+            "rerank_ms": 208.5
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf"
+          ]
+        },
+        {
+          "id": "syn_h08",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "How does the hierarchical electronic medical chart encoder perform across the 72-hour hospitalization trajectory in terms of Euclidean shift?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            619.15,
+            625.64,
+            625.46
+          ],
+          "latency_median_ms": 625.46,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 12.9,
+            "sqlite_ms": 265.8,
+            "rerank_ms": 299.0
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "synth_regulatory_audit_2026.pdf"
+          ]
+        },
+        {
+          "id": "syn_h09",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "In the federal residential disaster-insurance dataset, which risk zone codes designate shallow flooding from sheet flow versus velocity wave hazards?",
+          "mode": "LOCAL",
+          "latency_ms_runs": [
+            501.06,
+            478.66,
+            490.89
+          ],
+          "latency_median_ms": 490.89,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 26.4,
+            "sqlite_ms": 137.4,
+            "rerank_ms": 267.8
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 1.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf"
+          ]
+        },
+        {
+          "id": "syn_h10",
+          "bucket": "synonym_drift",
+          "split": "holdout",
+          "query": "What percentage of real-world bedside medication alerts are verified as avoided false positives across the 208 external U.S. hospitals?",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            699.07,
+            696.98,
+            732.92
+          ],
+          "latency_median_ms": 699.07,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 15.3,
+            "sqlite_ms": 400.5,
+            "rerank_ms": 268.0
+          },
+          "all_evidence_recall@5": 1.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 1.0,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 0.2,
+          "mrr_all_hits": 0.2,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 1,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "synth_regulatory_erratum_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.09456.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "synth_h01",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Compare the hyperparameter or architectural specifications reported in HiSAR, CLiPS, and the XGBoost adequacy surrogate.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            602.27,
+            555.13,
+            564.38
+          ],
+          "latency_median_ms": 564.38,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.7,
+            "sqlite_ms": 244.8,
+            "rerank_ms": 270.3
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 0.3333,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.09457.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.09457.pdf",
+            "2612.36325.pdf",
+            "2612.36325.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.36325.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "synth_h02",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Compare how rare, extreme, or tail events are handled across the flood insurance claims paper, the power grid outage simulation, and the Marathwada substation audit.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            765.08,
+            880.88,
+            753.68
+          ],
+          "latency_median_ms": 765.08,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 16.4,
+            "sqlite_ms": 355.3,
+            "rerank_ms": 332.8
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 0.5,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.36325.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36566.pdf",
+            "2612.00052.pdf",
+            "synth_regulatory_erratum_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36566.pdf",
+            "2612.36566.pdf"
+          ]
+        },
+        {
+          "id": "synth_h03",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "How do different papers in the corpus separate signal from confounding factors — across target-event difficulty, wrong-patient history, and seller price loads?",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            751.49,
+            825.1,
+            762.38
+          ],
+          "latency_median_ms": 762.38,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 15.4,
+            "sqlite_ms": 357.0,
+            "rerank_ms": 359.7
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.32882.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.32494.pdf",
+            "2612.32882.pdf",
+            "2612.36325.pdf",
+            "2612.32494.pdf",
+            "2612.00052.pdf",
+            "2612.32494.pdf",
+            "2612.32882.pdf"
+          ]
+        },
+        {
+          "id": "synth_h04",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Identify three papers that rely on external public reference catalogs or historical records, and name the exact dataset or catalog used in each.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            849.1,
+            861.28,
+            882.81
+          ],
+          "latency_median_ms": 861.28,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 32.6,
+            "sqlite_ms": 417.9,
+            "rerank_ms": 371.5
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.3333,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "missing_bridge_paper",
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.00052.pdf",
+            "2612.15168.pdf"
+          ],
+          "missing_papers_pre": [
+            "2612.00052.pdf"
+          ],
+          "top8_papers": [
+            "2612.36566.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "synth_regulatory_erratum_2026.pdf",
+            "2612.36566.pdf",
+            "2612.32494.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "synth_h05",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Compare how temporal resolution or time-stepping is chosen across HiSAR, the supernova feedback simulation, and the power-system chronological Monte Carlo.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            744.49,
+            751.01,
+            783.47
+          ],
+          "latency_median_ms": 751.01,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 15.9,
+            "sqlite_ms": 361.1,
+            "rerank_ms": 353.3
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 1.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 1.0,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.1429,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": null,
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.25353.pdf",
+            "2612.09456.pdf",
+            "2612.36325.pdf",
+            "2612.15168.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf"
+          ]
+        },
+        {
+          "id": "synth_h06",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Compare how feature or variable hierarchies are organized across the flood environmental descriptors, HiSAR's clinical inputs, and the power adequacy feature table.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            800.01,
+            781.64,
+            859.49
+          ],
+          "latency_median_ms": 800.01,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 19.8,
+            "sqlite_ms": 409.1,
+            "rerank_ms": 377.4
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 0.3333,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "table_or_chunk_gap",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.09456.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.09456.pdf",
+            "2612.00052.pdf",
+            "2612.36325.pdf",
+            "2612.36566.pdf",
+            "2612.09456.pdf",
+            "2612.09456.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf"
+          ]
+        },
+        {
+          "id": "synth_h07",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Across the clinical and materials-science papers, summarize how human or experimental validation is used to check automated or computational predictions.",
+          "mode": "GLOBAL",
+          "latency_ms_runs": [
+            648.43,
+            619.53,
+            600.45
+          ],
+          "latency_median_ms": 619.53,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.9,
+            "sqlite_ms": 230.8,
+            "rerank_ms": 310.0
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.0,
+          "partial_evidence_recall@8": 0.0,
+          "mrr_first_hit": 0.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "missing_bridge_paper",
+          "n_required_evidence": 3,
+          "pre_pool_size": 36,
+          "final_count": 12,
+          "missing_papers_top8": [
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.39074.pdf"
+          ],
+          "missing_papers_pre": [
+            "2612.39074.pdf"
+          ],
+          "top8_papers": [
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.09456.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf",
+            "2612.32494.pdf",
+            "2612.09457.pdf"
+          ]
+        },
+        {
+          "id": "synth_h08",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Summarize the core problem statements of the privacy channel-simulation paper, the annuity demand paper, and the supernova accretion paper.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            356.71,
+            350.29,
+            353.24
+          ],
+          "latency_median_ms": 353.24,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 17.9,
+            "sqlite_ms": 35.6,
+            "rerank_ms": 261.0
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.0,
+          "partial_evidence_recall@8": 0.0,
+          "mrr_first_hit": 0.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "missing_bridge_paper",
+          "n_required_evidence": 3,
+          "pre_pool_size": 22,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.25353.pdf",
+            "2612.26805.pdf",
+            "2612.32882.pdf"
+          ],
+          "missing_papers_pre": [
+            "2612.26805.pdf"
+          ],
+          "top8_papers": [
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.25353.pdf",
+            "2612.32882.pdf",
+            "2612.32882.pdf",
+            "2612.25353.pdf"
+          ]
+        },
+        {
+          "id": "synth_h09",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Compare how ranking or ordering decisions are evaluated across flood event selection, substation tier actions, and Si precipitate input sensitivity.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            783.57,
+            735.6,
+            758.19
+          ],
+          "latency_median_ms": 758.19,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.8,
+            "sqlite_ms": 361.0,
+            "rerank_ms": 332.0
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.6667,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 1.0,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 0.0,
+          "diagnosis": "missing_bridge_paper",
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.39074.pdf"
+          ],
+          "missing_papers_pre": [
+            "2612.39074.pdf"
+          ],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36566.pdf",
+            "2612.26805.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "synth_regulatory_audit_2026.pdf",
+            "2612.36566.pdf"
+          ]
+        },
+        {
+          "id": "synth_h10",
+          "bucket": "corpus_synthesis",
+          "split": "holdout",
+          "query": "Compare the hardware or compute resources explicitly disclosed across the Sen1Floods11 paper, CLiPS, and the cosmology H0 likelihood evaluation.",
+          "mode": "MULTI_PAPER",
+          "latency_ms_runs": [
+            685.04,
+            705.93,
+            658.96
+          ],
+          "latency_median_ms": 685.04,
+          "stage_ms_last": {
+            "rewrite_ms": 0.0,
+            "embed_ms": 14.3,
+            "sqlite_ms": 276.1,
+            "rerank_ms": 340.3
+          },
+          "all_evidence_recall@5": 0.0,
+          "all_evidence_recall@8": 0.0,
+          "partial_evidence_recall@5": 0.3333,
+          "partial_evidence_recall@8": 0.6667,
+          "mrr_first_hit": 0.3333,
+          "mrr_all_hits": 0.0,
+          "pre_rerank_all_evidence_recall": 1.0,
+          "diagnosis": "reranker_dropped",
+          "n_required_evidence": 3,
+          "pre_pool_size": 32,
+          "final_count": 8,
+          "missing_papers_top8": [
+            "2612.09457.pdf"
+          ],
+          "missing_papers_pre": [],
+          "top8_papers": [
+            "2612.00052.pdf",
+            "2612.09457.pdf",
+            "2612.15168.pdf",
+            "2612.39074.pdf",
+            "2612.00052.pdf",
+            "2612.00052.pdf",
+            "2612.09457.pdf",
+            "2612.09457.pdf"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -10,6 +10,7 @@
 | 2026-12-29 | `3358f21` + #2 uncommitted (`LITGRAPH_ENABLE_TRIGRAM=0`) | `b2_m1_local_ocr_notri_all_dev_val.json` | Fix #2 trigram-off ablation | 331 | 0.7855 | 0.3885 / 0.7480 | 0.8261 / 0.6731 | 1.0000 |
 | 2026-12-29 | `110c336` + #2 uncommitted (rare-token trigram `0.05%`) | `b2_m1_local_ocr_raretri_all_dev_val.json` | Fix #2 corpus-scaled rare-token trigram (`GATE FAIL` on Val MMLB unscoped) | 331 | 0.7885 | 0.3877 / 0.7520 | 0.8261 / 0.6708 | 1.0000 |
 | 2026-12-29 | `ebcb825` + Fix #3 v2 uncommitted (full trigram + hydration deferral) | `b2_m1_local_ocr_fix3_all_dev_val.json` | Fix #3 single-doc protection in `_select_diverse_topk` | 331 | 0.8006 | 0.3967 / 0.7680 | 0.8261 / 0.6840 | 1.0000 |
+| 2026-12-29 | `5048500` + Phase 2A uncommitted (`ettin-reranker-150m-v1` O4 CUDA, `mm+720c+kSameAsRequested`) | `p2a_ettin150m_all_dev_val.json` | Phase 2A GPU reranker swap (moment-matched logits `bias=7.6061, scale=1.9006`, adaptive batching) | 331 | 0.8248 | 0.4480 / 0.7960 | 0.8478 / 0.6584 | 1.0000 |
 
 ## Frozen Phase 1 Baseline
 - **Commit / Tag:** **`2359f52`** (`phase1-baseline`)
