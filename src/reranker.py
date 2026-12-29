@@ -282,7 +282,13 @@ def _query_centered_window(text: str, query: str, max_chars: int = 560) -> str:
     return txt[best_pos : best_pos + max_chars]
 
 
-def _build_candidate_doc(rec: dict, query: str = "", *, max_chars: int = 720) -> str:
+def _build_candidate_doc(
+    rec: dict,
+    query: str = "",
+    *,
+    max_chars: int = 720,
+    use_table_spillover: bool = False,
+) -> str:
     """Assemble a query-centered passage + table snippet capped at max_chars (720 for MiniLM, 3600 for Ettin)."""
     parts: list[str] = []
     title = (rec.get("paper_title") or rec.get("paper_id") or "").strip()
@@ -295,15 +301,36 @@ def _build_candidate_doc(rec: dict, query: str = "", *, max_chars: int = 720) ->
     header += f" | Page {page_no}"
     parts.append(header)
 
-    text_cap = max(560, int(max_chars * 0.78)) if max_chars > 720 else 560
-    tbl_cap = max(420, int(max_chars * 0.35)) if max_chars > 720 else 420
-
     text = (rec.get("text") or "").strip()
-    if text:
+    tbl = (rec.get("table_markdown") or "").strip()
+
+    if max_chars > 720 or not use_table_spillover:
+        # Phase 2B exact budget for LOCAL single-doc mode (or large context models)
+        text_cap = max(560, int(max_chars * 0.78)) if max_chars > 720 else 560
+        tbl_cap = max(420, int(max_chars * 0.35)) if max_chars > 720 else 420
+    else:
+        # Spillover budget inside 720 chars (MULTI_PAPER / GLOBAL only): 60/40 base split with rollover
+        avail = max(160, max_chars - len(header) - 10)
+        if tbl and text:
+            sep_len = 8  # "\nTable:\n"
+            eff = max(120, avail - sep_len)
+            text_base = int(eff * 0.60)
+            tbl_base = eff - text_base
+            text_unused = max(0, text_base - len(text))
+            tbl_unused = max(0, tbl_base - len(tbl))
+            text_cap = min(eff, text_base + tbl_unused)
+            tbl_cap = min(eff, tbl_base + text_unused)
+        elif tbl:
+            text_cap = 0
+            tbl_cap = min(680, avail)
+        else:
+            text_cap = min(680, avail)
+            tbl_cap = 0
+
+    if text and text_cap > 0:
         parts.append(_query_centered_window(text, query, max_chars=text_cap))
 
-    tbl = (rec.get("table_markdown") or "").strip()
-    if tbl:
+    if tbl and tbl_cap > 0:
         parts.append(f"Table:\n{_compact_table_for_ce(tbl, max_chars=tbl_cap)}")
 
     figs = rec.get("figure_captions") or []
@@ -747,6 +774,7 @@ class LitGraphReranker:
         min_per_paper: int = 0,
         score_driven: bool = False,
         max_cands: int = 22,
+        table_spillover: bool = False,
     ) -> list[dict]:
         """Score candidates across 1+ queries, apply MMR dedup, and gate on sigmoid relative margin."""
         effective_max_per_page = self.default_max_per_page if max_per_page is None else max_per_page
@@ -773,13 +801,21 @@ class LitGraphReranker:
             seen_cids.add(rcid)
             deduped_records.append(r)
 
-        scored_queries = valid_queries[:3]
+        scored_queries = valid_queries[:4]
         scored_records = _cap_per_doc_pool(deduped_records, max_cands=max(22, int(max_cands)))
 
         t0 = time.perf_counter()
         joined_q = " ".join(scored_queries)
         doc_max_chars = int(getattr(encoder, "doc_max_chars", 720) or 720)
-        docs = [_build_candidate_doc(r, query=joined_q, max_chars=doc_max_chars) for r in scored_records]
+        docs = [
+            _build_candidate_doc(
+                r,
+                query=joined_q,
+                max_chars=doc_max_chars,
+                use_table_spillover=table_spillover,
+            )
+            for r in scored_records
+        ]
         top1_before = f"{scored_records[0].get('paper_id')}:p.{scored_records[0].get('page_no')}"
 
         # Sparse cross-encoding: score ALL candidates vs full query (q0),

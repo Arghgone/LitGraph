@@ -82,9 +82,19 @@ def _split_query_clauses(query: str) -> list[str]:
     return out[:8]
 
 
+_ENUM_VERB_RE = re.compile(
+    r"\b(summarize|summary|compare|contrast|list|identify|reconcile|"
+    r"discrepanc(?:y|ies)|conflicts?|common(?:alit(?:y|ies))?|similarit(?:y|ies)|"
+    r"differences?|across|between|trends?|patterns?|overview|synthesize|synthesise)\b",
+    re.I,
+)
+
+
 def _is_enumeration_query(query: str) -> bool:
-    """Detect grammatical 3+ clause enumerations (e.g., 'in A, B, and C')."""
+    """Detect grammatical 3+ clause synthesis enumerations (e.g., 'Summarize ... in A, B, and C')."""
     q = query or ""
+    if not _ENUM_VERB_RE.search(q):
+        return False
     if not (re.search(r",\s*and\b", q, re.I) or q.count(",") >= 2):
         return False
     return len(_split_query_clauses(q)) >= 3
@@ -1144,8 +1154,11 @@ class LitGraphRetriever:
                             mentioned = prior_cited
                             break
 
+        single_doc_scoped = bool(
+            active_paper_ids and len([pid for pid in active_paper_ids if pid in all_papers]) == 1
+        )
         inferred_scored: list[tuple[str, float]] = []
-        if paper_count > 1 and not _is_graph_query(effective_query):
+        if paper_count > 1 and not single_doc_scoped and not _is_graph_query(effective_query):
             if len(mentioned) < 2 and (
                 _is_global_query(effective_query)
                 or COMPARATIVE_RE.search(effective_query)
@@ -1183,7 +1196,13 @@ class LitGraphRetriever:
             )
         route_ms = round((time.perf_counter() - t0) * 1000, 1)
 
-        sub_queries_raw = [effective_query] if mode == "GLOBAL" else decompose_query(effective_query, enabled=use_decompose)
+        if mode == "GLOBAL":
+            clauses = _split_query_clauses(effective_query)
+            sub_queries_raw = [effective_query] + [
+                cl for cl in clauses if cl.lower() != effective_query.lower()
+            ][:3]
+        else:
+            sub_queries_raw = decompose_query(effective_query, enabled=use_decompose)
         if not sub_queries_raw:
             sub_queries_raw = [effective_query]
 
@@ -1199,7 +1218,9 @@ class LitGraphRetriever:
 
         # Deterministic routing: GRAPH, GLOBAL (3+ synthesis / corpus-wide), MULTI_PAPER (2+ comparative/bridge), or LOCAL
         multi_targets: list[str] = []
-        if len(mentioned) >= 2 and mode == "GLOBAL":
+        if single_doc_scoped:
+            mode = "LOCAL"
+        elif len(mentioned) >= 2 and mode == "GLOBAL":
             mode = "MULTI_PAPER"
         elif mode == "LOCAL" and paper_count > 1 and len(mentioned) < 2 and not _is_graph_query(effective_query):
             has_multi_cue = bool(
@@ -1305,6 +1326,7 @@ class LitGraphRetriever:
                     top_k=len(candidates),
                     score_driven=True,
                     max_cands=36 + graph_added,
+                    table_spillover=True,
                 )
                 reranked = _select_diverse_topk(
                     reranked_all,
@@ -1401,6 +1423,7 @@ class LitGraphRetriever:
                     target_papers=targets,
                     min_per_paper=1,
                     max_cands=32 + graph_added,
+                    table_spillover=True,
                 )
                 records = _select_diverse_topk(
                     reranked_all,
