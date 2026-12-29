@@ -231,7 +231,7 @@ class Settings:
     embed_batch_size: int = 16
     recommended_model_hint: str = "7B Q4_K_M GGUF"
     table_budget_ratio: float = 0.35
-    embed_model: str = "BAAI/bge-small-en-v1.5"
+    embed_model: str = "dmis-lab/UltraBERT-Embed-150M"
 
 
 @lru_cache(maxsize=1)
