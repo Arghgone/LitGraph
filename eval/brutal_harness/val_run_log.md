@@ -18,3 +18,8 @@
 - **Tests:** `152 / 152 OK` | **DB:** `corpus_local_ocr.db` (60 PDFs, 7,139 pages, full `units_tri` ON)
 - **Dev (`n=354` ans):** `page/doc_r@8 = 0.8898`, ViDoRe `ndcg@10 = 0.6062` / `p@8 = 0.9033`, MMLB scoped `p@8 = 0.7547`, OpenRAG `d@8 = 1.0000`, `total_p50 = 547.5 ms`
 - **Val (`n=331` ans):** `page/doc_r@8 = 0.8006`, ViDoRe `ndcg@10 = 0.3967` / `p@8 = 0.7680`, MMLB scoped `p@8 = 0.8261`, OpenRAG `d@8 = 1.0000`, `total_p50 = 500.9 ms`
+
+## Final Single-Shot Lockbox (Phase 5)
+- **Commit / Tag:** **`dfdfc8c`** -> **`phase5-lockbox-verified`** (unsealed ONCE, aggregate metrics only)
+- **Stack:** `Qwen3.5-4B-Q4_K_M` + `UltraBERT-Embed-150M` (768-dim) + `Ettin-150M` + Phase 3 offline GraphRAG (`doc_links` + 1-hop + GLOBAL decomposition + table spillover)
+- **Lockbox (`n=394` total, `381` ans, `13` unans):** Overall `doc_recall@8 = 0.9921`, `page/doc_r@8 = 0.9029`, ViDoRe `ndcg@10 = 0.6167` / `p@8 = 0.9142` (`pre_rerank = 0.9478`), MMLB unscoped `d@8 = 0.8929` / `p@8 = 0.7321`, MMLB scoped `p@8 = 0.7500` / `AUROC = 0.7335`, OpenRAG `d@8 = 1.0000` (`mrr = 1.0000`), `total_p50 = 784.35 ms`, `VRAM = 1,155 MB`, `RAM = 1,626.8 MB`
