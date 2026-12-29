@@ -44,6 +44,8 @@ COMPARATIVE_RE = re.compile(
 _SYNTHESIS_CUE_RE = re.compile(
     r"\b(compare|contrast|comparison|versus|vs\.?|differ(?:ence|s|ing)?|"
     r"complement(?:s|ary|ing)?|synthesize|synthesise|synthesis|"
+    r"summarize|summary|discrepanc(?:y|ies)|conflicts?|reconcile|overview|"
+    r"commonalit(?:y|ies)|similarit(?:y|ies)|trends?|patterns?|"
     r"across\s+(?:the|all|both|multiple|different|studies|papers|domains|fields)|"
     r"both\s+(?:papers|studies)|all\s+(?:three|four|papers|studies|documents)|"
     r"each\s+(?:study|paper)|which\s+(?:papers?|studies)|"
@@ -80,6 +82,14 @@ def _split_query_clauses(query: str) -> list[str]:
     return out[:8]
 
 
+def _is_enumeration_query(query: str) -> bool:
+    """Detect grammatical 3+ clause enumerations (e.g., 'in A, B, and C')."""
+    q = query or ""
+    if not (re.search(r",\s*and\b", q, re.I) or q.count(",") >= 2):
+        return False
+    return len(_split_query_clauses(q)) >= 3
+
+
 def _select_diverse_topk(
     reranked: list[dict],
     *,
@@ -87,6 +97,7 @@ def _select_diverse_topk(
     target_papers: list[str] | None = None,
     min_rel_margin: float = 10.0,
     max_floor_papers: int = 4,
+    mode: str = "MULTI_PAPER",
 ) -> list[dict]:
     """Diversity-aware post-rerank selection for MULTI_PAPER and GLOBAL modes only.
 
@@ -126,12 +137,13 @@ def _select_diverse_topk(
     target_set = set(target_papers or ())
 
     # Qualifying papers: target papers present in pool (unless wildly irrelevant) + top scoring other papers
+    unlisted_factor = 0.30 if mode == "MULTI_PAPER" else 0.45
     ordered_pids = sorted(by_paper.keys(), key=lambda p: (p not in target_set, -best_score[p]))
     qualifying: list[str] = []
     for pid in ordered_pids:
         if pid in target_set and (global_best - best_score[pid]) <= min_rel_margin:
             qualifying.append(pid)
-        elif (global_best - best_score[pid]) <= (min_rel_margin * 0.45):
+        elif (global_best - best_score[pid]) <= (min_rel_margin * unlisted_factor):
             qualifying.append(pid)
     # Single dominant PDF (no genuine multi-document score competition): return pure rerank order
     # without forcing distractor floor slots or artificially capping the winning PDF.
@@ -163,9 +175,9 @@ def _select_diverse_topk(
             break
         _take(by_paper[pid][0])
 
-    # Pass 2: depth fill with soft per-paper cap
+    # Pass 2: depth fill with soft per-paper cap (GLOBAL caps at 3 to prevent hoarding)
     n_floor = min(len(qualifying), max(2, max_floor_papers))
-    soft_cap = 4 if n_floor == 2 else 3
+    soft_cap = 3 if mode == "GLOBAL" else (4 if n_floor == 2 else 3)
     all_sorted = sorted(content, key=_score, reverse=True)
     for rec in all_sorted:
         if len(picked) >= top_k:
@@ -1138,6 +1150,7 @@ class LitGraphRetriever:
                 _is_global_query(effective_query)
                 or COMPARATIVE_RE.search(effective_query)
                 or _SYNTHESIS_CUE_RE.search(effective_query)
+                or _is_enumeration_query(effective_query)
             ):
                 catalog = self.backend.paper_catalog()
                 inferred_scored = infer_papers_by_topic(effective_query, catalog)
@@ -1189,7 +1202,10 @@ class LitGraphRetriever:
         if len(mentioned) >= 2 and mode == "GLOBAL":
             mode = "MULTI_PAPER"
         elif mode == "LOCAL" and paper_count > 1 and len(mentioned) < 2 and not _is_graph_query(effective_query):
-            has_multi_cue = bool(_SYNTHESIS_CUE_RE.search(effective_query))
+            has_multi_cue = bool(
+                _SYNTHESIS_CUE_RE.search(effective_query)
+                or _is_enumeration_query(effective_query)
+            )
             n_discovered = len(set(mentioned) | set(inferred_ids))
             if _GLOBAL_SYNTHESIS_RE.search(effective_query) or (has_multi_cue and n_discovered >= 3):
                 mode = "GLOBAL"
@@ -1294,10 +1310,18 @@ class LitGraphRetriever:
                     reranked_all,
                     top_k=effective_k,
                     target_papers=targets,
+                    max_floor_papers=5,
+                    mode="GLOBAL",
                 )
                 rerank_ms += (time.perf_counter() - t_rr0) * 1000
             else:
-                reranked = _select_diverse_topk(candidates, top_k=effective_k, target_papers=targets)
+                reranked = _select_diverse_topk(
+                    candidates,
+                    top_k=effective_k,
+                    target_papers=targets,
+                    max_floor_papers=5,
+                    mode="GLOBAL",
+                )
             records = list(reranked)
             covered = {r.get("paper_id") for r in records}
             uncovered_cards = [
@@ -1382,10 +1406,18 @@ class LitGraphRetriever:
                     reranked_all,
                     top_k=effective_k,
                     target_papers=targets,
+                    max_floor_papers=4,
+                    mode="MULTI_PAPER",
                 )
                 rerank_ms += (time.perf_counter() - t_rr0) * 1000
             else:
-                records = _select_diverse_topk(combined_hits, top_k=effective_k, target_papers=targets)
+                records = _select_diverse_topk(
+                    combined_hits,
+                    top_k=effective_k,
+                    target_papers=targets,
+                    max_floor_papers=4,
+                    mode="MULTI_PAPER",
+                )
             for rec in records:
                 rec["mode"] = "MULTI_PAPER"
 
