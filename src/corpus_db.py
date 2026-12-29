@@ -975,11 +975,11 @@ class SQLiteBackend:
                 return []
 
             if not hydrate:
-                # Lightweight routing-only return: skip 1-hop parent/neighbor/table/figure/box hydration
+                # Lightweight unhydrated return preserving exact cid/score/signals for post-merge hydration
                 placeholders = ",".join("?" for _ in top_uids)
                 lite_rows = conn.execute(
                     f"""
-                    SELECT u.id, u.page_no, u.section, d.filename, d.title
+                    SELECT u.id, u.kind, u.ordinal, u.page_no, u.section, d.filename, d.title
                     FROM units u
                     JOIN documents d ON d.id = u.doc_id
                     WHERE u.id IN ({placeholders})
@@ -989,11 +989,30 @@ class SQLiteBackend:
                 by_uid = {int(r["id"]): r for r in lite_rows}
                 out_lite: list[dict] = []
                 for uid in top_uids:
+                    if uid in synth_table_units:
+                        sr = synth_table_units[uid]
+                        out_lite.append({
+                            "cid": f"table::{sr['filename']}_u{uid}",
+                            "unit_id": uid,
+                            "paper_id": str(sr["filename"]),
+                            "paper_title": str(sr["title"] or sr["filename"]),
+                            "page_no": int(sr["page_no"]),
+                            "section": str(sr.get("section") or ""),
+                            "text": "",
+                            "signals": sorted(fused_signals.get(uid) or set()),
+                            "score": round(float(fused_scores[uid]), 6),
+                            "_needs_hydrate": True,
+                            "_extra_tables": list(fused_tables.get(uid) or []),
+                            "_synth_table_unit": dict(sr),
+                        })
+                        continue
                     r = by_uid.get(uid)
                     if r is None:
                         continue
+                    kind_s = str(r["kind"] or "child")
+                    cid_s = f"{r['filename']}_rg{uid}" if kind_s == "row_group" else f"{r['filename']}_c{int(r['ordinal'])}"
                     out_lite.append({
-                        "cid": f"{r['filename']}_u{uid}",
+                        "cid": cid_s,
                         "unit_id": uid,
                         "paper_id": str(r["filename"]),
                         "paper_title": str(r["title"] or r["filename"]),
@@ -1002,11 +1021,82 @@ class SQLiteBackend:
                         "text": "",
                         "signals": sorted(fused_signals.get(uid) or set()),
                         "score": round(float(fused_scores[uid]), 6),
+                        "_needs_hydrate": True,
+                        "_extra_tables": list(fused_tables.get(uid) or []),
                     })
                 return out_lite
 
             # 5. Hydrate winners + 1-hop expansion (prev/next ordinal, page tables, page figures, tight boxes)
             t0 = time.perf_counter()
+            results = self._hydrate_uids(
+                conn, top_uids, fused_scores, fused_signals, fused_tables, synth_table_units
+            )
+            timings["expand_1hop_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
+        timings["elapsed_ms"] = round((time.perf_counter() - t_all) * 1000, 1)
+        log_event("retrieve.backend", "ok", **timings)
+        return results
+
+    def hydrate_units(self, records: list[dict]) -> list[dict]:
+        """Batch-hydrate unhydrated candidate stubs once after fan-out/sub-query merge."""
+        if not records or not any(r.get("_needs_hydrate") for r in records):
+            return records
+        uids: list[int] = []
+        fused_scores: dict[int, float] = {}
+        fused_signals: dict[int, set[str]] = {}
+        fused_tables: dict[int, list[str]] = {}
+        synth_table_units: dict[int, dict[str, Any]] = {}
+        seen_uids: set[int] = set()
+        for r in records:
+            if not r.get("_needs_hydrate") or r.get("unit_id") is None:
+                continue
+            uid = int(r["unit_id"])
+            if uid in seen_uids:
+                continue
+            seen_uids.add(uid)
+            uids.append(uid)
+            fused_scores[uid] = float(r.get("score") or 0.0)
+            fused_signals[uid] = set(r.get("signals") or [])
+            fused_tables[uid] = list(r.get("_extra_tables") or [])
+            if r.get("_synth_table_unit"):
+                synth_table_units[uid] = dict(r["_synth_table_unit"])
+        if not uids:
+            return records
+        with self._connect() as conn:
+            hydrated_list = self._hydrate_uids(
+                conn, uids, fused_scores, fused_signals, fused_tables, synth_table_units
+            )
+        by_uid = {int(h["unit_id"]): h for h in hydrated_list if h.get("unit_id") is not None}
+        out: list[dict] = []
+        for r in records:
+            if not r.get("_needs_hydrate") or r.get("unit_id") is None:
+                out.append(r)
+                continue
+            h = by_uid.get(int(r["unit_id"]))
+            if h is None:
+                continue
+            merged = dict(h)
+            # Preserve retriever-side annotations attached before hydration
+            for k in ("_matched_clauses", "_clause_idxs"):
+                if k in r:
+                    merged[k] = r[k]
+            merged["signals"] = sorted(set(h.get("signals") or []) | set(r.get("signals") or []))
+            out.append(merged)
+        return out
+
+    def _hydrate_uids(
+        self,
+        conn: sqlite3.Connection,
+        top_uids: list[int],
+        fused_scores: dict[int, float],
+        fused_signals: dict[int, set[str]],
+        fused_tables: dict[int, list[str]],
+        synth_table_units: dict[int, dict[str, Any]],
+    ) -> list[dict]:
+        """Run 1-hop hydration (parent, prev/next, page tables, figures, unit_boxes) for given uids."""
+        if not top_uids:
+            return []
+        if True:
             results: list[dict] = []
             for uid in top_uids:
                 sigs = set(fused_signals.get(uid) or set())
@@ -1194,10 +1284,6 @@ class SQLiteBackend:
                         "score": round(float(fused_scores[uid]), 6),
                     }
                 )
-            timings["expand_1hop_ms"] = round((time.perf_counter() - t0) * 1000, 1)
-
-        timings["elapsed_ms"] = round((time.perf_counter() - t_all) * 1000, 1)
-        log_event("retrieve.backend", "ok", **timings)
         return results
 
     def get_page_one_chunks(self, paper_ids: list[str]) -> list[dict]:

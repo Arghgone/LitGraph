@@ -675,13 +675,23 @@ class LitGraphRetriever:
             cl = paper_clauses.get(pid)
             pq = cl if cl else query
             pe = clause_embs.get(cl, q_emb) if cl else q_emb
-            hits = self.backend.retrieve_local(
-                pq,
-                pe,
-                top_k=per_paper_quota,
-                paper_ids={pid},
-                lexical_query=pq,
-            )
+            try:
+                hits = self.backend.retrieve_local(
+                    pq,
+                    pe,
+                    top_k=per_paper_quota,
+                    paper_ids={pid},
+                    lexical_query=pq,
+                    hydrate=False,
+                )
+            except TypeError:
+                hits = self.backend.retrieve_local(
+                    pq,
+                    pe,
+                    top_k=per_paper_quota,
+                    paper_ids={pid},
+                    lexical_query=pq,
+                )
             bucket: list[dict] = []
             for h in hits:
                 s = _store(h)
@@ -689,13 +699,23 @@ class LitGraphRetriever:
                     bucket.append(s)
             # If clause differed from full query, pull up to 2 extra full-query hits for this paper
             if cl and len(bucket) < per_paper_quota:
-                fq_hits = self.backend.retrieve_local(
-                    query,
-                    q_emb,
-                    top_k=per_paper_quota,
-                    paper_ids={pid},
-                    lexical_query=query,
-                )
+                try:
+                    fq_hits = self.backend.retrieve_local(
+                        query,
+                        q_emb,
+                        top_k=per_paper_quota,
+                        paper_ids={pid},
+                        lexical_query=query,
+                        hydrate=False,
+                    )
+                except TypeError:
+                    fq_hits = self.backend.retrieve_local(
+                        query,
+                        q_emb,
+                        top_k=per_paper_quota,
+                        paper_ids={pid},
+                        lexical_query=query,
+                    )
                 for h in fq_hits:
                     s = _store(h)
                     if s is not None and s not in bucket:
@@ -703,9 +723,14 @@ class LitGraphRetriever:
             per_paper_buckets[pid] = bucket
 
         # Broad hybrid scan so any unlisted relevant paper can still enter remaining slots
-        broad_hits = self.backend.retrieve_local(
-            query, q_emb, top_k=broad_k, paper_ids=None, lexical_query=query
-        )
+        try:
+            broad_hits = self.backend.retrieve_local(
+                query, q_emb, top_k=broad_k, paper_ids=None, lexical_query=query, hydrate=False
+            )
+        except TypeError:
+            broad_hits = self.backend.retrieve_local(
+                query, q_emb, top_k=broad_k, paper_ids=None, lexical_query=query
+            )
         for h in broad_hits:
             _store(h)
 
@@ -722,6 +747,8 @@ class LitGraphRetriever:
                 break
             _push(h)
 
+        if any(r.get("_needs_hydrate") for r in ordered) and hasattr(self.backend, "hydrate_units"):
+            ordered = self.backend.hydrate_units(ordered)
         return ordered
 
     def _federated_clause_candidates(
@@ -761,13 +788,23 @@ class LitGraphRetriever:
                         existing["parent_text"] = rec["parent_text"]
 
         # 1. Soft mention boost (never hard-exclude the rest of the corpus on auto-detected mentions)
-        full_unscoped = self.backend.retrieve_local(
-            full_query, full_emb, top_k=cand_k, paper_ids=None, lexical_query=full_query
-        )
-        if mentioned:
-            mention_hits = self.backend.retrieve_local(
-                full_query, full_emb, top_k=14, paper_ids=set(mentioned), lexical_query=full_query
+        try:
+            full_unscoped = self.backend.retrieve_local(
+                full_query, full_emb, top_k=cand_k, paper_ids=None, lexical_query=full_query, hydrate=False
             )
+        except TypeError:
+            full_unscoped = self.backend.retrieve_local(
+                full_query, full_emb, top_k=cand_k, paper_ids=None, lexical_query=full_query
+            )
+        if mentioned:
+            try:
+                mention_hits = self.backend.retrieve_local(
+                    full_query, full_emb, top_k=14, paper_ids=set(mentioned), lexical_query=full_query, hydrate=False
+                )
+            except TypeError:
+                mention_hits = self.backend.retrieve_local(
+                    full_query, full_emb, top_k=14, paper_ids=set(mentioned), lexical_query=full_query
+                )
             _merge(mention_hits, 0)
         _merge(full_unscoped, 0)
 
@@ -777,7 +814,10 @@ class LitGraphRetriever:
         if clauses:
             c_embs = embed_texts(self.embedder, clauses)
             for ci, (sq, sq_emb) in enumerate(zip(clauses, c_embs), start=1):
-                c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq)
+                try:
+                    c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq, hydrate=False)
+                except TypeError:
+                    c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq)
                 _merge(c_hits, ci)
                 clause_pools.append(c_hits[:4])
 
@@ -824,6 +864,8 @@ class LitGraphRetriever:
             if len(ordered) >= pool_cap:
                 break
             _push(rec)
+        if any(r.get("_needs_hydrate") for r in ordered) and hasattr(self.backend, "hydrate_units"):
+            ordered = self.backend.hydrate_units(ordered)
         return ordered
 
     def _retrieve_pool_for_subqueries(
@@ -847,13 +889,23 @@ class LitGraphRetriever:
         per_sub_k = max(6, math.ceil(cand_k * 0.75))
         merged: dict[str, dict] = {}
         for sq, emb in zip(sub_queries, sub_embs):
-            hits = self.backend.retrieve_local(
-                sq,
-                emb,
-                top_k=per_sub_k,
-                paper_ids=paper_ids,
-                lexical_query=sq,
-            )
+            try:
+                hits = self.backend.retrieve_local(
+                    sq,
+                    emb,
+                    top_k=per_sub_k,
+                    paper_ids=paper_ids,
+                    lexical_query=sq,
+                    hydrate=False,
+                )
+            except TypeError:
+                hits = self.backend.retrieve_local(
+                    sq,
+                    emb,
+                    top_k=per_sub_k,
+                    paper_ids=paper_ids,
+                    lexical_query=sq,
+                )
             for rec in hits:
                 cid = rec["cid"]
                 existing = merged.get(cid)
@@ -874,7 +926,10 @@ class LitGraphRetriever:
                         existing["parent_text"] = rec["parent_text"]
 
         ranked = sorted(merged.values(), key=lambda r: float(r.get("score") or 0.0), reverse=True)
-        return ranked[: max(cand_k, len(sub_queries) * 8)]
+        out_ranked = ranked[: max(cand_k, len(sub_queries) * 8)]
+        if any(r.get("_needs_hydrate") for r in out_ranked) and hasattr(self.backend, "hydrate_units"):
+            out_ranked = self.backend.hydrate_units(out_ranked)
+        return out_ranked
 
     def retrieve(
         self,
