@@ -342,8 +342,11 @@ def _build_llama_cmd() -> list[str] | None:
         if "--cache-type-k" in help_text or "-ctk" in help_text:
             cmd.extend(["-ctk", "q8_0", "-ctv", "q8_0"])
 
-    if s.disable_thinking and "--reasoning-budget" in help_text:
-        cmd.extend(["--reasoning-budget", "0"])
+    if s.disable_thinking:
+        if "--reasoning [on|off|auto]" in help_text or "--reasoning " in help_text:
+            cmd.extend(["--reasoning", "off"])
+        if "--reasoning-budget" in help_text:
+            cmd.extend(["--reasoning-budget", "0"])
 
     if "--cache-reuse" in help_text:
         cmd.extend(["--cache-reuse", "256"])

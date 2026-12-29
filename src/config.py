@@ -39,22 +39,24 @@ HARDWARE_PROFILES: dict[str, dict[str, object]] = {
     },
     "gpu_6gb": {
         "ngl": 99,
-        "ctx_size": 10240,
+        "ctx_size": 8192,
         "rerank_enabled": True,
         "parser_mode": "local",
         "embed_batch_size": 16,
-        "embed_model": "BAAI/bge-small-en-v1.5",
-        "recommended_model_hint": "7B Q4_K_M GGUF",
+        "embed_model": "dmis-lab/UltraBERT-Embed-150M",
+        "reranker_model": "ettin-reranker-150m-v1",
+        "recommended_model_hint": "4B Q4_K_M GGUF (Qwen3.5-4B)",
         "table_budget_ratio": 0.35,
     },
     "quality_hybrid": {
         "ngl": 99,
-        "ctx_size": 10240,
+        "ctx_size": 8192,
         "rerank_enabled": True,
         "parser_mode": "hybrid",
         "embed_batch_size": 16,
-        "embed_model": "BAAI/bge-small-en-v1.5",
-        "recommended_model_hint": "7B Q4_K_M GGUF",
+        "embed_model": "dmis-lab/UltraBERT-Embed-150M",
+        "reranker_model": "ettin-reranker-150m-v1",
+        "recommended_model_hint": "4B Q4_K_M GGUF (Qwen3.5-4B)",
         "table_budget_ratio": 0.40,
     },
 }
@@ -143,7 +145,7 @@ def _discover_gguf(profile: str) -> Path | None:
     if not MODELS_DIR.exists():
         return None
 
-    pinned_name = os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip()
+    pinned_name = os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen3.5-4B-Q4_K_M.gguf").strip()
     if pinned_name:
         pinned_path = MODELS_DIR / pinned_name
         if pinned_path.exists():
@@ -153,7 +155,9 @@ def _discover_gguf(profile: str) -> Path | None:
     if not ggufs:
         return None
     if profile == "gpu":
-        qwen_matches = [p for p in ggufs if "qwen2.5-7b" in p.name.lower()]
+        qwen_matches = [p for p in ggufs if "qwen3.5-4b" in p.name.lower()]
+        if not qwen_matches:
+            qwen_matches = [p for p in ggufs if "qwen2.5-7b" in p.name.lower()]
         if qwen_matches:
             return qwen_matches[0]
         vram_safe = [p for p in ggufs if p.stat().st_size <= int(5.5 * (1024 ** 3))]
@@ -263,6 +267,13 @@ def get_settings() -> Settings:
         or str(preset["embed_model"])
     )
 
+    default_reranker = str(preset.get("reranker_model") or "Xenova/ms-marco-MiniLM-L-6-v2")
+    reranker_model = (
+        os.getenv("LITGRAPH_RERANKER_MODEL", "").strip()
+        or os.getenv("RERANKER_MODEL", "").strip()
+        or default_reranker
+    )
+
     return Settings(
         profile=profile,
         has_gpu=has_gpu,
@@ -272,7 +283,7 @@ def get_settings() -> Settings:
         hybrid_warm_idle_s=max(30, _parse_int(os.getenv("HYBRID_WARM_IDLE_S"), 180)),
         llama_server_bin=_discover_llama_server(),
         llm_model_path=model_path,
-        llm_model_filename=os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip(),
+        llm_model_filename=os.getenv("LITGRAPH_LLM_MODEL_FILE", "Qwen3.5-4B-Q4_K_M.gguf").strip(),
         llm_host=host,
         llm_port=port,
         llm_base_url=base_url,
@@ -287,7 +298,7 @@ def get_settings() -> Settings:
         top_k=_parse_int(os.getenv("RETRIEVAL_TOP_K"), 6 if is_gpu else 3),
         max_context_chars=_parse_int(os.getenv("MAX_CONTEXT_CHARS"), 14000 if is_gpu else 5500),
         reranker_enabled=_parse_bool(os.getenv("RERANKER_ENABLED"), default=bool(preset["rerank_enabled"])),
-        reranker_model=os.getenv("RERANKER_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2").strip() or "Xenova/ms-marco-MiniLM-L-6-v2",
+        reranker_model=reranker_model,
         reranker_candidate_pool=_parse_int(os.getenv("RERANKER_CANDIDATE_POOL"), 10),
         decompose_enabled=_parse_bool(os.getenv("DECOMPOSE_ENABLED"), default=True),
         decompose_use_llm=_parse_bool(os.getenv("DECOMPOSE_USE_LLM"), default=False),

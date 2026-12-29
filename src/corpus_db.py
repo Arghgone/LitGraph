@@ -351,6 +351,20 @@ class SQLiteBackend:
                     self._vec_norm = (mat / norms).astype(np.float32, copy=False)
                     if mat.shape[1] != dim:
                         self._vec_norm = self._vec_norm[:, :dim]
+                    active_model = get_settings().embed_model
+                    if (
+                        "ultrabert" in active_model.lower()
+                        and dim == 384
+                        and "ultrabert" not in (self.embed_model or "").lower()
+                    ):
+                        log_event(
+                            "corpus_db.embed_dim_mismatch",
+                            "warn",
+                            stored_dim=dim,
+                            stored_model=self.embed_model,
+                            active_model=active_model,
+                            hint="Re-embed this workspace DB with UltraBERT-150M (768-dim) or set LITGRAPH_EMBED_MODEL=BAAI/bge-small-en-v1.5",
+                        )
                 self._cached_revision = rev
 
     def indexed_paper_ids(self) -> set[str]:

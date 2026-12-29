@@ -17,9 +17,11 @@ from src.reranker import (
 
 class TestEttinRerankerHelpers(unittest.TestCase):
     def test_resolve_model_name_defaults_and_env_override(self) -> None:
+        from src.config import get_settings
+
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("LITGRAPH_RERANKER_MODEL", None)
-            self.assertEqual(_resolve_reranker_model_name(None), "Xenova/ms-marco-MiniLM-L-6-v2")
+            self.assertEqual(_resolve_reranker_model_name(None), get_settings().reranker_model)
             os.environ["LITGRAPH_RERANKER_MODEL"] = "ettin-reranker-150m-v1"
             self.assertEqual(_resolve_reranker_model_name(None), "ettin-reranker-150m-v1")
             # Explicit arg wins over env var
