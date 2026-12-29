@@ -66,25 +66,19 @@ def percentile(values: list[float], p: float) -> float:
 
 
 def normalize_gold_pages(benchmark: str, pages: list[Any]) -> set[int]:
-    """Normalize gold page refs to 1-indexed PDF page numbers."""
+    """Return 1-indexed gold PDF page numbers (queries_unified.json is natively 1-indexed).
+
+    Only clamps max(1, p) for the lone MMLB page==0 entry.
+    """
     out: set[int] = set()
     for raw in pages or []:
         if not isinstance(raw, (int, float)):
             continue
         p = int(raw)
-        if benchmark == "vidore_v3":
-            if p == 1:
-                out.add(1)
-                out.add(2)
-            elif p >= 2:
-                out.add(p + 1)
-            else:
-                out.add(1)
-        elif benchmark == "mmlongbench_doc":
+        if benchmark == "mmlongbench_doc":
             out.add(max(1, p))
-        else:
-            if p >= 1:
-                out.add(p)
+        elif p >= 1:
+            out.add(p)
     return out
 
 
@@ -347,16 +341,21 @@ def score_retrieval(
     if not unans:
         missed = (doc_r8 < 1.0) if bm == "openragbench" else (page_r8 < 1.0)
         if missed:
-            if bm in {"vidore_v3", "mmlongbench_doc"} and gold_doc_pages:
-                any_gold_parsed = any(
-                    (d, p) in parsed_pages for d, ps in gold_doc_pages.items() for p in ps
-                )
-                if not any_gold_parsed:
-                    triage = "parse"
-                elif pre_page_r >= 1.0:
-                    triage = "rank"
+            if bm in {"vidore_v3", "mmlongbench_doc"}:
+                if not gold_doc_pages:
+                    # Whole-document query with pages==[] in source annotations
+                    has_doc_units = any(d == pid for (pid, _pno) in parsed_pages for d in gold_docs)
+                    triage = "whole_doc_no_page" if has_doc_units else "parse"
                 else:
-                    triage = "retrieve"
+                    any_gold_parsed = any(
+                        (d, p) in parsed_pages for d, ps in gold_doc_pages.items() for p in ps
+                    )
+                    if not any_gold_parsed:
+                        triage = "parse"
+                    elif pre_page_r >= 1.0:
+                        triage = "rank"
+                    else:
+                        triage = "retrieve"
             else:
                 if pre_doc_r >= 1.0:
                     triage = "rank"
@@ -519,8 +518,21 @@ def aggregate_split(rows: list[dict], split_name: str) -> dict[str, Any]:
             c = Counter(r["triage"] for r in xs if not r["unanswerable"] and r.get("triage"))
             by_bm_t[bm] = {"parse": c.get("parse", 0), "retrieve": c.get("retrieve", 0), "rank": c.get("rank", 0)}
         out["dev_failure_triage_at_8"] = {
-            "overall": {"parse": tc.get("parse", 0), "retrieve": tc.get("retrieve", 0), "rank": tc.get("rank", 0)},
-            "by_benchmark": by_bm_t,
+            "overall": {
+                "parse": tc.get("parse", 0),
+                "retrieve": tc.get("retrieve", 0),
+                "rank": tc.get("rank", 0),
+                "whole_doc_no_page": tc.get("whole_doc_no_page", 0),
+            },
+            "by_benchmark": {
+                bm: {
+                    "parse": Counter(r["triage"] for r in xs if not r["unanswerable"] and r.get("triage")).get("parse", 0),
+                    "retrieve": Counter(r["triage"] for r in xs if not r["unanswerable"] and r.get("triage")).get("retrieve", 0),
+                    "rank": Counter(r["triage"] for r in xs if not r["unanswerable"] and r.get("triage")).get("rank", 0),
+                    "whole_doc_no_page": Counter(r["triage"] for r in xs if not r["unanswerable"] and r.get("triage")).get("whole_doc_no_page", 0),
+                }
+                for bm, xs in by_bm.items()
+            },
         }
 
     return out
@@ -699,8 +711,8 @@ def main() -> int:
         "peak_vram_mb": peak_vram,
         "wall_s": round(time.perf_counter() - t_all, 1),
         "page_normalization": {
-            "vidore_v3": "p+1 (ambiguous p==1 -> {1, 2})",
-            "mmlongbench_doc": "max(1, p)",
+            "vidore_v3": "native 1-indexed in queries_unified.json",
+            "mmlongbench_doc": "native 1-indexed (clamp max(1, p))",
         },
         "aggregates": {
             "dev": aggregate_split(dev_rows, "dev") if dev_rows else {},
