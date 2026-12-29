@@ -1,0 +1,889 @@
+{
+  "total_pdfs": 60,
+  "flagged_pdfs": 18,
+  "untouched_born_digital_pdfs": 42,
+  "total_flagged_pages": 308,
+  "per_pdf": [
+    {
+      "pdf_filename": "vidore__hr__employment_and_social_developments_in_europe_2024-KEBD24002ENN.pdf",
+      "benchmark": "vidore_v3",
+      "split": "lockbox",
+      "page_count": 111,
+      "flagged_count": 2,
+      "flagged_pages": [
+        1,
+        111
+      ],
+      "status": "ok",
+      "before": {
+        "units": 741,
+        "pages_with_units": 109,
+        "empty_page_rate": 0.018,
+        "tables": 20
+      },
+      "after": {
+        "units": 743,
+        "pages_with_units": 111,
+        "empty_page_rate": 0.0,
+        "tables": 20
+      },
+      "parse_s": 46.47,
+      "index_s": 13.64,
+      "ocr_elapsed_s": 16.349,
+      "ocr_pages_count": 2,
+      "ocr_chunks_added": 2,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 64.45
+    },
+    {
+      "pdf_filename": "vidore__hr__future-oriented_occupations_in_the_eu-KE0125043ENN.pdf",
+      "benchmark": "vidore_v3",
+      "split": "lockbox",
+      "page_count": 51,
+      "flagged_count": 1,
+      "flagged_pages": [
+        51
+      ],
+      "status": "ok",
+      "before": {
+        "units": 265,
+        "pages_with_units": 50,
+        "empty_page_rate": 0.0196,
+        "tables": 9
+      },
+      "after": {
+        "units": 266,
+        "pages_with_units": 51,
+        "empty_page_rate": 0.0,
+        "tables": 9
+      },
+      "parse_s": 26.95,
+      "index_s": 7.1,
+      "ocr_elapsed_s": 12.62,
+      "ocr_pages_count": 1,
+      "ocr_chunks_added": 1,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 38.94
+    },
+    {
+      "pdf_filename": "vidore__hr__labour_market_and_wage_developments_in_europe-KEBN24001ENN.pdf",
+      "benchmark": "vidore_v3",
+      "split": "dev",
+      "page_count": 140,
+      "flagged_count": 1,
+      "flagged_pages": [
+        140
+      ],
+      "status": "ok",
+      "before": {
+        "units": 895,
+        "pages_with_units": 137,
+        "empty_page_rate": 0.0214,
+        "tables": 45
+      },
+      "after": {
+        "units": 896,
+        "pages_with_units": 138,
+        "empty_page_rate": 0.0143,
+        "tables": 45
+      },
+      "parse_s": 48.36,
+      "index_s": 14.93,
+      "ocr_elapsed_s": 14.58,
+      "ocr_pages_count": 1,
+      "ocr_chunks_added": 1,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 69.41
+    },
+    {
+      "pdf_filename": "vidore__hr__joint_employment_report_2025-KE0125018ENN.pdf",
+      "benchmark": "vidore_v3",
+      "split": "dev",
+      "page_count": 174,
+      "flagged_count": 1,
+      "flagged_pages": [
+        143
+      ],
+      "status": "ok",
+      "before": {
+        "units": 1400,
+        "pages_with_units": 169,
+        "empty_page_rate": 0.0287,
+        "tables": 30
+      },
+      "after": {
+        "units": 1400,
+        "pages_with_units": 169,
+        "empty_page_rate": 0.0287,
+        "tables": 30
+      },
+      "parse_s": 92.37,
+      "index_s": 18.94,
+      "ocr_elapsed_s": 15.653,
+      "ocr_pages_count": 0,
+      "ocr_chunks_added": 0,
+      "unreadable_pages": [
+        143
+      ],
+      "parser_warnings": [
+        "1 non-blank page(s) yielded <20 readable characters even after local OCR: [143]"
+      ],
+      "wall_s": 117.36
+    },
+    {
+      "pdf_filename": "vidore__finance_en__citigroup_2024.pdf",
+      "benchmark": "vidore_v3",
+      "split": "lockbox",
+      "page_count": 963,
+      "flagged_count": 2,
+      "flagged_pages": [
+        341,
+        632
+      ],
+      "status": "ok",
+      "before": {
+        "units": 6425,
+        "pages_with_units": 958,
+        "empty_page_rate": 0.0052,
+        "tables": 403
+      },
+      "after": {
+        "units": 6425,
+        "pages_with_units": 958,
+        "empty_page_rate": 0.0052,
+        "tables": 403
+      },
+      "parse_s": 277.62,
+      "index_s": 72.36,
+      "ocr_elapsed_s": 17.619,
+      "ocr_pages_count": 0,
+      "ocr_chunks_added": 0,
+      "unreadable_pages": [
+        341,
+        632
+      ],
+      "parser_warnings": [
+        "2 non-blank page(s) yielded <20 readable characters even after local OCR: [341, 632]"
+      ],
+      "wall_s": 357.99
+    },
+    {
+      "pdf_filename": "vidore__finance_en__goldman_sachs_2024.pdf",
+      "benchmark": "vidore_v3",
+      "split": "dev",
+      "page_count": 614,
+      "flagged_count": 2,
+      "flagged_pages": [
+        455,
+        505
+      ],
+      "status": "ok",
+      "before": {
+        "units": 4525,
+        "pages_with_units": 605,
+        "empty_page_rate": 0.0147,
+        "tables": 95
+      },
+      "after": {
+        "units": 4525,
+        "pages_with_units": 605,
+        "empty_page_rate": 0.0147,
+        "tables": 95
+      },
+      "parse_s": 200.42,
+      "index_s": 47.32,
+      "ocr_elapsed_s": 16.837,
+      "ocr_pages_count": 0,
+      "ocr_chunks_added": 0,
+      "unreadable_pages": [
+        455,
+        505
+      ],
+      "parser_warnings": [
+        "2 non-blank page(s) yielded <20 readable characters even after local OCR: [455, 505]"
+      ],
+      "wall_s": 253.98
+    },
+    {
+      "pdf_filename": "vidore__finance_en__jpmorgan_chase_2024.pdf",
+      "benchmark": "vidore_v3",
+      "split": "lockbox",
+      "page_count": 437,
+      "flagged_count": 1,
+      "flagged_pages": [
+        51
+      ],
+      "status": "ok",
+      "before": {
+        "units": 3546,
+        "pages_with_units": 436,
+        "empty_page_rate": 0.0023,
+        "tables": 282
+      },
+      "after": {
+        "units": 3546,
+        "pages_with_units": 436,
+        "empty_page_rate": 0.0023,
+        "tables": 282
+      },
+      "parse_s": 165.57,
+      "index_s": 28.41,
+      "ocr_elapsed_s": 12.821,
+      "ocr_pages_count": 0,
+      "ocr_chunks_added": 0,
+      "unreadable_pages": [
+        51
+      ],
+      "parser_warnings": [
+        "1 non-blank page(s) yielded <20 readable characters even after local OCR: [51]"
+      ],
+      "wall_s": 200.22
+    },
+    {
+      "pdf_filename": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+      "benchmark": "vidore_v3",
+      "split": "dev",
+      "page_count": 945,
+      "flagged_count": 1,
+      "flagged_pages": [
+        1
+      ],
+      "status": "ok",
+      "before": {
+        "units": 6220,
+        "pages_with_units": 936,
+        "empty_page_rate": 0.0095,
+        "tables": 65
+      },
+      "after": {
+        "units": 6221,
+        "pages_with_units": 937,
+        "empty_page_rate": 0.0085,
+        "tables": 65
+      },
+      "parse_s": 147.44,
+      "index_s": 85.94,
+      "ocr_elapsed_s": 15.64,
+      "ocr_pages_count": 1,
+      "ocr_chunks_added": 1,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 241.05
+    },
+    {
+      "pdf_filename": "vidore__computer_science__Introduction_to_Python_Programming.pdf",
+      "benchmark": "vidore_v3",
+      "split": "lockbox",
+      "page_count": 415,
+      "flagged_count": 2,
+      "flagged_pages": [
+        1,
+        6
+      ],
+      "status": "ok",
+      "before": {
+        "units": 2000,
+        "pages_with_units": 401,
+        "empty_page_rate": 0.0337,
+        "tables": 100
+      },
+      "after": {
+        "units": 2003,
+        "pages_with_units": 403,
+        "empty_page_rate": 0.0289,
+        "tables": 100
+      },
+      "parse_s": 59.73,
+      "index_s": 14.02,
+      "ocr_elapsed_s": 20.529,
+      "ocr_pages_count": 2,
+      "ocr_chunks_added": 3,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 79.57
+    },
+    {
+      "pdf_filename": "mmlb__bdf54dxa.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "lockbox",
+      "page_count": 54,
+      "flagged_count": 53,
+      "flagged_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53
+      ],
+      "status": "ok",
+      "before": {
+        "units": 2,
+        "pages_with_units": 1,
+        "empty_page_rate": 0.9815,
+        "tables": 0
+      },
+      "after": {
+        "units": 85,
+        "pages_with_units": 54,
+        "empty_page_rate": 0.0,
+        "tables": 0
+      },
+      "parse_s": 187.62,
+      "index_s": 5.13,
+      "ocr_elapsed_s": 170.066,
+      "ocr_pages_count": 53,
+      "ocr_chunks_added": 83,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 197.4
+    },
+    {
+      "pdf_filename": "mmlb__finalmediafindingspdf-141228031149-conversion-gate02_95.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "dev",
+      "page_count": 44,
+      "flagged_count": 44,
+      "flagged_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44
+      ],
+      "status": "ok",
+      "before": {
+        "units": 0,
+        "pages_with_units": 0,
+        "empty_page_rate": 1.0,
+        "tables": 0
+      },
+      "after": {
+        "units": 54,
+        "pages_with_units": 43,
+        "empty_page_rate": 0.0227,
+        "tables": 0
+      },
+      "parse_s": 107.67,
+      "index_s": 3.58,
+      "ocr_elapsed_s": 106.434,
+      "ocr_pages_count": 43,
+      "ocr_chunks_added": 54,
+      "unreadable_pages": [
+        2
+      ],
+      "parser_warnings": [
+        "1 non-blank page(s) yielded <20 readable characters even after local OCR: [2]"
+      ],
+      "wall_s": 114.4
+    },
+    {
+      "pdf_filename": "mmlb__ddoseattle-150627210357-lva1-app6891_95.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "val",
+      "page_count": 63,
+      "flagged_count": 63,
+      "flagged_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63
+      ],
+      "status": "ok",
+      "before": {
+        "units": 0,
+        "pages_with_units": 0,
+        "empty_page_rate": 1.0,
+        "tables": 0
+      },
+      "after": {
+        "units": 59,
+        "pages_with_units": 59,
+        "empty_page_rate": 0.0635,
+        "tables": 0
+      },
+      "parse_s": 119.41,
+      "index_s": 4.64,
+      "ocr_elapsed_s": 116.98,
+      "ocr_pages_count": 59,
+      "ocr_chunks_added": 59,
+      "unreadable_pages": [
+        2,
+        3,
+        6,
+        61
+      ],
+      "parser_warnings": [
+        "4 non-blank page(s) yielded <20 readable characters even after local OCR: [2, 3, 6, 61]"
+      ],
+      "wall_s": 127.18
+    },
+    {
+      "pdf_filename": "mmlb__efis-140411041451-phpapp01_95.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "dev",
+      "page_count": 32,
+      "flagged_count": 32,
+      "flagged_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32
+      ],
+      "status": "ok",
+      "before": {
+        "units": 0,
+        "pages_with_units": 0,
+        "empty_page_rate": 1.0,
+        "tables": 0
+      },
+      "after": {
+        "units": 32,
+        "pages_with_units": 32,
+        "empty_page_rate": 0.0,
+        "tables": 0
+      },
+      "parse_s": 74.8,
+      "index_s": 3.84,
+      "ocr_elapsed_s": 73.636,
+      "ocr_pages_count": 32,
+      "ocr_chunks_added": 32,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 82.09
+    },
+    {
+      "pdf_filename": "mmlb__bigdatatrends-120723191058-phpapp02_95.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "dev",
+      "page_count": 53,
+      "flagged_count": 53,
+      "flagged_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53
+      ],
+      "status": "ok",
+      "before": {
+        "units": 0,
+        "pages_with_units": 0,
+        "empty_page_rate": 1.0,
+        "tables": 0
+      },
+      "after": {
+        "units": 53,
+        "pages_with_units": 52,
+        "empty_page_rate": 0.0189,
+        "tables": 0
+      },
+      "parse_s": 120.77,
+      "index_s": 4.16,
+      "ocr_elapsed_s": 118.309,
+      "ocr_pages_count": 52,
+      "ocr_chunks_added": 53,
+      "unreadable_pages": [
+        3
+      ],
+      "parser_warnings": [
+        "1 non-blank page(s) yielded <20 readable characters even after local OCR: [3]"
+      ],
+      "wall_s": 128.26
+    },
+    {
+      "pdf_filename": "mmlb__8dfc21ec151fb9d3578fc32d5c4e5df9.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "val",
+      "page_count": 18,
+      "flagged_count": 1,
+      "flagged_pages": [
+        17
+      ],
+      "status": "ok",
+      "before": {
+        "units": 142,
+        "pages_with_units": 17,
+        "empty_page_rate": 0.0556,
+        "tables": 8
+      },
+      "after": {
+        "units": 144,
+        "pages_with_units": 18,
+        "empty_page_rate": 0.0,
+        "tables": 8
+      },
+      "parse_s": 20.9,
+      "index_s": 4.56,
+      "ocr_elapsed_s": 10.808,
+      "ocr_pages_count": 1,
+      "ocr_chunks_added": 2,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 29.04
+    },
+    {
+      "pdf_filename": "mmlb__nova_y70.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "val",
+      "page_count": 45,
+      "flagged_count": 1,
+      "flagged_pages": [
+        1
+      ],
+      "status": "ok",
+      "before": {
+        "units": 236,
+        "pages_with_units": 44,
+        "empty_page_rate": 0.0222,
+        "tables": 4
+      },
+      "after": {
+        "units": 237,
+        "pages_with_units": 45,
+        "empty_page_rate": 0.0,
+        "tables": 4
+      },
+      "parse_s": 15.88,
+      "index_s": 4.35,
+      "ocr_elapsed_s": 9.234,
+      "ocr_pages_count": 1,
+      "ocr_chunks_added": 1,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 23.52
+    },
+    {
+      "pdf_filename": "mmlb__measuringsuccessonfacebooktwitterlinkedin-160317142140_95.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "lockbox",
+      "page_count": 25,
+      "flagged_count": 25,
+      "flagged_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "status": "ok",
+      "before": {
+        "units": 0,
+        "pages_with_units": 0,
+        "empty_page_rate": 1.0,
+        "tables": 0
+      },
+      "after": {
+        "units": 26,
+        "pages_with_units": 25,
+        "empty_page_rate": 0.0,
+        "tables": 0
+      },
+      "parse_s": 56.0,
+      "index_s": 3.92,
+      "ocr_elapsed_s": 54.898,
+      "ocr_pages_count": 25,
+      "ocr_chunks_added": 26,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 63.33
+    },
+    {
+      "pdf_filename": "mmlb__germanwingsdigitalcrisisanalysis-150403064828-conversion-gate01_95.pdf",
+      "benchmark": "mmlongbench_doc",
+      "split": "dev",
+      "page_count": 23,
+      "flagged_count": 23,
+      "flagged_pages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "status": "ok",
+      "before": {
+        "units": 0,
+        "pages_with_units": 0,
+        "empty_page_rate": 1.0,
+        "tables": 0
+      },
+      "after": {
+        "units": 26,
+        "pages_with_units": 23,
+        "empty_page_rate": 0.0,
+        "tables": 0
+      },
+      "parse_s": 62.04,
+      "index_s": 3.94,
+      "ocr_elapsed_s": 60.759,
+      "ocr_pages_count": 23,
+      "ocr_chunks_added": 26,
+      "unreadable_pages": [],
+      "parser_warnings": [],
+      "wall_s": 69.35
+    }
+  ]
+}

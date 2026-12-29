@@ -160,6 +160,9 @@ def run_ingest_pipeline(
                         "tables": len(ast_meta.get("tables") or []),
                         "figures": len(ast_meta.get("figures") or []),
                         "formulas": int(ast_meta.get("formulas_count", 0)),
+                        "ocr_pages": len(ast_meta.get("ocr_pages") or []),
+                        "unreadable_pages": list(ast_meta.get("unreadable_pages") or []),
+                        "parser_warnings": list(ast_meta.get("parser_warnings") or []),
                     }
                     stored_sha = indexed_shas.get(fname, "")
 
