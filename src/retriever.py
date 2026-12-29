@@ -20,6 +20,8 @@ GLOBAL_PATTERNS = [
     r"\b(all|every|each|across)\b.*\b(papers?|documents?|(?<!\.)pdfs?|files?|studies|corpus)\b",
     r"\b(compare|contrast|comparison)\b.*\b(all|every|uploaded|indexed)\b",
     r"\b(summarize|overview|list)\b.*\b(all|every|uploaded|indexed)\b",
+    r"\b(which)\s+(?:two|three|four|several)\s+(?:papers?|studies|documents?)\b",
+    r"\bsynthesize\b.*\b(across|papers?|studies|corpus|documents?)\b",
     r"\bliterature review\b|\bliterature survey\b|\bcorpus overview\b",
 ]
 
@@ -30,11 +32,179 @@ GRAPH_PATTERNS = [
 
 COMPARATIVE_RE = re.compile(
     r"\b(compare|contrast|comparison|versus|vs\.?|between|differ(?:ence|s|ing)?|"
-    r"across\s+the|between\s+the|both\s+(?:papers|studies)|"
-    r"disagreement|agree|contradict|conflict|all\s+documents|across\s+the\s+corpus|each\s+study|"
+    r"complement(?:s|ary|ing)?|synthesize|synthesise|synthesis|"
+    r"across\s+(?:the|all|both|multiple|different|three|four)|between\s+the|"
+    r"both\s+(?:papers|studies)|disagreement|agree|contradict|conflict|"
+    r"all\s+(?:documents|papers|studies|three|four)|across\s+the\s+corpus|"
+    r"each\s+study|each\s+paper|which\s+papers?|which\s+(?:two|three|four)\s+papers?|"
     r"(?:two|three|four)\s+(?:\d{4}\s+)?[\w\s-]{0,30}?(?:papers|studies|models|systems))\b",
     re.I,
 )
+
+_SYNTHESIS_CUE_RE = re.compile(
+    r"\b(compare|contrast|comparison|versus|vs\.?|differ(?:ence|s|ing)?|"
+    r"complement(?:s|ary|ing)?|synthesize|synthesise|synthesis|"
+    r"summarize|summary|discrepanc(?:y|ies)|conflicts?|reconcile|overview|"
+    r"commonalit(?:y|ies)|similarit(?:y|ies)|trends?|patterns?|"
+    r"across\s+(?:the|all|both|multiple|different|studies|papers|domains|fields)|"
+    r"both\s+(?:papers|studies)|all\s+(?:three|four|papers|studies|documents)|"
+    r"each\s+(?:study|paper)|which\s+(?:papers?|studies)|"
+    r"(?:two|three|four)\s+(?:\d{4}\s+)?[\w\s-]{0,30}?(?:papers|studies|models|systems))\b",
+    re.I,
+)
+
+_GLOBAL_SYNTHESIS_RE = re.compile(
+    r"\b(across\s+(?:the\s+corpus|all|three|four)|all\s+(?:three|four)\b|"
+    r"synthesize\b|synthesise\b|which\s+(?:three|four)\s+papers?|"
+    r"studies\s+in\s+the\s+corpus|papers?\s+in\s+the\s+corpus|"
+    r"different\s+papers?\s+in\s+the\s+corpus)\b",
+    re.I,
+)
+
+_CLAUSE_SPLIT_RE = re.compile(r"\s*(?:,|;|\s+—\s+|\s+--\s+|\bversus\b|\bvs\.?\b|\bagainst\b|\band\b|\bacross\b)\s*", re.I)
+
+
+def _split_query_clauses(query: str) -> list[str]:
+    """Split a multi-paper/synthesis query into meaningful subject clauses (deduped)."""
+    raw_parts = _CLAUSE_SPLIT_RE.split(query or "")
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in raw_parts:
+        p = re.sub(r"\s+", " ", part).strip(" ,.;:?!\"'")
+        toks = _content_tokens(p)
+        if len(toks) < 2:
+            continue
+        key = " ".join(sorted(set(toks)))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(p)
+    return out[:8]
+
+
+_ENUM_VERB_RE = re.compile(
+    r"\b(summarize|summary|compare|contrast|list|identify|reconcile|"
+    r"discrepanc(?:y|ies)|conflicts?|common(?:alit(?:y|ies))?|similarit(?:y|ies)|"
+    r"differences?|across|between|trends?|patterns?|overview|synthesize|synthesise)\b",
+    re.I,
+)
+
+
+def _is_enumeration_query(query: str) -> bool:
+    """Detect grammatical 3+ clause synthesis enumerations (e.g., 'Summarize ... in A, B, and C')."""
+    q = query or ""
+    if not _ENUM_VERB_RE.search(q):
+        return False
+    if not (re.search(r",\s*and\b", q, re.I) or q.count(",") >= 2):
+        return False
+    return len(_split_query_clauses(q)) >= 3
+
+
+def _select_diverse_topk(
+    reranked: list[dict],
+    *,
+    top_k: int,
+    target_papers: list[str] | None = None,
+    min_rel_margin: float = 10.0,
+    max_floor_papers: int = 4,
+    mode: str = "MULTI_PAPER",
+) -> list[dict]:
+    """Diversity-aware post-rerank selection for MULTI_PAPER and GLOBAL modes only.
+
+    Pass 1 (Coverage floor): pick the top-reranked chunk from each qualifying paper
+    (ordered by each paper's best score) so relevant papers cannot be squeezed out.
+    Pass 2 (Depth fill): fill remaining slots in descending rerank score order with a
+    soft per-paper cap (4 when 2 papers qualify, 3 when 3+ papers qualify), relaxing
+    only if fewer than top_k chunks exist.
+    """
+    if top_k <= 0 or not reranked:
+        return []
+    content = [r for r in reranked if str(r.get("paper_id") or "") != "knowledge-graph"]
+    if not content:
+        return []
+
+    def _score(r: dict) -> float:
+        rs = r.get("rerank_score")
+        if rs is not None:
+            return float(rs)
+        return float(r.get("score") or 0.0)
+
+    by_paper: dict[str, list[dict]] = {}
+    for rec in content:
+        pid = str(rec.get("paper_id") or "")
+        if not pid:
+            continue
+        by_paper.setdefault(pid, []).append(rec)
+
+    if len(by_paper) <= 1:
+        return content[:top_k]
+
+    for pid in by_paper:
+        by_paper[pid].sort(key=_score, reverse=True)
+
+    best_score = {pid: _score(recs[0]) for pid, recs in by_paper.items()}
+    global_best = max(best_score.values()) if best_score else 0.0
+    target_set = set(target_papers or ())
+
+    # Qualifying papers: target papers present in pool (unless wildly irrelevant) + top scoring other papers
+    unlisted_factor = 0.30 if mode == "MULTI_PAPER" else 0.45
+    ordered_pids = sorted(by_paper.keys(), key=lambda p: (p not in target_set, -best_score[p]))
+    qualifying: list[str] = []
+    for pid in ordered_pids:
+        if pid in target_set and (global_best - best_score[pid]) <= min_rel_margin:
+            qualifying.append(pid)
+        elif (global_best - best_score[pid]) <= (min_rel_margin * unlisted_factor):
+            qualifying.append(pid)
+    # Single dominant PDF (no genuine multi-document score competition): return pure rerank order
+    # without forcing distractor floor slots or artificially capping the winning PDF.
+    if len(qualifying) < 2:
+        return sorted(content, key=_score, reverse=True)[:top_k]
+    qualifying.sort(key=lambda p: best_score[p], reverse=True)
+
+    picked: list[dict] = []
+    seen_cids: set[str] = set()
+    paper_counts: dict[str, int] = {}
+
+    def _cid(rec: dict) -> str:
+        return str(rec.get("cid") or f"{rec.get('paper_id')}_{rec.get('page_no')}_{id(rec)}")
+
+    def _take(rec: dict) -> bool:
+        c = _cid(rec)
+        if c in seen_cids or len(picked) >= top_k:
+            return False
+        seen_cids.add(c)
+        pid = str(rec.get("paper_id") or "")
+        paper_counts[pid] = paper_counts.get(pid, 0) + 1
+        picked.append(rec)
+        return True
+
+    # Pass 1: guaranteed 1 chunk per top qualifying paper (capped at max_floor_papers so distractors
+    # do not crowd out 2nd evidence chunks from the top 3-4 most relevant papers)
+    for pid in qualifying[:max(2, max_floor_papers)]:
+        if len(picked) >= top_k:
+            break
+        _take(by_paper[pid][0])
+
+    # Pass 2: depth fill with soft per-paper cap (GLOBAL caps at 3 to prevent hoarding)
+    n_floor = min(len(qualifying), max(2, max_floor_papers))
+    soft_cap = 3 if mode == "GLOBAL" else (4 if n_floor == 2 else 3)
+    all_sorted = sorted(content, key=_score, reverse=True)
+    for rec in all_sorted:
+        if len(picked) >= top_k:
+            break
+        pid = str(rec.get("paper_id") or "")
+        if paper_counts.get(pid, 0) >= soft_cap:
+            continue
+        _take(rec)
+
+    # Relax cap only if fewer than top_k chunks were selected
+    if len(picked) < top_k:
+        for rec in all_sorted:
+            if len(picked) >= top_k:
+                break
+            _take(rec)
+
+    return picked
 
 # Pure English and generic document function words only (no domain vocabulary).
 GENERIC_ACADEMIC_STOP = STOPWORDS | {
@@ -110,10 +280,10 @@ def infer_papers_by_topic(
     query: str,
     catalog: list[dict],
     *,
-    min_score: float = 2.0,
-    max_papers: int = 4,
+    min_score: float = 1.6,
+    max_papers: int = 6,
 ) -> list[tuple[str, float]]:
-    """Rank candidate documents using IDF-weighted title tokens, bigrams, and acronyms."""
+    """Rank candidate documents using IDF-weighted title, author, findings, aliases, bigrams, and clause fragments."""
     if len(catalog) < 2:
         return []
 
@@ -126,17 +296,34 @@ def infer_papers_by_topic(
 
     profiles: list[dict] = []
     df_tok: Counter[str] = Counter()
+    df_meta: Counter[str] = Counter()
     df_bg: Counter[tuple[str, str]] = Counter()
     df_acro: Counter[str] = Counter()
 
     for entry in catalog:
-        t_toks = _content_tokens(entry.get("title") or "")
+        authors_raw = entry.get("authors") or []
+        if isinstance(authors_raw, list):
+            authors_str = " ".join(str(a) for a in authors_raw)
+        else:
+            authors_str = str(authors_raw)
+        aliases_raw = entry.get("aliases") or []
+        aliases_str = " ".join(str(a) for a in aliases_raw) if isinstance(aliases_raw, list) else str(aliases_raw)
+        title_str = str(entry.get("title") or "")
+        stem_str = Path(str(entry.get("paper_id") or "")).stem.replace("_", " ").replace("-", " ")
+        findings_str = str(entry.get("findings") or "")[:450]
+
+        t_toks = _content_tokens(f"{title_str} {stem_str}")
         t_tok_set = set(t_toks)
+        a_tok_set = set(_content_tokens(f"{authors_str} {aliases_str}"))
+        f_tok_set = set(_content_tokens(findings_str))
+        m_tok_set = a_tok_set | f_tok_set
         t_bg_set = _bigrams(t_toks)
-        acros = _extract_acronyms(f"{entry.get('title') or ''} {entry.get('findings') or ''}")
+        acros = _extract_acronyms(f"{title_str} {aliases_str} {findings_str}")
 
         for t in t_tok_set:
             df_tok[t] += 1
+        for t in m_tok_set:
+            df_meta[t] += 1
         for bg in t_bg_set:
             df_bg[bg] += 1
         for ac in acros:
@@ -146,6 +333,8 @@ def infer_papers_by_topic(
             {
                 "paper_id": entry["paper_id"],
                 "t_tok_set": t_tok_set,
+                "a_tok_set": a_tok_set,
+                "f_tok_set": f_tok_set,
                 "t_bg_set": t_bg_set,
                 "acros": acros,
             }
@@ -160,6 +349,10 @@ def infer_papers_by_topic(
             score += math.log((n_docs + 1) / (df_acro[ac] + 1)) + 1.0
         for tok in q_tok_set.intersection(prof["t_tok_set"]):
             score += math.log((n_docs + 1) / (df_tok[tok] + 1))
+        for tok in q_tok_set.intersection(prof["a_tok_set"]) - prof["t_tok_set"]:
+            score += max(0.5, math.log((n_docs + 1) / (df_meta[tok] + 1)))
+        for tok in q_tok_set.intersection(prof["f_tok_set"]) - prof["t_tok_set"] - prof["a_tok_set"]:
+            score += 0.65 * math.log((n_docs + 1) / (df_meta[tok] + 1))
 
         if score >= min_score:
             scored.append((prof["paper_id"], round(score, 2)))
@@ -394,28 +587,29 @@ class LitGraphRetriever:
         inferred_ids: list[str],
         max_targets: int = 4,
     ) -> list[str]:
-        """Length-debiased multi-paper discovery: combines catalog title/topic score + top-2 chunk scores per paper."""
+        """Length-debiased multi-paper discovery: clause-aware metadata score + broad top-60 hybrid scan."""
         targets: list[str] = []
         for pid in mentioned + inferred_ids:
             if pid not in targets:
                 targets.append(pid)
 
-        stop = {
-            "the", "and", "for", "with", "that", "from", "what", "which", "how",
-            "compare", "contrast", "papers", "studies", "models", "systems",
-            "across", "between", "both", "all", "two", "three", "2026",
-        }
-        q_toks = {t for t in re.findall(r"[a-z0-9]{3,}", query.lower()) if t not in stop}
         catalog = self.backend.paper_catalog()
         cat_scores: dict[str, float] = {}
-        for item in catalog:
-            pid = str(item.get("paper_id") or "")
-            blob = f"{item.get('title') or ''} {item.get('findings') or ''} {' '.join(item.get('aliases') or [])}".lower()
-            hits = sum(1 for t in q_toks if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", blob))
-            if hits > 0:
-                cat_scores[pid] = hits * 0.45
+        # Full-query IDF metadata score
+        for pid, sc in infer_papers_by_topic(query, catalog, min_score=1.2, max_papers=max_targets + 2):
+            cat_scores[pid] = max(cat_scores.get(pid, 0.0), sc * 0.55)
 
-        probe = self.backend.retrieve_local(query, q_emb, top_k=30)
+        # Clause-level IDF metadata matching so paper #3 isn't drowned out by papers #1 and #2
+        clauses = _split_query_clauses(query)
+        for clause in clauses:
+            for pid, sc in infer_papers_by_topic(clause, catalog, min_score=1.4, max_papers=2):
+                cat_scores[pid] = max(cat_scores.get(pid, 0.0), sc * 0.70)
+
+        # Broad corpus-wide hybrid scan (top 60, lightweight unhydrated) for length-debiased paper routing
+        try:
+            probe = self.backend.retrieve_local(query, q_emb, top_k=60, hydrate=False)
+        except TypeError:
+            probe = self.backend.retrieve_local(query, q_emb, top_k=60)
         per_paper_rr: dict[str, list[float]] = {}
         for rank, rec in enumerate(probe, start=1):
             pid = str(rec.get("paper_id") or "")
@@ -425,7 +619,6 @@ class LitGraphRetriever:
 
         combined: dict[str, float] = dict(cat_scores)
         for pid, vals in per_paper_rr.items():
-            # Take ONLY top-2 chunk scores per paper so a 37-page paper cannot win via volume
             top2 = sum(sorted(vals, reverse=True)[:2])
             combined[pid] = combined.get(pid, 0.0) + top2
 
@@ -434,11 +627,238 @@ class LitGraphRetriever:
         for pid, sc in ranked:
             if pid in targets:
                 continue
-            if sc >= max(0.12, top_score * 0.35) or pid in cat_scores:
+            if sc >= max(0.10, top_score * 0.25) or pid in cat_scores:
                 targets.append(pid)
             if len(targets) >= max_targets:
                 break
         return targets[:max_targets]
+
+    def _build_balanced_pool(
+        self,
+        query: str,
+        q_emb: list[float],
+        targets: list[str],
+        *,
+        per_paper_quota: int = 5,
+        pool_cap: int = 34,
+        broad_k: int = 60,
+    ) -> list[dict]:
+        """Build a paper-balanced pre-rerank candidate pool across discovered target papers + broad hybrid hits."""
+        merged: dict[str, dict] = {}
+        ordered: list[dict] = []
+        seen_cids: set[str] = set()
+
+        def _store(rec: dict) -> dict | None:
+            cid = str(rec.get("cid") or f"{rec.get('paper_id')}_{rec.get('page_no')}_{id(rec)}")
+            existing = merged.get(cid)
+            if existing is None:
+                item = dict(rec)
+                item["signals"] = list(rec.get("signals") or [])
+                merged[cid] = item
+                return item
+            if float(rec.get("score") or 0.0) > float(existing.get("score") or 0.0):
+                existing["score"] = rec["score"]
+            existing["signals"] = sorted(set(existing.get("signals") or []) | set(rec.get("signals") or []))
+            if rec.get("table_markdown") and not existing.get("table_markdown"):
+                existing["table_markdown"] = rec["table_markdown"]
+            for t_key in ("full_table_md", "table_id", "is_row_group"):
+                if rec.get(t_key) and not existing.get(t_key):
+                    existing[t_key] = rec[t_key]
+            return existing
+
+        def _push(rec: dict) -> bool:
+            cid = str(rec.get("cid") or "")
+            if not cid or cid in seen_cids or len(ordered) >= pool_cap:
+                return False
+            ordered.append(merged.get(cid, rec))
+            seen_cids.add(cid)
+            return True
+
+        # Map clause fragments to matching target papers for precision per-paper retrieval
+        catalog = self.backend.paper_catalog()
+        clauses = _split_query_clauses(query)
+        paper_clauses: dict[str, str] = {}
+        for clause in clauses:
+            hits_meta = infer_papers_by_topic(clause, catalog, min_score=1.4, max_papers=1)
+            for pid, _sc in hits_meta:
+                if pid in targets and pid not in paper_clauses:
+                    paper_clauses[pid] = clause
+
+        # Batch-embed any distinct per-paper clauses once
+        unique_clauses = sorted(set(paper_clauses.values()))
+        clause_embs: dict[str, list[float]] = {}
+        if unique_clauses:
+            vecs = embed_texts(self.embedder, unique_clauses, is_query=True)
+            for cl, v in zip(unique_clauses, vecs):
+                clause_embs[cl] = v
+
+        # Per-paper balanced quota fan-out
+        per_paper_buckets: dict[str, list[dict]] = {}
+        for pid in targets:
+            cl = paper_clauses.get(pid)
+            pq = cl if cl else query
+            pe = clause_embs.get(cl, q_emb) if cl else q_emb
+            try:
+                hits = self.backend.retrieve_local(
+                    pq,
+                    pe,
+                    top_k=per_paper_quota,
+                    paper_ids={pid},
+                    lexical_query=pq,
+                    hydrate=False,
+                )
+            except TypeError:
+                hits = self.backend.retrieve_local(
+                    pq,
+                    pe,
+                    top_k=per_paper_quota,
+                    paper_ids={pid},
+                    lexical_query=pq,
+                )
+            bucket: list[dict] = []
+            for h in hits:
+                s = _store(h)
+                if s is not None:
+                    bucket.append(s)
+            # If clause differed from full query, pull up to 2 extra full-query hits for this paper
+            if cl and len(bucket) < per_paper_quota:
+                try:
+                    fq_hits = self.backend.retrieve_local(
+                        query,
+                        q_emb,
+                        top_k=per_paper_quota,
+                        paper_ids={pid},
+                        lexical_query=query,
+                        hydrate=False,
+                    )
+                except TypeError:
+                    fq_hits = self.backend.retrieve_local(
+                        query,
+                        q_emb,
+                        top_k=per_paper_quota,
+                        paper_ids={pid},
+                        lexical_query=query,
+                    )
+                for h in fq_hits:
+                    s = _store(h)
+                    if s is not None and s not in bucket:
+                        bucket.append(s)
+            per_paper_buckets[pid] = bucket
+
+        # Broad hybrid scan so any unlisted relevant paper can still enter remaining slots
+        try:
+            broad_hits = self.backend.retrieve_local(
+                query, q_emb, top_k=broad_k, paper_ids=None, lexical_query=query, hydrate=False
+            )
+        except TypeError:
+            broad_hits = self.backend.retrieve_local(
+                query, q_emb, top_k=broad_k, paper_ids=None, lexical_query=query
+            )
+        for h in broad_hits:
+            _store(h)
+
+        # Round-robin fill from target paper buckets up to per_paper_quota
+        for r_idx in range(per_paper_quota):
+            for pid in targets:
+                b = per_paper_buckets.get(pid) or []
+                if r_idx < len(b):
+                    _push(b[r_idx])
+
+        # Fill remaining slots from broad scan in descending score order
+        for h in broad_hits:
+            if len(ordered) >= pool_cap:
+                break
+            _push(h)
+
+        if any(r.get("_needs_hydrate") for r in ordered) and hasattr(self.backend, "hydrate_units"):
+            ordered = self.backend.hydrate_units(ordered)
+        return ordered
+
+    def _expand_pool_with_graph(
+        self,
+        query: str,
+        q_emb: list[float],
+        ordered: list[dict],
+        targets: list[str],
+        *,
+        max_linked: int = 3,
+        per_linked_k: int = 2,
+    ) -> tuple[list[dict], int]:
+        """1-hop doc_links expansion strictly for MULTI_PAPER and GLOBAL modes.
+
+        Returns (expanded_pool, n_added_candidates). Safe no-op when doc_links is empty.
+        """
+        expand_fn = getattr(self.backend, "expand_doc_links", None)
+        if not callable(expand_fn) or max_linked <= 0:
+            return ordered, 0
+
+        seed_pids: list[str] = []
+        for pid in targets:
+            if pid and pid != "knowledge-graph" and pid not in seed_pids:
+                seed_pids.append(pid)
+        for rec in sorted(ordered, key=lambda r: float(r.get("score") or 0.0), reverse=True):
+            pid = str(rec.get("paper_id") or "")
+            if pid and pid != "knowledge-graph" and pid not in seed_pids:
+                seed_pids.append(pid)
+            if len(seed_pids) >= max(4, len(targets) + 2):
+                break
+        if not seed_pids:
+            return ordered, 0
+
+        q_terms = _content_tokens(query)
+        linked = expand_fn(seed_pids, query_terms=q_terms, max_docs=max_linked)
+        if not linked:
+            return ordered, 0
+
+        seen_cids = {str(r.get("cid") or "") for r in ordered if r.get("cid")}
+        paper_counts: Counter[str] = Counter(
+            str(r.get("paper_id") or "") for r in ordered if r.get("paper_id")
+        )
+        added: list[dict] = []
+        for edge in linked:
+            lpid = str(edge.get("paper_id") or "")
+            if not lpid or lpid == "knowledge-graph":
+                continue
+            if paper_counts.get(lpid, 0) >= per_linked_k:
+                continue
+            need_k = max(1, per_linked_k - paper_counts.get(lpid, 0))
+            try:
+                hits = self.backend.retrieve_local(
+                    query,
+                    q_emb,
+                    top_k=need_k,
+                    paper_ids={lpid},
+                    lexical_query=query,
+                    hydrate=False,
+                )
+            except TypeError:
+                hits = self.backend.retrieve_local(
+                    query,
+                    q_emb,
+                    top_k=need_k,
+                    paper_ids={lpid},
+                    lexical_query=query,
+                )
+            for h in hits:
+                cid = str(h.get("cid") or "")
+                if not cid or cid in seen_cids:
+                    continue
+                item = dict(h)
+                sigs = list(item.get("signals") or [])
+                if "graph_1hop" not in sigs:
+                    sigs.append("graph_1hop")
+                item["signals"] = sigs
+                item["graph_link_type"] = edge.get("link_type") or ""
+                item["graph_via"] = edge.get("via") or ""
+                seen_cids.add(cid)
+                paper_counts[lpid] += 1
+                added.append(item)
+
+        if not added:
+            return ordered, 0
+        if any(r.get("_needs_hydrate") for r in added) and hasattr(self.backend, "hydrate_units"):
+            added = self.backend.hydrate_units(added)
+        return ordered + added, len(added)
 
     def _federated_clause_candidates(
         self,
@@ -477,13 +897,23 @@ class LitGraphRetriever:
                         existing["parent_text"] = rec["parent_text"]
 
         # 1. Soft mention boost (never hard-exclude the rest of the corpus on auto-detected mentions)
-        full_unscoped = self.backend.retrieve_local(
-            full_query, full_emb, top_k=cand_k, paper_ids=None, lexical_query=full_query
-        )
-        if mentioned:
-            mention_hits = self.backend.retrieve_local(
-                full_query, full_emb, top_k=14, paper_ids=set(mentioned), lexical_query=full_query
+        try:
+            full_unscoped = self.backend.retrieve_local(
+                full_query, full_emb, top_k=cand_k, paper_ids=None, lexical_query=full_query, hydrate=False
             )
+        except TypeError:
+            full_unscoped = self.backend.retrieve_local(
+                full_query, full_emb, top_k=cand_k, paper_ids=None, lexical_query=full_query
+            )
+        if mentioned:
+            try:
+                mention_hits = self.backend.retrieve_local(
+                    full_query, full_emb, top_k=14, paper_ids=set(mentioned), lexical_query=full_query, hydrate=False
+                )
+            except TypeError:
+                mention_hits = self.backend.retrieve_local(
+                    full_query, full_emb, top_k=14, paper_ids=set(mentioned), lexical_query=full_query
+                )
             _merge(mention_hits, 0)
         _merge(full_unscoped, 0)
 
@@ -491,9 +921,12 @@ class LitGraphRetriever:
         clauses = [sq for sq in sub_queries[1:] if sq and sq.lower() != full_query.lower()]
         clause_pools: list[list[dict]] = []
         if clauses:
-            c_embs = embed_texts(self.embedder, clauses)
+            c_embs = embed_texts(self.embedder, clauses, is_query=True)
             for ci, (sq, sq_emb) in enumerate(zip(clauses, c_embs), start=1):
-                c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq)
+                try:
+                    c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq, hydrate=False)
+                except TypeError:
+                    c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq)
                 _merge(c_hits, ci)
                 clause_pools.append(c_hits[:4])
 
@@ -540,6 +973,8 @@ class LitGraphRetriever:
             if len(ordered) >= pool_cap:
                 break
             _push(rec)
+        if any(r.get("_needs_hydrate") for r in ordered) and hasattr(self.backend, "hydrate_units"):
+            ordered = self.backend.hydrate_units(ordered)
         return ordered
 
     def _retrieve_pool_for_subqueries(
@@ -563,13 +998,23 @@ class LitGraphRetriever:
         per_sub_k = max(6, math.ceil(cand_k * 0.75))
         merged: dict[str, dict] = {}
         for sq, emb in zip(sub_queries, sub_embs):
-            hits = self.backend.retrieve_local(
-                sq,
-                emb,
-                top_k=per_sub_k,
-                paper_ids=paper_ids,
-                lexical_query=sq,
-            )
+            try:
+                hits = self.backend.retrieve_local(
+                    sq,
+                    emb,
+                    top_k=per_sub_k,
+                    paper_ids=paper_ids,
+                    lexical_query=sq,
+                    hydrate=False,
+                )
+            except TypeError:
+                hits = self.backend.retrieve_local(
+                    sq,
+                    emb,
+                    top_k=per_sub_k,
+                    paper_ids=paper_ids,
+                    lexical_query=sq,
+                )
             for rec in hits:
                 cid = rec["cid"]
                 existing = merged.get(cid)
@@ -590,9 +1035,81 @@ class LitGraphRetriever:
                         existing["parent_text"] = rec["parent_text"]
 
         ranked = sorted(merged.values(), key=lambda r: float(r.get("score") or 0.0), reverse=True)
-        return ranked[: max(cand_k, len(sub_queries) * 8)]
+        out_ranked = ranked[: max(cand_k, len(sub_queries) * 8)]
+        if any(r.get("_needs_hydrate") for r in out_ranked) and hasattr(self.backend, "hydrate_units"):
+            out_ranked = self.backend.hydrate_units(out_ranked)
+        return out_ranked
 
     def retrieve(
+        self,
+        query: str,
+        top_k: int | None = None,
+        *,
+        rerank: bool | None = None,
+        decompose: bool | None = None,
+        active_paper_ids: list[str] | None = None,
+        history: list[dict[str, str]] | None = None,
+    ) -> dict:
+        """Public retrieve entrypoint with a strictly per-query retrieve_local dedup cache."""
+        backend = self.backend
+        orig_rl = getattr(backend, "retrieve_local", None)
+        if orig_rl is None:
+            return self._retrieve_inner(
+                query,
+                top_k=top_k,
+                rerank=rerank,
+                decompose=decompose,
+                active_paper_ids=active_paper_ids,
+                history=history,
+            )
+
+        rl_cache: dict[tuple, list[dict]] = {}
+
+        def _cached_rl(q_str, q_emb, top_k=6, *, paper_ids=None, lexical_query=None, hydrate=True):
+            key = (
+                q_str,
+                int(top_k),
+                tuple(sorted(paper_ids)) if paper_ids else None,
+                lexical_query,
+                bool(hydrate),
+            )
+            cached = rl_cache.get(key)
+            if cached is not None:
+                return [dict(item) for item in cached]
+            try:
+                res = orig_rl(
+                    q_str,
+                    q_emb,
+                    top_k=top_k,
+                    paper_ids=paper_ids,
+                    lexical_query=lexical_query,
+                    hydrate=hydrate,
+                )
+            except TypeError:
+                res = orig_rl(
+                    q_str,
+                    q_emb,
+                    top_k=top_k,
+                    paper_ids=paper_ids,
+                    lexical_query=lexical_query,
+                )
+            rl_cache[key] = [dict(item) for item in res]
+            return res
+
+        backend.retrieve_local = _cached_rl
+        try:
+            return self._retrieve_inner(
+                query,
+                top_k=top_k,
+                rerank=rerank,
+                decompose=decompose,
+                active_paper_ids=active_paper_ids,
+                history=history,
+            )
+        finally:
+            backend.retrieve_local = orig_rl
+
+    def _retrieve_inner(
         self,
         query: str,
         top_k: int | None = None,
@@ -637,11 +1154,27 @@ class LitGraphRetriever:
                             mentioned = prior_cited
                             break
 
+        single_doc_scoped = bool(
+            active_paper_ids and len([pid for pid in active_paper_ids if pid in all_papers]) == 1
+        )
         inferred_scored: list[tuple[str, float]] = []
-        if not mentioned and paper_count > 1 and not _is_global_query(effective_query) and not _is_graph_query(effective_query):
-            if COMPARATIVE_RE.search(effective_query):
+        if paper_count > 1 and not single_doc_scoped and not _is_graph_query(effective_query):
+            if len(mentioned) < 2 and (
+                _is_global_query(effective_query)
+                or COMPARATIVE_RE.search(effective_query)
+                or _SYNTHESIS_CUE_RE.search(effective_query)
+                or _is_enumeration_query(effective_query)
+            ):
                 catalog = self.backend.paper_catalog()
                 inferred_scored = infer_papers_by_topic(effective_query, catalog)
+                for cl in _split_query_clauses(effective_query):
+                    existing = {pid for pid, _ in inferred_scored}
+                    for pid, sc in infer_papers_by_topic(cl, catalog, min_score=1.5, max_papers=2):
+                        if pid not in existing:
+                            inferred_scored.append((pid, sc))
+                            existing.add(pid)
+                inferred_scored.sort(key=lambda x: x[1], reverse=True)
+                inferred_scored = inferred_scored[:6]
 
         inferred_ids = [pid for pid, _ in inferred_scored]
         intent_map = {"local": "LOCAL", "multi": "MULTI_PAPER", "graph": "GRAPH", "global": "GLOBAL"}
@@ -663,25 +1196,54 @@ class LitGraphRetriever:
             )
         route_ms = round((time.perf_counter() - t0) * 1000, 1)
 
-        sub_queries_raw = [effective_query] if mode == "GLOBAL" else decompose_query(effective_query, enabled=use_decompose)
+        if mode == "GLOBAL":
+            clauses = _split_query_clauses(effective_query)
+            sub_queries_raw = [effective_query] + [
+                cl for cl in clauses if cl.lower() != effective_query.lower()
+            ][:3]
+        else:
+            sub_queries_raw = decompose_query(effective_query, enabled=use_decompose)
         if not sub_queries_raw:
             sub_queries_raw = [effective_query]
 
         clean_subs = [_strip_paper_names(sq, mentioned) if mentioned else sq for sq in sub_queries_raw]
         t_recall_start = time.perf_counter()
         t_emb0 = time.perf_counter()
-        sub_embs = embed_texts(self.embedder, clean_subs)
+        sub_embs = embed_texts(self.embedder, clean_subs, is_query=True)
         embed_ms = round((time.perf_counter() - t_emb0) * 1000, 1)
         q_emb = sub_embs[0]
         raw_candidates: list[dict] = []
         recall_ms = 0.0
         rerank_ms = 0.0
 
-        # Explicit structural routing only: GRAPH, GLOBAL (never when >=2 papers are named), or score-driven LOCAL
-        if len(mentioned) >= 2 and mode == "GLOBAL":
+        # Deterministic routing: GRAPH, GLOBAL (3+ synthesis / corpus-wide), MULTI_PAPER (2+ comparative/bridge), or LOCAL
+        multi_targets: list[str] = []
+        if single_doc_scoped:
             mode = "LOCAL"
-        if mode not in {"GRAPH", "GLOBAL"}:
-            mode = "LOCAL"
+        elif len(mentioned) >= 2 and mode == "GLOBAL":
+            mode = "MULTI_PAPER"
+        elif mode == "LOCAL" and paper_count > 1 and len(mentioned) < 2 and not _is_graph_query(effective_query):
+            has_multi_cue = bool(
+                _SYNTHESIS_CUE_RE.search(effective_query)
+                or _is_enumeration_query(effective_query)
+            )
+            n_discovered = len(set(mentioned) | set(inferred_ids))
+            if _GLOBAL_SYNTHESIS_RE.search(effective_query) or (has_multi_cue and n_discovered >= 3):
+                mode = "GLOBAL"
+            elif has_multi_cue and n_discovered >= 2:
+                mode = "MULTI_PAPER"
+
+        if mode in {"MULTI_PAPER", "GLOBAL"}:
+            max_t = 6 if mode == "GLOBAL" else 4
+            t_r0 = time.perf_counter()
+            multi_targets = self._discover_multi_targets(
+                effective_query,
+                q_emb,
+                mentioned,
+                inferred_ids,
+                max_targets=max_t,
+            )
+            recall_ms += (time.perf_counter() - t_r0) * 1000
 
         if mode == "GRAPH":
             q_terms = tokenize(effective_query, drop_stopwords=True)
@@ -726,29 +1288,62 @@ class LitGraphRetriever:
 
         elif mode == "GLOBAL":
             cards = self.backend.retrieve_global()
-            cand_k = max(40, k * 6)
+            targets = multi_targets if multi_targets else inferred_ids[:6]
             t_r0 = time.perf_counter()
-            candidates = self._federated_clause_candidates(
+            if targets:
+                candidates = self._build_balanced_pool(
+                    effective_query,
+                    q_emb,
+                    targets,
+                    per_paper_quota=5,
+                    pool_cap=36,
+                    broad_k=60,
+                )
+            else:
+                candidates = self._federated_clause_candidates(
+                    effective_query,
+                    q_emb,
+                    sub_queries_raw,
+                    cand_k=max(40, k * 6),
+                    mentioned=mentioned,
+                )
+            candidates, graph_added = self._expand_pool_with_graph(
                 effective_query,
                 q_emb,
-                sub_queries_raw,
-                cand_k=cand_k,
-                mentioned=mentioned,
+                candidates,
+                targets,
+                max_linked=6,
+                per_linked_k=2,
             )
-            recall_ms = (time.perf_counter() - t_r0) * 1000
+            recall_ms += (time.perf_counter() - t_r0) * 1000
             raw_candidates = list(candidates)
             effective_k = min(10, max(k, 8))
             if use_rerank and candidates:
                 t_rr0 = time.perf_counter()
-                reranked = self.reranker.rerank_multi(
+                reranked_all = self.reranker.rerank_multi(
                     sub_queries_raw,
                     candidates,
-                    top_k=effective_k,
+                    top_k=len(candidates),
                     score_driven=True,
+                    max_cands=36 + graph_added,
+                    table_spillover=True,
+                )
+                reranked = _select_diverse_topk(
+                    reranked_all,
+                    top_k=effective_k,
+                    target_papers=targets,
+                    max_floor_papers=5,
+                    mode="GLOBAL",
                 )
                 rerank_ms += (time.perf_counter() - t_rr0) * 1000
             else:
-                reranked = candidates[:effective_k]
+                reranked = _select_diverse_topk(
+                    candidates,
+                    top_k=effective_k,
+                    target_papers=targets,
+                    max_floor_papers=5,
+                    mode="GLOBAL",
+                )
             records = list(reranked)
             covered = {r.get("paper_id") for r in records}
             uncovered_cards = [
@@ -798,51 +1393,54 @@ class LitGraphRetriever:
 
         elif mode == "MULTI_PAPER":
             targets = multi_targets if len(multi_targets) >= 2 else (mentioned if len(mentioned) >= 2 else inferred_ids)
-            per_paper_pool = max(8, math.ceil((k * 3) / len(targets)))
-            effective_k = min(12, max(k, len(targets) * 3))
-            combined_hits: list[dict] = []
-            for pid in targets:
-                matched_idxs = [
-                    i for i, raw_sq in enumerate(sub_queries_raw)
-                    if pid in extract_mentioned_papers(raw_sq, {pid})
-                ]
-                if matched_idxs:
-                    target_subs = [clean_subs[i] for i in matched_idxs]
-                    target_embs = [sub_embs[i] for i in matched_idxs]
-                else:
-                    target_subs = clean_subs
-                    target_embs = sub_embs
-
-                t_r0 = time.perf_counter()
-                hits = self._retrieve_pool_for_subqueries(
-                    target_subs,
-                    target_embs,
-                    cand_k=per_paper_pool,
-                    paper_ids={pid},
-                )
-                recall_ms += (time.perf_counter() - t_r0) * 1000
-                combined_hits.extend(hits)
-            # Inject Page 1 abstract anchors for every target paper (deduped by cid)
-            if hasattr(self.backend, "get_page_one_chunks"):
-                seen_cids = {str(h.get("cid") or "") for h in combined_hits}
-                for anchor in self.backend.get_page_one_chunks(targets):
-                    acid = str(anchor.get("cid") or "")
-                    if acid and acid not in seen_cids:
-                        combined_hits.append(anchor)
-                        seen_cids.add(acid)
+            effective_k = min(10, max(k, 8))
+            t_r0 = time.perf_counter()
+            combined_hits = self._build_balanced_pool(
+                effective_query,
+                q_emb,
+                targets,
+                per_paper_quota=6,
+                pool_cap=32,
+                broad_k=60,
+            )
+            combined_hits, graph_added = self._expand_pool_with_graph(
+                effective_query,
+                q_emb,
+                combined_hits,
+                targets,
+                max_linked=3,
+                per_linked_k=2,
+            )
+            recall_ms += (time.perf_counter() - t_r0) * 1000
             raw_candidates.extend(combined_hits)
-            if use_rerank:
+            if use_rerank and combined_hits:
                 t_rr0 = time.perf_counter()
-                records = self.reranker.rerank_multi(
-                    clean_subs,
+                rerank_subs = [effective_query] + [sq for sq in sub_queries_raw[1:] if sq.lower() != effective_query.lower()]
+                reranked_all = self.reranker.rerank_multi(
+                    rerank_subs,
                     combined_hits,
+                    top_k=len(combined_hits),
+                    target_papers=targets,
+                    min_per_paper=1,
+                    max_cands=32 + graph_added,
+                    table_spillover=True,
+                )
+                records = _select_diverse_topk(
+                    reranked_all,
                     top_k=effective_k,
                     target_papers=targets,
-                    min_per_paper=2,
+                    max_floor_papers=4,
+                    mode="MULTI_PAPER",
                 )
                 rerank_ms += (time.perf_counter() - t_rr0) * 1000
             else:
-                records = combined_hits[:effective_k]
+                records = _select_diverse_topk(
+                    combined_hits,
+                    top_k=effective_k,
+                    target_papers=targets,
+                    max_floor_papers=4,
+                    mode="MULTI_PAPER",
+                )
             for rec in records:
                 rec["mode"] = "MULTI_PAPER"
 

@@ -1,0 +1,737 @@
+{
+  "non_positive_pages": [
+    {
+      "id": "mmlb_f86d073b0d735ac873a65d906ba82758_2",
+      "benchmark": "mmlongbench_doc",
+      "subset": "Financial report",
+      "pdf_filename": "mmlb__f86d073b0d735ac873a65d906ba82758.pdf",
+      "pages": [
+        0
+      ],
+      "bad_pages": [
+        0
+      ],
+      "query": "WHAT IS ITC LIMITED LOGO COLOR?",
+      "gold_answer": "Blue"
+    }
+  ],
+  "zero_checks": [
+    {
+      "id": "mmlb_f86d073b0d735ac873a65d906ba82758_2",
+      "pdf": "mmlb__f86d073b0d735ac873a65d906ba82758.pdf",
+      "num_pages": 20,
+      "idx0_hits": 1,
+      "idx0_chars": 4224,
+      "idx0_sample": [
+        "limited"
+      ],
+      "idx1_hits": 0,
+      "idx1_chars": 4470,
+      "idx1_sample": []
+    }
+  ],
+  "groups": {
+    "mmlongbench_doc": {
+      "num_pdfs_in_group": 20,
+      "sampled_pdfs": 5,
+      "best_counts": {
+        "page-1 (1-idx)": 0,
+        "page (0-idx)": 1,
+        "page+1 (-1-idx)": 1,
+        "tie/empty": 3
+      },
+      "total_hits": {
+        "page-1": 7,
+        "page": 14,
+        "page+1": 9
+      },
+      "verdict": "LIKELY_0_INDEXED",
+      "samples": [
+        {
+          "id": "mmlb_tacl_a_00660_4",
+          "pdf": "mmlb__tacl_a_00660.pdf",
+          "num_pages": 23,
+          "gold_page": 6,
+          "kw_count": 11,
+          "hits_page_minus_1": 5,
+          "hits_page": 5,
+          "hits_page_plus_1": 7,
+          "winner": "page+1 (-1-idx)",
+          "sample_hits_m1": [
+            "correction",
+            "format",
+            "refine",
+            "self",
+            "strategy"
+          ],
+          "sample_hits_0": [
+            "adopted",
+            "answer",
+            "correction",
+            "self",
+            "strategy"
+          ]
+        },
+        {
+          "id": "mmlb_8dfc21ec151fb9d3578fc32d5c4e5df9_11",
+          "pdf": "mmlb__8dfc21ec151fb9d3578fc32d5c4e5df9.pdf",
+          "num_pages": 18,
+          "gold_page": 17,
+          "kw_count": 15,
+          "hits_page_minus_1": 0,
+          "hits_page": 8,
+          "hits_page_plus_1": -1,
+          "winner": "page (0-idx)",
+          "sample_hits_m1": [],
+          "sample_hits_0": [
+            "available",
+            "criteria",
+            "find",
+            "left",
+            "right",
+            "search",
+            "students",
+            "your"
+          ]
+        },
+        {
+          "id": "mmlb_finalmediafindingspdf-141228031149-conversion-gate02_95_8",
+          "pdf": "mmlb__finalmediafindingspdf-141228031149-conversion-gate02_95.pdf",
+          "num_pages": 44,
+          "gold_page": 36,
+          "kw_count": 8,
+          "hits_page_minus_1": 0,
+          "hits_page": 0,
+          "hits_page_plus_1": 0,
+          "winner": "tie/empty",
+          "sample_hits_m1": [],
+          "sample_hits_0": []
+        },
+        {
+          "id": "mmlb_2405.09818v1_4",
+          "pdf": "mmlb__2405.09818v1.pdf",
+          "num_pages": 27,
+          "gold_page": 6,
+          "kw_count": 5,
+          "hits_page_minus_1": 2,
+          "hits_page": 1,
+          "hits_page_plus_1": 2,
+          "winner": "tie/empty",
+          "sample_hits_m1": [
+            "loss",
+            "related"
+          ],
+          "sample_hits_0": [
+            "loss"
+          ]
+        },
+        {
+          "id": "mmlb_ddoseattle-150627210357-lva1-app6891_95_8",
+          "pdf": "mmlb__ddoseattle-150627210357-lva1-app6891_95.pdf",
+          "num_pages": 63,
+          "gold_page": 25,
+          "kw_count": 8,
+          "hits_page_minus_1": 0,
+          "hits_page": 0,
+          "hits_page_plus_1": 0,
+          "winner": "tie/empty",
+          "sample_hits_m1": [],
+          "sample_hits_0": []
+        }
+      ]
+    },
+    "vidore_v3_computer_science": {
+      "num_pdfs_in_group": 2,
+      "sampled_pdfs": 2,
+      "best_counts": {
+        "page-1 (1-idx)": 1,
+        "page (0-idx)": 0,
+        "page+1 (-1-idx)": 1,
+        "tie/empty": 0
+      },
+      "total_hits": {
+        "page-1": 41,
+        "page": 25,
+        "page+1": 37
+      },
+      "verdict": "1_INDEXED_OK",
+      "samples": [
+        {
+          "id": "vidore_vidore_v3_computer_science_3",
+          "pdf": "vidore__computer_science__Introduction_to_Computer_Science.pdf",
+          "num_pages": 945,
+          "gold_page": 463,
+          "kw_count": 39,
+          "hits_page_minus_1": 35,
+          "hits_page": 20,
+          "hits_page_plus_1": 29,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "among",
+            "architecture",
+            "based",
+            "component",
+            "components",
+            "created",
+            "data",
+            "description"
+          ],
+          "sample_hits_0": [
+            "among",
+            "architecture",
+            "component",
+            "components",
+            "data",
+            "design",
+            "developed",
+            "each"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_computer_science_100",
+          "pdf": "vidore__computer_science__Introduction_to_Python_Programming.pdf",
+          "num_pages": 415,
+          "gold_page": 305,
+          "kw_count": 28,
+          "hits_page_minus_1": 6,
+          "hits_page": 5,
+          "hits_page_plus_1": 8,
+          "winner": "page+1 (-1-idx)",
+          "sample_hits_m1": [
+            "case",
+            "fibonacci",
+            "function",
+            "programming",
+            "recursive",
+            "return"
+          ],
+          "sample_hits_0": [
+            "case",
+            "finding",
+            "found",
+            "recursive",
+            "return"
+          ]
+        }
+      ]
+    },
+    "vidore_v3_finance_en": {
+      "num_pdfs_in_group": 5,
+      "sampled_pdfs": 5,
+      "best_counts": {
+        "page-1 (1-idx)": 4,
+        "page (0-idx)": 0,
+        "page+1 (-1-idx)": 0,
+        "tie/empty": 1
+      },
+      "total_hits": {
+        "page-1": 42,
+        "page": 19,
+        "page+1": 27
+      },
+      "verdict": "1_INDEXED_OK",
+      "samples": [
+        {
+          "id": "vidore_vidore_v3_finance_en_164",
+          "pdf": "vidore__finance_en__citigroup_2024.pdf",
+          "num_pages": 963,
+          "gold_page": 124,
+          "kw_count": 7,
+          "hits_page_minus_1": 6,
+          "hits_page": 3,
+          "hits_page_plus_1": 3,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "2024",
+            "25",
+            "31.7",
+            "concentrated",
+            "countries",
+            "exposure"
+          ],
+          "sample_hits_0": [
+            "2024",
+            "citigroup",
+            "exposure"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_finance_en_250",
+          "pdf": "vidore__finance_en__goldman_sachs_2024.pdf",
+          "num_pages": 614,
+          "gold_page": 67,
+          "kw_count": 12,
+          "hits_page_minus_1": 11,
+          "hits_page": 4,
+          "hits_page_plus_1": 4,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "15.0",
+            "15.3",
+            "2024",
+            "advanced",
+            "capital",
+            "cet1",
+            "goldman",
+            "ratio"
+          ],
+          "sample_hits_0": [
+            "2024",
+            "goldman",
+            "ratio",
+            "sachs"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_finance_en_143",
+          "pdf": "vidore__finance_en__jpmorgan_chase_2024.pdf",
+          "num_pages": 437,
+          "gold_page": 42,
+          "kw_count": 9,
+          "hits_page_minus_1": 7,
+          "hits_page": 1,
+          "hits_page_plus_1": 4,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "2024",
+            "amount",
+            "billion",
+            "chase",
+            "jpmorgan",
+            "repurchases",
+            "share"
+          ],
+          "sample_hits_0": [
+            "2024"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_finance_en_32",
+          "pdf": "vidore__finance_en__morgan_stanley_2024.pdf",
+          "num_pages": 268,
+          "gold_page": 27,
+          "kw_count": 13,
+          "hits_page_minus_1": 9,
+          "hits_page": 6,
+          "hits_page_plus_1": 9,
+          "winner": "tie/empty",
+          "sample_hits_m1": [
+            "asset",
+            "higher",
+            "management",
+            "morgan",
+            "revenues",
+            "segment",
+            "stanley",
+            "transactional"
+          ],
+          "sample_hits_0": [
+            "growth",
+            "higher",
+            "management",
+            "revenues",
+            "segment",
+            "wealth"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_finance_en_216",
+          "pdf": "vidore__finance_en__bank_of_america_2024.pdf",
+          "num_pages": 305,
+          "gold_page": 37,
+          "kw_count": 11,
+          "hits_page_minus_1": 9,
+          "hits_page": 5,
+          "hits_page_plus_1": 7,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "2024",
+            "america",
+            "bank",
+            "card",
+            "consumer",
+            "credit",
+            "estate",
+            "other"
+          ],
+          "sample_hits_0": [
+            "america",
+            "bank",
+            "consumer",
+            "credit",
+            "other"
+          ]
+        }
+      ]
+    },
+    "vidore_v3_hr": {
+      "num_pdfs_in_group": 5,
+      "sampled_pdfs": 5,
+      "best_counts": {
+        "page-1 (1-idx)": 3,
+        "page (0-idx)": 2,
+        "page+1 (-1-idx)": 0,
+        "tie/empty": 0
+      },
+      "total_hits": {
+        "page-1": 50,
+        "page": 41,
+        "page+1": 28
+      },
+      "verdict": "1_INDEXED_OK",
+      "samples": [
+        {
+          "id": "vidore_vidore_v3_hr_145",
+          "pdf": "vidore__hr__annual_report_on_intra-eu_labour_mobility-KE0125029ENN.pdf",
+          "num_pages": 202,
+          "gold_page": 52,
+          "kw_count": 12,
+          "hits_page_minus_1": 7,
+          "hits_page": 6,
+          "hits_page_plus_1": 3,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "2018",
+            "2023",
+            "education",
+            "increase",
+            "levels",
+            "movers",
+            "proportion"
+          ],
+          "sample_hits_0": [
+            "2018",
+            "2023",
+            "education",
+            "movers",
+            "proportion",
+            "rise"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_hr_203",
+          "pdf": "vidore__hr__labour_market_and_wage_developments_in_europe-KEBN24001ENN.pdf",
+          "num_pages": 140,
+          "gold_page": 107,
+          "kw_count": 18,
+          "hits_page_minus_1": 11,
+          "hits_page": 3,
+          "hits_page_plus_1": 4,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "12",
+            "2023",
+            "25",
+            "54",
+            "ages",
+            "education",
+            "higher",
+            "jobs"
+          ],
+          "sample_hits_0": [
+            "ages",
+            "education",
+            "people"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_hr_99",
+          "pdf": "vidore__hr__employment_and_social_developments_in_europe_2024-KEBD24002ENN.pdf",
+          "num_pages": 111,
+          "gold_page": 24,
+          "kw_count": 19,
+          "hits_page_minus_1": 12,
+          "hits_page": 13,
+          "hits_page_plus_1": 10,
+          "winner": "page (0-idx)",
+          "sample_hits_m1": [
+            "15",
+            "2.3",
+            "2023",
+            "24",
+            "55",
+            "among",
+            "compare",
+            "employment"
+          ],
+          "sample_hits_0": [
+            "15",
+            "2.3",
+            "2023",
+            "3.7",
+            "64",
+            "among",
+            "compare",
+            "employment"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_hr_134",
+          "pdf": "vidore__hr__future-oriented_occupations_in_the_eu-KE0125043ENN.pdf",
+          "num_pages": 51,
+          "gold_page": 11,
+          "kw_count": 12,
+          "hits_page_minus_1": 11,
+          "hits_page": 7,
+          "hits_page_plus_1": 2,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "2.5",
+            "2030",
+            "deal",
+            "european",
+            "expected",
+            "generate",
+            "green",
+            "jobs"
+          ],
+          "sample_hits_0": [
+            "2030",
+            "deal",
+            "european",
+            "green",
+            "jobs",
+            "sectors",
+            "transition"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_hr_282",
+          "pdf": "vidore__hr__joint_employment_report_2025-KE0125018ENN.pdf",
+          "num_pages": 174,
+          "gold_page": 11,
+          "kw_count": 16,
+          "hits_page_minus_1": 9,
+          "hits_page": 12,
+          "hits_page_plus_1": 9,
+          "winner": "page (0-idx)",
+          "sample_hits_m1": [
+            "2022",
+            "2023",
+            "8.3",
+            "8.5",
+            "decreased",
+            "poverty",
+            "risk",
+            "share"
+          ],
+          "sample_hits_0": [
+            "18",
+            "2022",
+            "2023",
+            "8.5",
+            "decreased",
+            "employed",
+            "people",
+            "poverty"
+          ]
+        }
+      ]
+    },
+    "vidore_v3_pharmaceuticals": {
+      "num_pdfs_in_group": 3,
+      "sampled_pdfs": 3,
+      "best_counts": {
+        "page-1 (1-idx)": 1,
+        "page (0-idx)": 0,
+        "page+1 (-1-idx)": 0,
+        "tie/empty": 2
+      },
+      "total_hits": {
+        "page-1": 25,
+        "page": 22,
+        "page+1": 25
+      },
+      "verdict": "1_INDEXED_OK",
+      "samples": [
+        {
+          "id": "vidore_vidore_v3_pharmaceuticals_221",
+          "pdf": "vidore__pharmaceuticals__CDER_SEND_Webinar_June_2020.pdf",
+          "num_pages": 64,
+          "gold_page": 16,
+          "kw_count": 10,
+          "hits_page_minus_1": 6,
+          "hits_page": 1,
+          "hits_page_plus_1": 1,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "8601",
+            "date",
+            "guide",
+            "send",
+            "time",
+            "variables"
+          ],
+          "sample_hits_0": [
+            "send"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_pharmaceuticals_333",
+          "pdf": "vidore__pharmaceuticals__medicine_vaccine_book.pdf",
+          "num_pages": 373,
+          "gold_page": 197,
+          "kw_count": 33,
+          "hits_page_minus_1": 12,
+          "hits_page": 9,
+          "hits_page_plus_1": 12,
+          "winner": "tie/empty",
+          "sample_hits_m1": [
+            "cases",
+            "chile",
+            "compulsory",
+            "data",
+            "exclusivity",
+            "health",
+            "introduced",
+            "licensing"
+          ],
+          "sample_hits_0": [
+            "certain",
+            "compulsory",
+            "data",
+            "exclusivity",
+            "health",
+            "patent",
+            "pharmaceutical",
+            "products"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_pharmaceuticals_260",
+          "pdf": "vidore__pharmaceuticals__drug_resistance_book.pdf",
+          "num_pages": 452,
+          "gold_page": 12,
+          "kw_count": 39,
+          "hits_page_minus_1": 7,
+          "hits_page": 12,
+          "hits_page_plus_1": 12,
+          "winner": "tie/empty",
+          "sample_hits_m1": [
+            "contrast",
+            "fair",
+            "fairness",
+            "harm",
+            "individuals",
+            "often",
+            "others"
+          ],
+          "sample_hits_0": [
+            "action",
+            "collective",
+            "fair",
+            "harm",
+            "individuals",
+            "model",
+            "need",
+            "often"
+          ]
+        }
+      ]
+    },
+    "vidore_v3_physics": {
+      "num_pdfs_in_group": 5,
+      "sampled_pdfs": 5,
+      "best_counts": {
+        "page-1 (1-idx)": 1,
+        "page (0-idx)": 0,
+        "page+1 (-1-idx)": 0,
+        "tie/empty": 4
+      },
+      "total_hits": {
+        "page-1": 9,
+        "page": 5,
+        "page+1": 7
+      },
+      "verdict": "1_INDEXED_OK",
+      "samples": [
+        {
+          "id": "vidore_vidore_v3_physics_395",
+          "pdf": "vidore__physics__Les_2_infinis_Ch-2c-Quantique-les-systemes.pdf",
+          "num_pages": 72,
+          "gold_page": 7,
+          "kw_count": 44,
+          "hits_page_minus_1": 3,
+          "hits_page": 2,
+          "hits_page_plus_1": 3,
+          "winner": "tie/empty",
+          "sample_hits_m1": [
+            "exclusion",
+            "fermions",
+            "pauli"
+          ],
+          "sample_hits_0": [
+            "fermions",
+            "quarks"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_physics_344",
+          "pdf": "vidore__physics__Autrement_Ch-7-Ordre-entropie-et-morphogenese.pdf",
+          "num_pages": 45,
+          "gold_page": 2,
+          "kw_count": 66,
+          "hits_page_minus_1": 2,
+          "hits_page": 2,
+          "hits_page_plus_1": 2,
+          "winner": "tie/empty",
+          "sample_hits_m1": [
+            "form",
+            "structures"
+          ],
+          "sample_hits_0": [
+            "complex",
+            "form"
+          ]
+        },
+        {
+          "id": "vidore_vidore_v3_physics_536",
+          "pdf": "vidore__physics__Les_2_infinis_Ch-2a-Quantique-les-objets.pdf",
+          "num_pages": 67,
+          "gold_page": 17,
+          "kw_count": 22,
+          "hits_page_minus_1": 0,
+          "hits_page": 0,
+          "hits_page_plus_1": 0,
+          "winner": "tie/empty",
+          "sample_hits_m1": [],
+          "sample_hits_0": []
+        },
+        {
+          "id": "vidore_vidore_v3_physics_320",
+          "pdf": "vidore__physics__Cours_avance_Ch-5-Systemes-quantiques.pdf",
+          "num_pages": 56,
+          "gold_page": 2,
+          "kw_count": 35,
+          "hits_page_minus_1": 0,
+          "hits_page": 0,
+          "hits_page_plus_1": 0,
+          "winner": "tie/empty",
+          "sample_hits_m1": [],
+          "sample_hits_0": []
+        },
+        {
+          "id": "vidore_vidore_v3_physics_506",
+          "pdf": "vidore__physics__L_energie_Ch-3-Caracteriser-les-energies-1.pdf",
+          "num_pages": 76,
+          "gold_page": 52,
+          "kw_count": 38,
+          "hits_page_minus_1": 4,
+          "hits_page": 1,
+          "hits_page_plus_1": 2,
+          "winner": "page-1 (1-idx)",
+          "sample_hits_m1": [
+            "boltzmann",
+            "clausius",
+            "configurations",
+            "possible"
+          ],
+          "sample_hits_0": [
+            "boltzmann"
+          ]
+        }
+      ]
+    }
+  },
+  "any_systematic_shift": true
+}

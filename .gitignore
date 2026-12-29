@@ -50,3 +50,8 @@ eval/dashboard.html
 _review_bundle/
 _scratch/
 *.wav
+eval/brutal_mixed_60/
+
+models/ettin_reranker_150m_v1/
+models/ultrabert_embed_150m_onnx/
+*.ckpt.jsonl

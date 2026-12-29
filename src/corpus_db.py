@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -150,8 +151,11 @@ CREATE TABLE IF NOT EXISTS doc_links(
   source_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
   target_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
   via TEXT NOT NULL,
+  link_type TEXT NOT NULL DEFAULT 'cites',
+  weight REAL NOT NULL DEFAULT 1.0,
   PRIMARY KEY(source_id, target_id)
 );
+CREATE INDEX IF NOT EXISTS doc_links_target ON doc_links(target_id);
 """
 
 _TRIGRAM_SCHEMA_SQL = """
@@ -270,6 +274,25 @@ class SQLiteBackend:
             self.db_path = get_workspace_paths(self._workspace_id)["corpus_db"]
             with self._connect() as conn:
                 conn.executescript(_CORPUS_SCHEMA_SQL)
+                # Idempotent column migration for existing corpus.db files
+                dl_cols = {
+                    str(r["name"])
+                    for r in conn.execute("PRAGMA table_info(doc_links)").fetchall()
+                }
+                if "link_type" not in dl_cols:
+                    conn.execute(
+                        "ALTER TABLE doc_links ADD COLUMN link_type TEXT NOT NULL DEFAULT 'cites'"
+                    )
+                if "weight" not in dl_cols:
+                    conn.execute(
+                        "ALTER TABLE doc_links ADD COLUMN weight REAL NOT NULL DEFAULT 1.0"
+                    )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS doc_links_target ON doc_links(target_id)"
+                )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS doc_links_type ON doc_links(link_type)"
+                )
                 try:
                     conn.executescript(_TRIGRAM_SCHEMA_SQL)
                     self._has_trigram = True
@@ -328,6 +351,20 @@ class SQLiteBackend:
                     self._vec_norm = (mat / norms).astype(np.float32, copy=False)
                     if mat.shape[1] != dim:
                         self._vec_norm = self._vec_norm[:, :dim]
+                    active_model = get_settings().embed_model
+                    if (
+                        "ultrabert" in active_model.lower()
+                        and dim == 384
+                        and "ultrabert" not in (self.embed_model or "").lower()
+                    ):
+                        log_event(
+                            "corpus_db.embed_dim_mismatch",
+                            "warn",
+                            stored_dim=dim,
+                            stored_model=self.embed_model,
+                            active_model=active_model,
+                            hint="Re-embed this workspace DB with UltraBERT-150M (768-dim) or set LITGRAPH_EMBED_MODEL=BAAI/bge-small-en-v1.5",
+                        )
                 self._cached_revision = rev
 
     def indexed_paper_ids(self) -> set[str]:
@@ -761,22 +798,8 @@ class SQLiteBackend:
                             ),
                         )
 
-                    # 5. Direct internal paper links (outgoing from this doc + forward-link check against existing docs)
-                    doc_rows = conn.execute(
-                        "SELECT id, filename, title, doi FROM documents"
-                    ).fetchall()
-                    id_by_name = {str(r["filename"]): int(r["id"]) for r in doc_rows}
-                    catalog = [
-                        {"paper_id": str(r["filename"]), "title": str(r["title"]), "doi": str(r["doi"] or "")}
-                        for r in doc_rows
-                    ]
-                    for edge in detect_internal_paper_citations(file_name, data, citations, catalog):
-                        tid = id_by_name.get(edge["target_id"])
-                        if tid and tid != doc_id:
-                            conn.execute(
-                                "INSERT OR REPLACE INTO doc_links(source_id, target_id, via) VALUES (?, ?, ?)",
-                                (doc_id, tid, edge["via"]),
-                            )
+                    # 5. Deterministic offline doc_links rebuild (cites, cross_ref, shared_entity)
+                    self._rebuild_doc_links_conn(conn)
 
                     # Clean orphan entities & bump revision
                     conn.execute(
@@ -794,42 +817,451 @@ class SQLiteBackend:
                 flush=True,
             )
 
-    def refresh_internal_links(self, ast_dir: Path | None = None) -> int:
-        """Second-pass citation linker so forward edges within a new batch are never missed (#32)."""
-        from src.kg import detect_internal_paper_citations, extract_citations
+    def _rebuild_doc_links_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        shared_entity_top_k: int = 4,
+        shared_entity_min_score: float = 1.4,
+    ) -> dict:
+        """Deterministically rebuild doc_links inside an open SQLite transaction.
 
-        cache_dir = ast_dir or get_workspace_paths(self._workspace_id)["docling_cache"]
-        added = 0
+        Populates 3 general, corpus-agnostic edge types (weights in (0, 1]):
+          1. cites: Reference matching (refs -> documents via DOI, arXiv ID, filename stem, title overlap).
+          2. cross_ref: Explicit body/header/title cross-document mentions (arXiv ID, DOI, doc code, title).
+          3. shared_entity: IDF-weighted sparse concept/entity bridges (top-K per doc, ignoring df/N > 0.5).
+        """
+        t0 = time.perf_counter()
+        doc_rows = conn.execute(
+            "SELECT id, filename, title, doi, arxiv_id FROM documents ORDER BY id ASC"
+        ).fetchall()
+        n_docs = len(doc_rows)
+        conn.execute("DELETE FROM doc_links")
+        if n_docs < 2:
+            return {"total": 0, "by_type": {}, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2)}
+
+        arxiv_re = re.compile(r"\b(\d{4}\.\d{4,5})(?:v\d+)?\b")
+        doi_re = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>\]\)]+)", re.I)
+        doc_code_re = re.compile(r"\b([A-Z]{2,}(?:-[A-Z0-9]{2,}){2,})\b")
+
+        def _norm_title(s: str) -> str:
+            return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", (s or "").lower())).strip()
+
+        def _content_toks(s: str) -> list[str]:
+            return [
+                t for t in re.findall(r"[a-z0-9]{3,}", (s or "").lower())
+                if t not in STOPWORDS
+            ]
+
+        docs: list[dict[str, Any]] = []
+        for r in doc_rows:
+            did = int(r["id"])
+            fname = str(r["filename"] or "")
+            stem = Path(fname).stem
+            title = str(r["title"] or "")
+            doi = str(r["doi"] or "").strip().lower().rstrip(".,;)")
+            arx = str(r["arxiv_id"] or "").strip()
+            if not arx:
+                m_a = arxiv_re.search(fname)
+                if m_a:
+                    arx = m_a.group(1)
+            norm_t = _norm_title(title)
+            toks_t = list(dict.fromkeys(_content_toks(title)))
+            docs.append(
+                {
+                    "id": did,
+                    "filename": fname,
+                    "stem": stem,
+                    "stem_low": stem.lower(),
+                    "title": title,
+                    "norm_title": norm_t,
+                    "title_tokens": toks_t,
+                    "doi": doi,
+                    "arxiv_id": arx,
+                    "doc_codes": set(),
+                }
+            )
+
+        # Gather document header / page-1 text & full searchable text (no 'links' noise)
+        # Also extract distinctive document/report codes (containing >= 1 digit) from title + page-1 headers.
+        header_code_owners: dict[str, set[int]] = {}
+        doc_text_low: dict[int, str] = {}
+        doc_norm_text: dict[int, str] = {}
+        for d in docs:
+            did = d["id"]
+            u_rows = conn.execute(
+                """
+                SELECT page_no, section, text FROM units
+                WHERE doc_id = ? AND kind IN ('child', 'row_group', 'figure')
+                ORDER BY ordinal ASC
+                """,
+                (did,),
+            ).fetchall()
+            parts: list[str] = [d["title"]]
+            page1_parts: list[str] = [d["title"]]
+            for ur in u_rows:
+                txt = str(ur["text"] or "")
+                if txt:
+                    parts.append(txt)
+                    if int(ur["page_no"] or 0) == 1 and len(page1_parts) < 5:
+                        page1_parts.append(txt[:1500])
+            full_txt = "\n".join(parts)
+            doc_text_low[did] = full_txt.lower()
+            doc_norm_text[did] = _norm_title(full_txt)
+
+            # Extract alphanumeric document/report codes from title + first page-1 units only
+            p1_blob = "\n".join(page1_parts)
+            for code in doc_code_re.findall(p1_blob):
+                if any(ch.isdigit() for ch in code):
+                    c_up = code.upper()
+                    d["doc_codes"].add(c_up)
+                    header_code_owners.setdefault(c_up, set()).add(did)
+
+        # Keep only distinctive header codes (appearing in title/page-1 of at most 2 docs)
+        distinctive_codes = {
+            code: owners
+            for code, owners in header_code_owners.items()
+            if 1 <= len(owners) <= 2
+        }
+
+        # Priority-ranked edge store: (src_id, tgt_id) -> (priority, weight, link_type, via)
+        # Priority: cites (3) > cross_ref (2) > shared_entity (1)
+        best_edges: dict[tuple[int, int], tuple[int, float, str, str]] = {}
+
+        def _put_edge(src_id: int, tgt_id: int, link_type: str, weight: float, via: str) -> None:
+            if src_id == tgt_id:
+                return
+            w = round(max(0.01, min(1.0, float(weight))), 4)
+            prio = 3 if link_type == "cites" else (2 if link_type == "cross_ref" else 1)
+            key = (src_id, tgt_id)
+            prev = best_edges.get(key)
+            if prev is None or (prio, w) > (prev[0], prev[1]):
+                best_edges[key] = (prio, w, link_type, via[:120])
+
+        # --- 1. cites (Reference Matching) ---
+        refs_by_doc: dict[int, list[dict[str, str]]] = {}
+        for rr in conn.execute(
+            "SELECT doc_id, ref_key, label, doi, arxiv_id FROM refs"
+        ).fetchall():
+            refs_by_doc.setdefault(int(rr["doc_id"]), []).append(
+                {
+                    "ref_key": str(rr["ref_key"] or ""),
+                    "label": str(rr["label"] or ""),
+                    "doi": str(rr["doi"] or "").strip().lower().rstrip(".,;)"),
+                    "arxiv_id": str(rr["arxiv_id"] or "").strip(),
+                }
+            )
+
+        for src in docs:
+            src_id = src["id"]
+            src_refs = refs_by_doc.get(src_id) or []
+            if not src_refs:
+                continue
+            ref_dois = {r["doi"] for r in src_refs if r["doi"]}
+            ref_arxs = {r["arxiv_id"] for r in src_refs if r["arxiv_id"]}
+            ref_labels_low = [r["label"].lower() for r in src_refs if r["label"]]
+            ref_labels_norm = [_norm_title(r["label"]) for r in src_refs if r["label"]]
+
+            for tgt in docs:
+                tgt_id = tgt["id"]
+                if tgt_id == src_id:
+                    continue
+                if tgt["doi"] and tgt["doi"] in ref_dois:
+                    _put_edge(src_id, tgt_id, "cites", 1.0, f"doi:{tgt['doi']}")
+                    continue
+                if tgt["arxiv_id"] and tgt["arxiv_id"] in ref_arxs:
+                    _put_edge(src_id, tgt_id, "cites", 1.0, f"arxiv:{tgt['arxiv_id']}")
+                    continue
+                # Filename / stem identifier match (avoid short generic stems)
+                if len(tgt["stem_low"]) >= 6 and any(
+                    re.search(rf"(?<![a-z0-9]){re.escape(tgt['stem_low'])}(?![a-z0-9])", lbl)
+                    for lbl in ref_labels_low
+                ):
+                    _put_edge(src_id, tgt_id, "cites", 0.95, f"id:{tgt['stem']}")
+                    continue
+                # High-overlap normalized title match (len >= 25 chars & >= 4 non-stopword tokens)
+                t_norm = tgt["norm_title"]
+                t_toks = tgt["title_tokens"]
+                if len(t_norm) >= 25 and len(t_toks) >= 4:
+                    t_tok_set = set(t_toks)
+                    matched_title = False
+                    for l_norm in ref_labels_norm:
+                        if not l_norm:
+                            continue
+                        if t_norm in l_norm:
+                            matched_title = True
+                            break
+                        l_tok_set = set(_content_toks(l_norm))
+                        if len(l_tok_set) >= 4:
+                            overlap = len(t_tok_set & l_tok_set) / len(t_tok_set)
+                            if overlap >= 0.80:
+                                matched_title = True
+                                break
+                    if matched_title:
+                        _put_edge(src_id, tgt_id, "cites", 0.90, "title_match")
+
+        # --- 2. cross_ref (Explicit Body/Header Cross-Document Mentions) ---
+        for src in docs:
+            src_id = src["id"]
+            s_low = doc_text_low[src_id]
+            s_norm = doc_norm_text[src_id]
+            s_arxs = set(arxiv_re.findall(s_low))
+            s_dois = {m.rstrip(".,;)") for m in doi_re.findall(s_low)}
+            s_title_codes = {
+                code.upper() for code in doc_code_re.findall(src["title"]) if any(ch.isdigit() for ch in code)
+            }
+            s_codes = {
+                code.upper()
+                for code in doc_code_re.findall(src["title"] + "\n" + s_low.upper())
+                if any(ch.isdigit() for ch in code)
+            }
+
+            for tgt in docs:
+                tgt_id = tgt["id"]
+                if tgt_id == src_id:
+                    continue
+                if tgt["arxiv_id"] and tgt["arxiv_id"] in s_arxs:
+                    _put_edge(src_id, tgt_id, "cross_ref", 0.95, f"arxiv:{tgt['arxiv_id']}")
+                    continue
+                if tgt["doi"] and tgt["doi"] in s_dois:
+                    _put_edge(src_id, tgt_id, "cross_ref", 0.95, f"doi:{tgt['doi']}")
+                    continue
+                # Distinctive alphanumeric document/report code shared between src text and tgt header/title
+                matched_code = ""
+                for code, owners in distinctive_codes.items():
+                    if tgt_id in owners and code in s_codes:
+                        # Prefer linking from mentioning doc -> owning doc when owner is unique,
+                        # or bidirectionally if both carry the code in title/header.
+                        if len(owners) == 1 or code in s_title_codes or code in src["doc_codes"]:
+                            matched_code = code
+                            break
+                if matched_code:
+                    _put_edge(src_id, tgt_id, "cross_ref", 0.95, f"code:{matched_code}")
+                    continue
+                # Distinctive normalized title mentioned in body/header
+                t_norm = tgt["norm_title"]
+                t_toks = tgt["title_tokens"]
+                if len(t_norm) >= 25 and len(t_toks) >= 4 and t_norm in s_norm:
+                    _put_edge(src_id, tgt_id, "cross_ref", 0.85, "title_mention")
+
+        # --- 3. shared_entity (IDF-Weighted Sparse Concept Bridges) ---
+        m_rows = conn.execute(
+            """
+            SELECT m.doc_id, m.entity_id, m.count, e.norm, e.kind, e.name
+            FROM mentions m
+            JOIN entities e ON e.id = m.entity_id
+            """
+        ).fetchall()
+
+        entity_docs: dict[int, dict[str, Any]] = {}
+        for mr in m_rows:
+            eid = int(mr["entity_id"])
+            did = int(mr["doc_id"])
+            norm = str(mr["norm"] or "").strip()
+            if len(norm) < 3 or norm in STOPWORDS or norm.isdigit():
+                continue
+            ent = entity_docs.setdefault(
+                eid,
+                {
+                    "norm": norm,
+                    "kind": str(mr["kind"] or "concept"),
+                    "name": str(mr["name"] or norm),
+                    "docs": {},
+                },
+            )
+            ent["docs"][did] = int(mr["count"] or 1)
+
+        pair_raw: dict[tuple[int, int], float] = {}
+        pair_meta: dict[tuple[int, int], list[tuple[float, str]]] = {}
+        for ent in entity_docs.values():
+            df = len(ent["docs"])
+            if df < 2 or (df / n_docs) > 0.5:
+                continue
+            idf = math.log((n_docs + 1.0) / (df + 1.0))
+            is_multiword = " " in ent["norm"]
+            kind_boost = 1.25 if ent["kind"] == "entity" else (1.0 if is_multiword else 0.70)
+            score_unit = idf * kind_boost
+            doc_ids = sorted(ent["docs"].keys())
+            for i in range(len(doc_ids)):
+                for j in range(i + 1, len(doc_ids)):
+                    d1, d2 = doc_ids[i], doc_ids[j]
+                    pair_key = (d1, d2)
+                    pair_raw[pair_key] = pair_raw.get(pair_key, 0.0) + score_unit
+                    pair_meta.setdefault(pair_key, []).append((score_unit, ent["name"]))
+
+        # Filter weak single generic-word overlaps & keep only top-K sparse neighbors per doc
+        adj: dict[int, list[tuple[float, int, str]]] = {}
+        for (d1, d2), raw in pair_raw.items():
+            terms = pair_meta.get((d1, d2)) or []
+            if raw < shared_entity_min_score:
+                continue
+            # Require either >= 2 shared entities OR a strong multiword/acronym entity bridge
+            if len(terms) < 2 and raw < 1.85:
+                continue
+            terms_sorted = sorted(terms, key=lambda x: -x[0])
+            top_names = ", ".join(nm for _, nm in terms_sorted[:3])
+            norm_w = raw / (raw + 2.5)  # smooth bounded normalization in (0, 1)
+            adj.setdefault(d1, []).append((norm_w, d2, f"shared:{top_names}"))
+            adj.setdefault(d2, []).append((norm_w, d1, f"shared:{top_names}"))
+
+        for src_id, nbrs in adj.items():
+            nbrs.sort(key=lambda x: (-x[0], x[1]))
+            for w, tgt_id, via in nbrs[:shared_entity_top_k]:
+                _put_edge(src_id, tgt_id, "shared_entity", w, via)
+
+        # Persist all winning edges
+        by_type: dict[str, int] = {}
+        for (src_id, tgt_id), (_prio, w, ltype, via) in best_edges.items():
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO doc_links(source_id, target_id, via, link_type, weight)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (src_id, tgt_id, via, ltype, w),
+            )
+            by_type[ltype] = by_type.get(ltype, 0) + 1
+
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+        return {"total": len(best_edges), "by_type": by_type, "elapsed_ms": elapsed_ms}
+
+    def rebuild_doc_links(
+        self,
+        *,
+        shared_entity_top_k: int = 4,
+        shared_entity_min_score: float = 1.4,
+    ) -> dict:
+        """Standalone, fast, deterministic offline rebuild of doc_links (no re-parsing/re-embedding)."""
         with self._lock:
             with self._connect() as conn:
-                doc_rows = conn.execute("SELECT id, filename, title, doi FROM documents").fetchall()
-                if len(doc_rows) < 2:
-                    return 0
-                id_by_name = {str(r["filename"]): int(r["id"]) for r in doc_rows}
-                catalog = [
-                    {"paper_id": str(r["filename"]), "title": str(r["title"]), "doi": str(r["doi"] or "")}
-                    for r in doc_rows
-                ]
-                for r in doc_rows:
-                    fname = str(r["filename"])
-                    src_id = int(r["id"])
-                    ast_path = cache_dir / f"{Path(fname).stem}.json"
-                    if not ast_path.exists():
+                stats = self._rebuild_doc_links_conn(
+                    conn,
+                    shared_entity_top_k=shared_entity_top_k,
+                    shared_entity_min_score=shared_entity_min_score,
+                )
+        log_event("graph.rebuild_doc_links", "ok", **stats)
+        return stats
+
+    def expand_doc_links(
+        self,
+        seed_paper_ids: list[str],
+        *,
+        query_terms: list[str] | None = None,
+        max_docs: int = 4,
+        min_weight: float = 0.20,
+    ) -> list[dict]:
+        """1-hop undirected expansion over doc_links (+ optional rare query-matched entities).
+
+        Safe no-op returning [] when doc_links is empty or no seed documents match.
+        """
+        if not seed_paper_ids or max_docs <= 0:
+            return []
+        seed_set = {str(p) for p in seed_paper_ids if p and p != "knowledge-graph"}
+        if not seed_set:
+            return []
+
+        with self._connect() as conn:
+            has_links = conn.execute("SELECT 1 FROM doc_links LIMIT 1").fetchone() is not None
+            n_docs_row = conn.execute("SELECT COUNT(*) AS c FROM documents").fetchone()
+            n_docs = int(n_docs_row["c"]) if n_docs_row else 0
+            if n_docs < 2:
+                return []
+
+            placeholders = ",".join("?" for _ in seed_set)
+            seed_rows = conn.execute(
+                f"SELECT id, filename FROM documents WHERE filename IN ({placeholders})",
+                tuple(sorted(seed_set)),
+            ).fetchall()
+            seed_ids = [int(r["id"]) for r in seed_rows]
+            if not seed_ids and not query_terms:
+                return []
+
+            cand_scores: dict[str, float] = {}
+            cand_meta: dict[str, tuple[float, str, str]] = {}
+
+            def _bump(pid: str, w: float, ltype: str, via: str) -> None:
+                if not pid or pid in seed_set:
+                    return
+                cand_scores[pid] = cand_scores.get(pid, 0.0) + w
+                prev = cand_meta.get(pid)
+                if prev is None or w > prev[0]:
+                    cand_meta[pid] = (w, ltype, via)
+
+            if has_links and seed_ids:
+                id_ph = ",".join("?" for _ in seed_ids)
+                edge_rows = conn.execute(
+                    f"""
+                    SELECT ds.filename AS src_name, dt.filename AS tgt_name,
+                           l.source_id, l.target_id, l.link_type, l.weight, l.via
+                    FROM doc_links l
+                    JOIN documents ds ON ds.id = l.source_id
+                    JOIN documents dt ON dt.id = l.target_id
+                    WHERE l.source_id IN ({id_ph}) OR l.target_id IN ({id_ph})
+                    """,
+                    tuple(seed_ids + seed_ids),
+                ).fetchall()
+                seed_id_set = set(seed_ids)
+                for er in edge_rows:
+                    w = float(er["weight"] or 0.0)
+                    if w < min_weight:
                         continue
-                    try:
-                        ast_data = json.loads(ast_path.read_text(encoding="utf-8"))
-                    except Exception:
+                    ltype = str(er["link_type"] or "cites")
+                    via = str(er["via"] or "")
+                    if int(er["source_id"]) in seed_id_set and int(er["target_id"]) not in seed_id_set:
+                        _bump(str(er["tgt_name"]), w, ltype, via)
+                    elif int(er["target_id"]) in seed_id_set and int(er["source_id"]) not in seed_id_set:
+                        _bump(str(er["src_name"]), w, ltype, via)
+
+            # Rare query-matched entity lookup (entities / entity_aliases / mentions, df/N <= 0.5)
+            q_terms = {t.lower().strip() for t in (query_terms or []) if len(str(t).strip()) >= 3}
+            q_terms -= STOPWORDS
+            if q_terms:
+                ent_rows = conn.execute(
+                    """
+                    SELECT e.id AS eid, e.norm, e.kind, e.name, d.filename, ea.alias_norm
+                    FROM mentions m
+                    JOIN entities e ON e.id = m.entity_id
+                    JOIN documents d ON d.id = m.doc_id
+                    LEFT JOIN entity_aliases ea ON ea.entity_id = e.id
+                    """
+                ).fetchall()
+                docs_per_eid: dict[int, set[str]] = {}
+                matched_eids: dict[int, str] = {}
+                for r in ent_rows:
+                    eid = int(r["eid"])
+                    fn = str(r["filename"])
+                    docs_per_eid.setdefault(eid, set()).add(fn)
+                    norm = str(r["norm"] or "").lower()
+                    alias = str(r["alias_norm"] or "").lower()
+                    if (
+                        (alias and alias in q_terms)
+                        or (norm in q_terms)
+                        or (len(norm) >= 4 and " " in norm and all(tok in q_terms for tok in norm.split() if tok not in STOPWORDS))
+                    ):
+                        matched_eids[eid] = str(r["name"] or norm)
+                for eid, ename in matched_eids.items():
+                    dset = docs_per_eid.get(eid) or set()
+                    df = len(dset)
+                    if df < 1 or (df / n_docs) > 0.5:
                         continue
-                    cites = extract_citations(ast_data)
-                    for edge in detect_internal_paper_citations(fname, ast_data, cites, catalog):
-                        tid = id_by_name.get(edge["target_id"])
-                        if tid and tid != src_id:
-                            cur = conn.execute(
-                                "INSERT OR IGNORE INTO doc_links(source_id, target_id, via) VALUES (?, ?, ?)",
-                                (src_id, tid, edge["via"]),
-                            )
-                            added += cur.rowcount
-        return added
+                    idf_w = min(0.85, 0.35 * math.log((n_docs + 1.0) / (df + 1.0)))
+                    for fn in dset:
+                        _bump(fn, idf_w, "query_entity", f"entity:{ename}")
+
+        ranked = sorted(cand_scores.items(), key=lambda kv: (-kv[1], kv[0]))[:max_docs]
+        return [
+            {
+                "paper_id": pid,
+                "weight": round(score, 4),
+                "link_type": cand_meta[pid][1],
+                "via": cand_meta[pid][2],
+            }
+            for pid, score in ranked
+        ]
+
+    def refresh_internal_links(self, ast_dir: Path | None = None) -> int:
+        """Rebuild deterministic doc_links across the workspace."""
+        stats = self.rebuild_doc_links()
+        return int(stats.get("total") or 0)
 
     def retrieve_local(
         self,
@@ -839,6 +1271,7 @@ class SQLiteBackend:
         *,
         paper_ids: set[str] | None = None,
         lexical_query: str | None = None,
+        hydrate: bool = True,
     ) -> list[dict]:
         self._ensure_vec_cache()
         if not self._vec_unit_ids:
@@ -846,7 +1279,12 @@ class SQLiteBackend:
 
         t_all = time.perf_counter()
         pool = max(top_k * 4, 15)
-        q_vec = np.asarray(q_emb, dtype=np.float32)
+        q_vec = np.asarray(q_emb, dtype=np.float32).reshape(-1)
+        if self._vec_norm.shape[0] > 0 and q_vec.shape[0] != self._vec_norm.shape[1]:
+            raise ValueError(
+                f"Query embedding dim ({q_vec.shape[0]}) does not match corpus vector dim ({self._vec_norm.shape[1]}). "
+                "Check LITGRAPH_EMBED_MODEL vs the target SQLite corpus DB."
+            )
         q_norm = float(np.linalg.norm(q_vec)) or 1.0
         q_unit = q_vec / q_norm
         q_tokens = _tokenize(lexical_query or query, drop_stopwords=True) or _tokenize(lexical_query or query)
@@ -973,8 +1411,129 @@ class SQLiteBackend:
             if not top_uids:
                 return []
 
+            if not hydrate:
+                # Lightweight unhydrated return preserving exact cid/score/signals for post-merge hydration
+                placeholders = ",".join("?" for _ in top_uids)
+                lite_rows = conn.execute(
+                    f"""
+                    SELECT u.id, u.kind, u.ordinal, u.page_no, u.section, d.filename, d.title
+                    FROM units u
+                    JOIN documents d ON d.id = u.doc_id
+                    WHERE u.id IN ({placeholders})
+                    """,
+                    tuple(top_uids),
+                ).fetchall()
+                by_uid = {int(r["id"]): r for r in lite_rows}
+                out_lite: list[dict] = []
+                for uid in top_uids:
+                    if uid in synth_table_units:
+                        sr = synth_table_units[uid]
+                        out_lite.append({
+                            "cid": f"table::{sr['filename']}_u{uid}",
+                            "unit_id": uid,
+                            "paper_id": str(sr["filename"]),
+                            "paper_title": str(sr["title"] or sr["filename"]),
+                            "page_no": int(sr["page_no"]),
+                            "section": str(sr.get("section") or ""),
+                            "text": "",
+                            "signals": sorted(fused_signals.get(uid) or set()),
+                            "score": round(float(fused_scores[uid]), 6),
+                            "_needs_hydrate": True,
+                            "_extra_tables": list(fused_tables.get(uid) or []),
+                            "_synth_table_unit": dict(sr),
+                        })
+                        continue
+                    r = by_uid.get(uid)
+                    if r is None:
+                        continue
+                    kind_s = str(r["kind"] or "child")
+                    cid_s = f"{r['filename']}_rg{uid}" if kind_s == "row_group" else f"{r['filename']}_c{int(r['ordinal'])}"
+                    out_lite.append({
+                        "cid": cid_s,
+                        "unit_id": uid,
+                        "paper_id": str(r["filename"]),
+                        "paper_title": str(r["title"] or r["filename"]),
+                        "page_no": int(r["page_no"]),
+                        "section": str(r["section"] or ""),
+                        "text": "",
+                        "signals": sorted(fused_signals.get(uid) or set()),
+                        "score": round(float(fused_scores[uid]), 6),
+                        "_needs_hydrate": True,
+                        "_extra_tables": list(fused_tables.get(uid) or []),
+                    })
+                return out_lite
+
             # 5. Hydrate winners + 1-hop expansion (prev/next ordinal, page tables, page figures, tight boxes)
             t0 = time.perf_counter()
+            results = self._hydrate_uids(
+                conn, top_uids, fused_scores, fused_signals, fused_tables, synth_table_units
+            )
+            timings["expand_1hop_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
+        timings["elapsed_ms"] = round((time.perf_counter() - t_all) * 1000, 1)
+        log_event("retrieve.backend", "ok", **timings)
+        return results
+
+    def hydrate_units(self, records: list[dict]) -> list[dict]:
+        """Batch-hydrate unhydrated candidate stubs once after fan-out/sub-query merge."""
+        if not records or not any(r.get("_needs_hydrate") for r in records):
+            return records
+        uids: list[int] = []
+        fused_scores: dict[int, float] = {}
+        fused_signals: dict[int, set[str]] = {}
+        fused_tables: dict[int, list[str]] = {}
+        synth_table_units: dict[int, dict[str, Any]] = {}
+        seen_uids: set[int] = set()
+        for r in records:
+            if not r.get("_needs_hydrate") or r.get("unit_id") is None:
+                continue
+            uid = int(r["unit_id"])
+            if uid in seen_uids:
+                continue
+            seen_uids.add(uid)
+            uids.append(uid)
+            fused_scores[uid] = float(r.get("score") or 0.0)
+            fused_signals[uid] = set(r.get("signals") or [])
+            fused_tables[uid] = list(r.get("_extra_tables") or [])
+            if r.get("_synth_table_unit"):
+                synth_table_units[uid] = dict(r["_synth_table_unit"])
+        if not uids:
+            return records
+        with self._connect() as conn:
+            hydrated_list = self._hydrate_uids(
+                conn, uids, fused_scores, fused_signals, fused_tables, synth_table_units
+            )
+        by_uid = {int(h["unit_id"]): h for h in hydrated_list if h.get("unit_id") is not None}
+        out: list[dict] = []
+        for r in records:
+            if not r.get("_needs_hydrate") or r.get("unit_id") is None:
+                out.append(r)
+                continue
+            h = by_uid.get(int(r["unit_id"]))
+            if h is None:
+                continue
+            merged = dict(h)
+            # Preserve retriever-side annotations attached before hydration
+            for k in ("_matched_clauses", "_clause_idxs"):
+                if k in r:
+                    merged[k] = r[k]
+            merged["signals"] = sorted(set(h.get("signals") or []) | set(r.get("signals") or []))
+            out.append(merged)
+        return out
+
+    def _hydrate_uids(
+        self,
+        conn: sqlite3.Connection,
+        top_uids: list[int],
+        fused_scores: dict[int, float],
+        fused_signals: dict[int, set[str]],
+        fused_tables: dict[int, list[str]],
+        synth_table_units: dict[int, dict[str, Any]],
+    ) -> list[dict]:
+        """Run 1-hop hydration (parent, prev/next, page tables, figures, unit_boxes) for given uids."""
+        if not top_uids:
+            return []
+        if True:
             results: list[dict] = []
             for uid in top_uids:
                 sigs = set(fused_signals.get(uid) or set())
@@ -1162,10 +1721,6 @@ class SQLiteBackend:
                         "score": round(float(fused_scores[uid]), 6),
                     }
                 )
-            timings["expand_1hop_ms"] = round((time.perf_counter() - t0) * 1000, 1)
-
-        timings["elapsed_ms"] = round((time.perf_counter() - t_all) * 1000, 1)
-        log_event("retrieve.backend", "ok", **timings)
         return results
 
     def get_page_one_chunks(self, paper_ids: list[str]) -> list[dict]:
@@ -1269,11 +1824,11 @@ class SQLiteBackend:
             ).fetchall()
             l_rows = conn.execute(
                 """
-                SELECT ds.filename AS source, dt.filename AS target, l.via
+                SELECT ds.filename AS source, dt.filename AS target, l.via, l.link_type, l.weight
                 FROM doc_links l
                 JOIN documents ds ON ds.id = l.source_id
                 JOIN documents dt ON dt.id = l.target_id
-                ORDER BY ds.filename ASC, dt.filename ASC
+                ORDER BY l.weight DESC, ds.filename ASC, dt.filename ASC
                 """
             ).fetchall()
 
@@ -1314,14 +1869,24 @@ class SQLiteBackend:
         shared_citations.sort(key=lambda x: (-len(x["papers"]), x["label"]))
 
         direct_citations = [
-            {"source": str(r["source"]), "target": str(r["target"]), "via": str(r["via"] or "")}
+            {
+                "source": str(r["source"]),
+                "target": str(r["target"]),
+                "via": str(r["via"] or ""),
+                "link_type": str(r["link_type"] or "cites"),
+                "weight": float(r["weight"] or 1.0),
+            }
             for r in l_rows
         ]
         outgoing: dict[str, list[dict]] = {}
         incoming: dict[str, list[dict]] = {}
         for edge in direct_citations:
-            outgoing.setdefault(edge["source"], []).append({"target": edge["target"], "via": edge["via"]})
-            incoming.setdefault(edge["target"], []).append({"source": edge["source"], "via": edge["via"]})
+            outgoing.setdefault(edge["source"], []).append(
+                {"target": edge["target"], "via": edge["via"], "link_type": edge["link_type"], "weight": edge["weight"]}
+            )
+            incoming.setdefault(edge["target"], []).append(
+                {"source": edge["source"], "via": edge["via"], "link_type": edge["link_type"], "weight": edge["weight"]}
+            )
         shared_refs: dict[str, list[str]] = {}
         for ref in shared_citations[:60]:
             lbl = ref["label"] or ref["key"]

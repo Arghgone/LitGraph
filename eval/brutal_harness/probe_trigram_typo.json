@@ -1,0 +1,244 @@
+{
+  "trigram_ON": {
+    "typo_recall@8": "8/10",
+    "partial_id_recall@8": "6/6",
+    "total_recall@8": "14/16",
+    "p50_ms": 243.9,
+    "mean_ms": 211.2,
+    "rows": [
+      {
+        "kind": "typo",
+        "query": "unemployemnt rate youth europ",
+        "needle": "unemployment",
+        "hit@8": true,
+        "ms": 201.9
+      },
+      {
+        "kind": "typo",
+        "query": "labuor markt wge developmnts",
+        "needle": "labour market",
+        "hit@8": false,
+        "ms": 254.8
+      },
+      {
+        "kind": "typo",
+        "query": "goldmn sachs revenu invesment",
+        "needle": "goldman sachs",
+        "hit@8": true,
+        "ms": 270.6
+      },
+      {
+        "kind": "typo",
+        "query": "antibiotic resistence bakteria",
+        "needle": "resistance",
+        "hit@8": true,
+        "ms": 301.8
+      },
+      {
+        "kind": "typo",
+        "query": "vaccinaton immunzation dose",
+        "needle": "vaccine",
+        "hit@8": false,
+        "ms": 243.9
+      },
+      {
+        "kind": "typo",
+        "query": "germanwngs crisiss social media",
+        "needle": "germanwings",
+        "hit@8": true,
+        "ms": 323.6
+      },
+      {
+        "kind": "typo",
+        "query": "big data trnds analtyics",
+        "needle": "big data",
+        "hit@8": true,
+        "ms": 275.9
+      },
+      {
+        "kind": "typo",
+        "query": "computr scince algorthm",
+        "needle": "algorithm",
+        "hit@8": true,
+        "ms": 366.4
+      },
+      {
+        "kind": "typo",
+        "query": "energe cinetique potentielle",
+        "needle": "énergie",
+        "hit@8": true,
+        "ms": 220.5
+      },
+      {
+        "kind": "typo",
+        "query": "moblity intra eu workrs",
+        "needle": "mobility",
+        "hit@8": true,
+        "ms": 249.8
+      },
+      {
+        "kind": "partial_id",
+        "query": "CDISC",
+        "needle": "CDISC",
+        "hit@8": true,
+        "ms": 70.7
+      },
+      {
+        "kind": "partial_id",
+        "query": "ts.xpt",
+        "needle": "ts.xpt",
+        "hit@8": true,
+        "ms": 15.4
+      },
+      {
+        "kind": "partial_id",
+        "query": "ISO 8601",
+        "needle": "8601",
+        "hit@8": true,
+        "ms": 74.4
+      },
+      {
+        "kind": "partial_id",
+        "query": "SENDIG",
+        "needle": "SEND",
+        "hit@8": true,
+        "ms": 162.7
+      },
+      {
+        "kind": "partial_id",
+        "query": "EBITDA",
+        "needle": "EBITDA",
+        "hit@8": true,
+        "ms": 107.2
+      },
+      {
+        "kind": "partial_id",
+        "query": "CET1 ratio",
+        "needle": "CET1",
+        "hit@8": true,
+        "ms": 240.5
+      }
+    ]
+  },
+  "trigram_OFF": {
+    "typo_recall@8": "8/10",
+    "partial_id_recall@8": "6/6",
+    "total_recall@8": "14/16",
+    "p50_ms": 82.3,
+    "mean_ms": 71.9,
+    "rows": [
+      {
+        "kind": "typo",
+        "query": "unemployemnt rate youth europ",
+        "needle": "unemployment",
+        "hit@8": true,
+        "ms": 101.6
+      },
+      {
+        "kind": "typo",
+        "query": "labuor markt wge developmnts",
+        "needle": "labour market",
+        "hit@8": false,
+        "ms": 108.9
+      },
+      {
+        "kind": "typo",
+        "query": "goldmn sachs revenu invesment",
+        "needle": "goldman sachs",
+        "hit@8": true,
+        "ms": 68.6
+      },
+      {
+        "kind": "typo",
+        "query": "antibiotic resistence bakteria",
+        "needle": "resistance",
+        "hit@8": true,
+        "ms": 90.0
+      },
+      {
+        "kind": "typo",
+        "query": "vaccinaton immunzation dose",
+        "needle": "vaccine",
+        "hit@8": false,
+        "ms": 12.0
+      },
+      {
+        "kind": "typo",
+        "query": "germanwngs crisiss social media",
+        "needle": "germanwings",
+        "hit@8": true,
+        "ms": 82.3
+      },
+      {
+        "kind": "typo",
+        "query": "big data trnds analtyics",
+        "needle": "big data",
+        "hit@8": true,
+        "ms": 196.1
+      },
+      {
+        "kind": "typo",
+        "query": "computr scince algorthm",
+        "needle": "algorithm",
+        "hit@8": true,
+        "ms": 115.2
+      },
+      {
+        "kind": "typo",
+        "query": "energe cinetique potentielle",
+        "needle": "énergie",
+        "hit@8": true,
+        "ms": 22.0
+      },
+      {
+        "kind": "typo",
+        "query": "moblity intra eu workrs",
+        "needle": "mobility",
+        "hit@8": true,
+        "ms": 59.5
+      },
+      {
+        "kind": "partial_id",
+        "query": "CDISC",
+        "needle": "CDISC",
+        "hit@8": true,
+        "ms": 13.5
+      },
+      {
+        "kind": "partial_id",
+        "query": "ts.xpt",
+        "needle": "ts.xpt",
+        "hit@8": true,
+        "ms": 18.7
+      },
+      {
+        "kind": "partial_id",
+        "query": "ISO 8601",
+        "needle": "8601",
+        "hit@8": true,
+        "ms": 89.9
+      },
+      {
+        "kind": "partial_id",
+        "query": "SENDIG",
+        "needle": "SEND",
+        "hit@8": true,
+        "ms": 18.1
+      },
+      {
+        "kind": "partial_id",
+        "query": "EBITDA",
+        "needle": "EBITDA",
+        "hit@8": true,
+        "ms": 94.1
+      },
+      {
+        "kind": "partial_id",
+        "query": "CET1 ratio",
+        "needle": "CET1",
+        "hit@8": true,
+        "ms": 59.9
+      }
+    ]
+  }
+}

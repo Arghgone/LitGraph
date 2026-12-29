@@ -1,0 +1,258 @@
+{
+  "m1_report": "eval\\brutal_harness\\b2_m1_local_all_dev_val.json",
+  "main_report": "eval\\brutal_harness\\b1_main_local_all_dev_val.json",
+  "common_queries": 714,
+  "note": "DIAGNOSTIC COMPARISON ONLY \u2014 no winner declared on diagnostic panel.",
+  "splits": {
+    "dev": {
+      "overall_answerable_r8": {
+        "n": 354,
+        "m1": 0.8079,
+        "main": 0.8136,
+        "delta": -0.0056,
+        "ci95": [
+          -0.0226,
+          0.0085
+        ],
+        "wins": 3,
+        "losses": 5,
+        "ties": 346
+      },
+      "overall_doc_recall@8": {
+        "n": 354,
+        "m1": 0.8785,
+        "main": 0.8785,
+        "delta": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "wins": 0,
+        "losses": 0,
+        "ties": 354
+      },
+      "vidore_v3": {
+        "ndcg@10": {
+          "n": 269,
+          "m1": 0.585,
+          "main": 0.6205,
+          "delta": -0.0355,
+          "ci95": [
+            -0.0498,
+            -0.0216
+          ],
+          "wins": 3,
+          "losses": 42,
+          "ties": 224
+        },
+        "page_recall@8": {
+          "n": 269,
+          "m1": 0.8959,
+          "main": 0.9033,
+          "delta": -0.0074,
+          "ci95": [
+            -0.0297,
+            0.0112
+          ],
+          "wins": 3,
+          "losses": 5,
+          "ties": 261
+        },
+        "doc_recall@8": {
+          "n": 269,
+          "m1": 0.9777,
+          "main": 0.9777,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 269
+        }
+      },
+      "mmlongbench_doc_scoped": {
+        "page_recall@8": {
+          "n": 53,
+          "m1": 0.2453,
+          "main": 0.2453,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 53
+        },
+        "page_recall@5": {
+          "n": 53,
+          "m1": 0.2453,
+          "main": 0.2453,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 53
+        }
+      },
+      "openragbench": {
+        "doc_recall@8": {
+          "n": 32,
+          "m1": 1.0,
+          "main": 1.0,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 32
+        },
+        "doc_mrr": {
+          "n": 32,
+          "m1": 1.0,
+          "main": 1.0,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 32
+        }
+      }
+    },
+    "val": {
+      "overall_answerable_r8": {
+        "n": 331,
+        "m1": 0.7764,
+        "main": 0.7795,
+        "delta": -0.003,
+        "ci95": [
+          -0.0181,
+          0.0121
+        ],
+        "wins": 3,
+        "losses": 4,
+        "ties": 324
+      },
+      "overall_doc_recall@8": {
+        "n": 331,
+        "m1": 0.9215,
+        "main": 0.9215,
+        "delta": 0.0,
+        "ci95": [
+          -0.0091,
+          0.0091
+        ],
+        "wins": 1,
+        "losses": 1,
+        "ties": 329
+      },
+      "vidore_v3": {
+        "ndcg@10": {
+          "n": 250,
+          "m1": 0.3949,
+          "main": 0.4102,
+          "delta": -0.0153,
+          "ci95": [
+            -0.0259,
+            -0.0057
+          ],
+          "wins": 6,
+          "losses": 27,
+          "ties": 217
+        },
+        "page_recall@8": {
+          "n": 250,
+          "m1": 0.764,
+          "main": 0.768,
+          "delta": -0.004,
+          "ci95": [
+            -0.024,
+            0.016
+          ],
+          "wins": 3,
+          "losses": 4,
+          "ties": 243
+        },
+        "doc_recall@8": {
+          "n": 250,
+          "m1": 0.932,
+          "main": 0.932,
+          "delta": 0.0,
+          "ci95": [
+            -0.012,
+            0.012
+          ],
+          "wins": 1,
+          "losses": 1,
+          "ties": 248
+        }
+      },
+      "mmlongbench_doc_scoped": {
+        "page_recall@8": {
+          "n": 46,
+          "m1": 0.6739,
+          "main": 0.6739,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 46
+        },
+        "page_recall@5": {
+          "n": 46,
+          "m1": 0.5435,
+          "main": 0.5435,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 46
+        }
+      },
+      "openragbench": {
+        "doc_recall@8": {
+          "n": 35,
+          "m1": 1.0,
+          "main": 1.0,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 35
+        },
+        "doc_mrr": {
+          "n": 35,
+          "m1": 1.0,
+          "main": 1.0,
+          "delta": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ],
+          "wins": 0,
+          "losses": 0,
+          "ties": 35
+        }
+      }
+    }
+  }
+}

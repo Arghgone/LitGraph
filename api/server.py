@@ -1940,11 +1940,23 @@ async def ingest_stream(
             threading.Thread(target=_run_in_process, daemon=True, name=f"ingest-{run_id}").start()
 
             rc = 0
+            unreadable_by_file: dict[str, list[int]] = {}
+            upload_warnings: list[str] = []
             while True:
                 kind, val = await line_queue.get()
                 if kind == "line":
                     yield _sse("log", {"line": _stamp(val)})
                 elif kind == "event":
+                    if isinstance(val, dict) and val.get("type") == "paper_progress":
+                        st = val.get("stats") or {}
+                        pid_ev = str(val.get("paper_id") or "")
+                        upgs = st.get("unreadable_pages") or []
+                        if pid_ev and upgs:
+                            unreadable_by_file[pid_ev] = list(upgs)
+                        for w in st.get("parser_warnings") or []:
+                            w_str = f"{pid_ev}: {w}" if pid_ev else str(w)
+                            if w_str not in upload_warnings:
+                                upload_warnings.append(w_str)
                     yield f"data: {json.dumps(val, ensure_ascii=False, default=str)}\n\n"
                 elif kind == "err":
                     rc = 1
@@ -2005,6 +2017,8 @@ async def ingest_stream(
                     "run_id": run_id,
                     "returncode": rc,
                     "elapsed_s": total_s,
+                    "warnings": upload_warnings,
+                    "unreadable_pages": unreadable_by_file,
                     "corpus": _list_corpus_items(),
                 },
             )

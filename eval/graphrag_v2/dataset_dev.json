@@ -1,0 +1,1679 @@
+[
+  {
+    "id": "fact_d01",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the Sen1Floods11 flood event selection study, what is the cross-event transfer gap in water IoU between the within-event diagonal and off-diagonal cells?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          1,
+          3
+        ],
+        "must_contain_any": [
+          "0.198",
+          "0.655",
+          "0.458"
+        ]
+      }
+    ],
+    "notes": "Exact diagonal (0.655) vs off-diagonal (0.458) gap (-0.198 IoU)."
+  },
+  {
+    "id": "fact_d02",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "According to Table 1 of the environment-aware flood labeling paper, what water IoU and labeled chip count does continental stratification achieve at k in {2, 3}?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          4,
+          13
+        ],
+        "must_contain_any": [
+          "0.487",
+          "116.5"
+        ]
+      }
+    ],
+    "notes": "Table 1 row for continental stratification."
+  },
+  {
+    "id": "fact_d03",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the image-only representation comparison table for Sen1Floods11 event selection, what mean held-out water IoU does environmental (ours) achieve compared to image: encoder?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          15
+        ],
+        "must_contain_any": [
+          "0.5382",
+          "0.5269"
+        ]
+      }
+    ],
+    "notes": "B.7 Table 9 right-hand head-to-head comparison."
+  },
+  {
+    "id": "fact_d04",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "How many ICU stays, unique patients, and hospital admissions are in the final MIMIC-IV v2.2 cohort used by HiSAR?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "72,208",
+          "50,645",
+          "65,847"
+        ]
+      }
+    ],
+    "notes": "HiSAR dataset stats on page 4."
+  },
+  {
+    "id": "fact_d05",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "What one-hour and 24-hour observation-space R2 scores does HiSAR achieve compared with STraTS?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "0.369",
+          "0.290",
+          "0.228",
+          "0.206"
+        ]
+      }
+    ],
+    "notes": "HiSAR Table 1 forecasting results on page 5."
+  },
+  {
+    "id": "fact_d06",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In HiSAR's latent trajectory geometry evaluation, what Cohen's d separation between stable and deteriorating cohorts is reported for Clin-JEPA*, Flat-struct, STraTS, and HiSAR?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "0.220",
+          "0.640",
+          "0.534",
+          "0.819"
+        ]
+      }
+    ],
+    "notes": "Table 2 Cohen's d values reported on page 6."
+  },
+  {
+    "id": "fact_d07",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "How many patients and admissions are in the final cohort used to evaluate CLiPS?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "143,480",
+          "322,103"
+        ]
+      }
+    ],
+    "notes": "CLiPS cohort size on page 5."
+  },
+  {
+    "id": "fact_d08",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In CLiPS Table 4 on demographic compatibility, what judge-flagged visit rate and rule-conflict rate does CLiPS achieve compared to ETHOS?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "1.5%",
+          "8.1%",
+          "5.4%"
+        ]
+      }
+    ],
+    "notes": "CLiPS Table 4 exact numbers on page 6."
+  },
+  {
+    "id": "fact_d09",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the cosmological-model-independent H0 paper, what is the baseline SN + TD7 + GW posterior median for H0 and lambda_int,0?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "74.01",
+          "1.00"
+        ]
+      }
+    ],
+    "notes": "Table 1 baseline row on page 6."
+  },
+  {
+    "id": "fact_d10",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the supernova feedback black hole accretion study, what Bondi-normalized accretion rate is reported for the noSN n0 and noSN n3 runs?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.25353.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "1.41",
+          "2.60"
+        ]
+      }
+    ],
+    "notes": "Table 1 no-SN rows on page 6."
+  },
+  {
+    "id": "fact_d11",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "For the 128-bit telemetry channel with one or two marks, what minimax excess range (in millionths of a bit per report) is proved with five bits of communication?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.26805.pdf",
+        "pages": [
+          1,
+          9
+        ],
+        "must_contain_any": [
+          "7.99388",
+          "9.43075"
+        ]
+      }
+    ],
+    "notes": "Abstract and Proposition 3 exact minimax excess bounds."
+  },
+  {
+    "id": "fact_d12",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the Marathwada grid substation compliance audit, what are the UOR (%) and Peak Temp (C) recorded for SUB-10 in Table A-1?",
+    "required_evidence": [
+      {
+        "paper_id": "synth_regulatory_audit_2026.pdf",
+        "pages": [
+          3
+        ],
+        "must_contain_any": [
+          "SUB-10",
+          "5.47",
+          "88.9"
+        ]
+      }
+    ],
+    "notes": "Table A-1 continued row for SUB-10."
+  },
+  {
+    "id": "fact_d13",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the external auditor dispute memo for MSED-AUD-2026-881, what audited fleet-wide UOR results after restoring the six harmonic trips at SUB-06?",
+    "required_evidence": [
+      {
+        "paper_id": "synth_regulatory_erratum_2026.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "3.64%",
+          "SUB-06"
+        ]
+      }
+    ],
+    "notes": "Dispute memo page 1 overrides Annex C."
+  },
+  {
+    "id": "fact_d14",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the Si-in-Al DFT diffusion paper Table 1, what vacancy formation energy Ef (in eV) is reported for PBE versus PBEsol?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.39074.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "0.651",
+          "0.756"
+        ]
+      }
+    ],
+    "notes": "Table 1 Ef row for PBE and PBEsol."
+  },
+  {
+    "id": "fact_d15",
+    "bucket": "single_paper_fact",
+    "split": "dev",
+    "query": "In the wind-integrated power system adequacy surrogate paper, what forced outage rate range and retired fraction distribution are used for the IEEE RTS-79 conventional fleet?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "0.01",
+          "0.12",
+          "3405MW",
+          "2850MW"
+        ]
+      }
+    ],
+    "notes": "Conventional fleet parameters table on page 5."
+  },
+  {
+    "id": "bridge_d01",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How do the two papers co-authored by Guanglin Zhou and Sebastiano Barbieri differ in how they evaluate EHR models on MIMIC-IV?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          4,
+          5
+        ],
+        "must_contain_any": [
+          "MIMIC-IV v2.2",
+          "72,208"
+        ]
+      },
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          5,
+          6
+        ],
+        "must_contain_any": [
+          "143,480",
+          "322,103",
+          "CLiPS"
+        ]
+      }
+    ],
+    "notes": "Bridge via shared authors (Zhou, Barbieri) and EHR clinical modeling."
+  },
+  {
+    "id": "bridge_d02",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How do clinical safety checks for bleeding or anticoagulant risk appear in both the autoregressive patient simulator and the medical-history ICU foundation model?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "blood thinner",
+          "active bleeding"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          6,
+          32
+        ],
+        "must_contain_any": [
+          "Bleeding tendency",
+          "antithrombotic",
+          "heparins"
+        ]
+      }
+    ],
+    "notes": "Bridge via clinical safety / anticoagulant contraindication."
+  },
+  {
+    "id": "bridge_d03",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "Compare how pre-admission or longitudinal patient state is constructed in hierarchical world modeling versus history-conditioned critical care foundation models.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          1,
+          5
+        ],
+        "must_contain_any": [
+          "124 observation variables",
+          "clinical hierarchy"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          2,
+          13
+        ],
+        "must_contain_any": [
+          "93 four-state",
+          "pre-admission history"
+        ]
+      }
+    ],
+    "notes": "Bridge via structured patient state representation."
+  },
+  {
+    "id": "bridge_d04",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How do the two flood modeling studies complement each other across upstream hazard mapping and downstream building-level financial damage estimation?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "must_contain_any": [
+          "Sen1Floods11",
+          "Sentinel-1"
+        ]
+      },
+      {
+        "paper_id": "2612.36566.pdf",
+        "pages": [
+          1,
+          9
+        ],
+        "must_contain_any": [
+          "NFIP",
+          "inflated Beta",
+          "vulnerability"
+        ]
+      }
+    ],
+    "notes": "Bridge via flood catastrophe domain (event selection vs vulnerability curve)."
+  },
+  {
+    "id": "bridge_d05",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "What role do supernovae play differently in the extragalactic distance-ladder paper compared with the galactic-nucleus gas simulation study?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "must_contain_any": [
+          "Pantheon+",
+          "Type Ia"
+        ]
+      },
+      {
+        "paper_id": "2612.25353.pdf",
+        "pages": [
+          1,
+          3
+        ],
+        "must_contain_any": [
+          "SN feedback",
+          "Bondi"
+        ]
+      }
+    ],
+    "notes": "Bridge via supernova concept + shared astro citation doi:10.3847/1538-4357/ac7c74."
+  },
+  {
+    "id": "bridge_d06",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "Compare the fleet-wide outage ratio claimed in the Marathwada substation Annex C correction notice against the independent panel's dispute memo.",
+    "required_evidence": [
+      {
+        "paper_id": "synth_regulatory_audit_2026.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "3.21%",
+          "4.18%"
+        ]
+      },
+      {
+        "paper_id": "synth_regulatory_erratum_2026.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "3.64%",
+          "harmonic trips"
+        ]
+      }
+    ],
+    "notes": "Bridge via MSED-AUD-2026-881 audit/erratum conflict."
+  },
+  {
+    "id": "bridge_d07",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How do battery energy storage metrics appear in the probabilistic power adequacy surrogate study versus the regional grid substation audit?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          1,
+          8
+        ],
+        "must_contain_any": [
+          "BESS",
+          "LOLH",
+          "50–600MW",
+          "50, 600"
+        ]
+      },
+      {
+        "paper_id": "synth_regulatory_audit_2026.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "must_contain_any": [
+          "battery-buffered",
+          "UOR"
+        ]
+      }
+    ],
+    "notes": "Bridge via battery-buffered power grid reliability."
+  },
+  {
+    "id": "bridge_d08",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "Compare how privacy leakage is quantified in synthetic clinical trajectory generation versus compressed randomized response telemetry.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          7
+        ],
+        "must_contain_any": [
+          "MIA",
+          "AIA",
+          "Privacy Risk"
+        ]
+      },
+      {
+        "paper_id": "2612.26805.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "must_contain_any": [
+          "LDP",
+          "excess information",
+          "I(X;T | Y )"
+        ]
+      }
+    ],
+    "notes": "Bridge via privacy leakage measurement across healthcare & security."
+  },
+  {
+    "id": "bridge_d09",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How does parameter or model misspecification sensitivity affect downstream conclusions in both first-principles precipitate microstructure simulation and retiree annuity demand?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.39074.pdf",
+        "pages": [
+          1,
+          5
+        ],
+        "must_contain_any": [
+          "PBEsol",
+          "exchange",
+          "diffusivity"
+        ]
+      },
+      {
+        "paper_id": "2612.32882.pdf",
+        "pages": [
+          1,
+          11
+        ],
+        "must_contain_any": [
+          "misspecified",
+          "multiplier preferences",
+          "10.4"
+        ]
+      }
+    ],
+    "notes": "Bridge via model/input misspecification propagating to macro outcomes."
+  },
+  {
+    "id": "bridge_d10",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "Contrast how strict timestamp release auditing prevents data leakage or miscounting in both hospital EHR evaluation and substation telemetry logging.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          13,
+          31
+        ],
+        "must_contain_any": [
+          "timestamp release",
+          "strict"
+        ]
+      },
+      {
+        "paper_id": "synth_regulatory_audit_2026.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "timestamp drift",
+          "double-counted"
+        ]
+      }
+    ],
+    "notes": "Bridge via timestamp hygiene affecting reported metrics."
+  },
+  {
+    "id": "bridge_d11",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "Compare the cross-hospital generalization protocol using eICU-CRD and MIMIC-IV with the cross-event generalization failure on Kuro Siwo.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          13,
+          29
+        ],
+        "must_contain_any": [
+          "eICU-CRD",
+          "207 hospitals"
+        ]
+      },
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          17
+        ],
+        "must_contain_any": [
+          "Kuro Siwo",
+          "0.046"
+        ]
+      }
+    ],
+    "notes": "Bridge via zero-shot out-of-distribution domain transfer."
+  },
+  {
+    "id": "bridge_d12",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How is Monte Carlo sampling used differently for cosmological posterior estimation versus chronological power-system adequacy simulation?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          3,
+          5
+        ],
+        "must_contain_any": [
+          "differential-evolution",
+          "autocorrelation",
+          "Monte Carlo"
+        ]
+      },
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          4,
+          7
+        ],
+        "must_contain_any": [
+          "sequential Monte Carlo",
+          "5000-year"
+        ]
+      }
+    ],
+    "notes": "Bridge via Monte Carlo simulation across astrophysics and power grids."
+  },
+  {
+    "id": "bridge_d13",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "Compare the neural/distributional modeling of bounded relative flood damage against gradient-boosted regression for skewed power-system outage hours.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36566.pdf",
+        "pages": [
+          4,
+          5
+        ],
+        "must_contain_any": [
+          "inflated Beta",
+          "mixture"
+        ]
+      },
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          8,
+          9
+        ],
+        "must_contain_any": [
+          "XGBoost",
+          "log10(LOLH"
+        ]
+      }
+    ],
+    "notes": "Bridge via modeling skewed/boundary-mass targets with ML."
+  },
+  {
+    "id": "bridge_d14",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How do both the patient-history foundation model and the EHR world model avoid relying solely on raw clinical free-text serialization?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "must_contain_any": [
+          "serialize",
+          "native EHR structure"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          5,
+          15
+        ],
+        "must_contain_any": [
+          "whole-note encoder",
+          "structured"
+        ]
+      }
+    ],
+    "notes": "Bridge via structured vs whole-text EHR encoders."
+  },
+  {
+    "id": "bridge_d15",
+    "bucket": "cross_paper_bridge",
+    "split": "dev",
+    "query": "How do both the annuity demand paper and the flood event selection paper test whether a simple proxy captures the true decision-relevant factor?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.32882.pdf",
+        "pages": [
+          1,
+          11
+        ],
+        "must_contain_any": [
+          "worst-case",
+          "life table",
+          "pessimistic"
+        ]
+      },
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          1,
+          3
+        ],
+        "must_contain_any": [
+          "geographic spread",
+          "poor proxy"
+        ]
+      }
+    ],
+    "notes": "Bridge via proxy mismatch vs true underlying risk/distance."
+  },
+  {
+    "id": "syn_d01",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "What unplanned power interruption rate was reported in the initial draft versus the post-calibration correction notice of the substation filing?",
+    "required_evidence": [
+      {
+        "paper_id": "synth_regulatory_audit_2026.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "4.18%",
+          "3.21%",
+          "Unscheduled Outage Ratio"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'unplanned power interruption rate' -> Unscheduled Outage Ratio (UOR)."
+  },
+  {
+    "id": "syn_d02",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "What value of the cosmic expansion rate today is inferred when combining Type Ia stellar explosions, gravitational-wave distance beacons, and time-delay lensing?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "74.01",
+          "SN + TD7 + GW"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'cosmic expansion rate today' -> H0; 'distance beacons' -> standard sirens."
+  },
+  {
+    "id": "syn_d03",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "How accurately does the energy-grid machine-learning approximator predict hours of unserved electricity demand with and without rechargeable battery packs?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          1,
+          5
+        ],
+        "must_contain_any": [
+          "loss-of-load hours",
+          "LOLH",
+          "EENS"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'hours of unserved electricity demand' -> LOLH; 'approximator' -> surrogate."
+  },
+  {
+    "id": "syn_d04",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "What fraction of silicon precipitate dissolution and interface density is controlled by the exchange-correlation approximation chosen in ab-initio atomic diffusion calculations?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.39074.pdf",
+        "pages": [
+          1,
+          5
+        ],
+        "must_contain_any": [
+          "DFT",
+          "PBEsol",
+          "exchange"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'ab-initio atomic diffusion' -> DFT first-principles diffusivity."
+  },
+  {
+    "id": "syn_d05",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "How does a retiree's aversion to longevity-table estimation error reduce purchases of guaranteed lifetime payout contracts?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.32882.pdf",
+        "pages": [
+          1,
+          11
+        ],
+        "must_contain_any": [
+          "life annuity",
+          "misspecified",
+          "multiplier preferences"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'guaranteed lifetime payout contracts' -> life annuities."
+  },
+  {
+    "id": "syn_d06",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "When a browser compresses a perturbed bit-vector by transmitting only a lookup address into a shared table, how many uplink bits preserve exact statistical privacy?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.26805.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "three bits",
+          "pure local differential privacy",
+          "LDP"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'lookup address into shared table' -> row index; 'statistical privacy' -> LDP."
+  },
+  {
+    "id": "syn_d07",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "In radar-based inundation mapping from space, how does backscatter statistics selection compare against pretrained image embeddings for choosing disaster scenes to annotate?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          15
+        ],
+        "must_contain_any": [
+          "0.5269",
+          "0.5238",
+          "SAR stats"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'radar-based inundation mapping' -> SAR flood mapping."
+  },
+  {
+    "id": "syn_d08",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "How does a spatial neural mixture model represent the excess probability mass at zero loss and total destruction in federal flood insurance claims?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36566.pdf",
+        "pages": [
+          4,
+          14
+        ],
+        "must_contain_any": [
+          "inflated Beta",
+          "no damage",
+          "total loss"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'zero loss and total destruction' -> Y=0 and Y=1 boundary inflation."
+  },
+  {
+    "id": "syn_d09",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "In critical-care medical chart modeling, how does removing a vasopressor medication alter the simulated mean arterial pressure rollout?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "norepinephrine",
+          "MAP"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'critical-care medical chart modeling' -> ICU EHR world model."
+  },
+  {
+    "id": "syn_d10",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "Why does an autoregressive hospital-stay generator apply a decoding mask to prevent age- or sex-impossible billing codes?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "ICD-10-CM",
+          "decoding mask",
+          "rule-conflict"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'billing codes' -> ICD-10-CM diagnoses."
+  },
+  {
+    "id": "syn_d11",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "How much reduction in false bedside medication alarms is reported in the UCI critical care cohort when patient pre-arrival history is included at 50% sensitivity?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          4,
+          26
+        ],
+        "must_contain_any": [
+          "93.22%",
+          "283",
+          "false"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'pre-arrival history' -> pre-admission medical history; 'sensitivity' -> recall."
+  },
+  {
+    "id": "syn_d12",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "In the galactic-center hydrodynamic runs, how does the radius of stellar-explosion bubbles compare to the gravitational capture radius of the central compact object?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.25353.pdf",
+        "pages": [
+          6,
+          10
+        ],
+        "must_contain_any": [
+          "RSN/B",
+          "RBondi",
+          "Bondi"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'gravitational capture radius' -> Bondi radius."
+  },
+  {
+    "id": "syn_d13",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "What fraction of variance in unseen-disaster water segmentation accuracy is explained by the difficulty of the target region rather than the training subset?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          3
+        ],
+        "must_contain_any": [
+          "78.6",
+          "target difficulty"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'unseen-disaster water segmentation' -> cross-event transfer."
+  },
+  {
+    "id": "syn_d14",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "Which lens mass-profile degeneracy links the expansion rate to gravitational lensing time delays when stellar velocity dispersions are omitted?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          2,
+          6
+        ],
+        "must_contain_any": [
+          "mass-sheet transformation",
+          "MST",
+          "fully degenerate"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'lens mass-profile degeneracy' -> mass-sheet transformation (MST)."
+  },
+  {
+    "id": "syn_d15",
+    "bucket": "synonym_drift",
+    "split": "dev",
+    "query": "How do the electricity adequacy authors measure feature importance attribution and check it against exact capacity-outage probability derivatives?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "SHAP",
+          "COPT",
+          "1–18%",
+          "1-18%"
+        ]
+      }
+    ],
+    "notes": "Synonym: 'capacity-outage probability derivatives' -> exact COPT sensitivities."
+  },
+  {
+    "id": "synth_d01",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Across all three healthcare and ICU papers in the corpus, compare the datasets, cohort sizes, and primary clinical evaluation objectives.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "72,208",
+          "MIMIC-IV"
+        ]
+      },
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "143,480",
+          "322,103"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          25
+        ],
+        "must_contain_any": [
+          "18,886",
+          "182,748",
+          "eICU-CRD"
+        ]
+      }
+    ],
+    "notes": "Synthesis across all 3 clinical EHR papers."
+  },
+  {
+    "id": "synth_d02",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Compare how grid and power-system reliability is assessed across the wind-storage surrogate paper, the substation compliance audit, and the external auditor dispute memo.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          1,
+          5
+        ],
+        "must_contain_any": [
+          "LOLH",
+          "LOLE",
+          "RTS-79"
+        ]
+      },
+      {
+        "paper_id": "synth_regulatory_audit_2026.pdf",
+        "pages": [
+          1,
+          4
+        ],
+        "must_contain_any": [
+          "3.21%",
+          "UOR"
+        ]
+      },
+      {
+        "paper_id": "synth_regulatory_erratum_2026.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "3.64%",
+          "3.50%"
+        ]
+      }
+    ],
+    "notes": "Synthesis across all 3 energy/grid documents."
+  },
+  {
+    "id": "synth_d03",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Synthesize how neural or tree-based models handle uncertainty and distributional outputs across the flood catastrophe vulnerability study, the power adequacy surrogate, and the ICU foundation model.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.36566.pdf",
+        "pages": [
+          4,
+          5
+        ],
+        "must_contain_any": [
+          "inflated Beta",
+          "mixture"
+        ]
+      },
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          8,
+          9
+        ],
+        "must_contain_any": [
+          "XGBoost",
+          "multiplicative error"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          22,
+          26
+        ],
+        "must_contain_any": [
+          "ECE",
+          "calibration",
+          "93.22%"
+        ]
+      }
+    ],
+    "notes": "Synthesis across 3 ML uncertainty/calibration papers."
+  },
+  {
+    "id": "synth_d04",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Across the corpus, which studies explicitly test out-of-distribution or cross-domain generalization, and what key quantitative failures or gains do they report?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          17
+        ],
+        "must_contain_any": [
+          "Kuro Siwo",
+          "0.046"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          29
+        ],
+        "must_contain_any": [
+          "MIMIC-IV",
+          "eICU-CRD",
+          "zero-shot"
+        ]
+      },
+      {
+        "paper_id": "2612.36325.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "RBTS",
+          "RTS-GMLC"
+        ]
+      }
+    ],
+    "notes": "Synthesis of OOD / cross-system transfer across 3 domains."
+  },
+  {
+    "id": "synth_d05",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Compare how physical first-principles or simulation models are used across the cosmology H0 paper, the supernova-feedback accretion paper, and the Si-in-Al DFT diffusion paper.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          2
+        ],
+        "must_contain_any": [
+          "FLRW",
+          "distance sum rule"
+        ]
+      },
+      {
+        "paper_id": "2612.25353.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "Athena++",
+          "ideal-gas"
+        ]
+      },
+      {
+        "paper_id": "2612.39074.pdf",
+        "pages": [
+          1,
+          4
+        ],
+        "must_contain_any": [
+          "phase-field",
+          "DFT"
+        ]
+      }
+    ],
+    "notes": "Synthesis across 3 physics/simulation papers."
+  },
+  {
+    "id": "synth_d06",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Which papers in the corpus evaluate privacy, leakage prevention, or audit integrity, and what specific mechanisms do they use?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.26805.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "local differential privacy",
+          "LDP"
+        ]
+      },
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          5,
+          7
+        ],
+        "must_contain_any": [
+          "MIA",
+          "prevent leakage"
+        ]
+      },
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "prevent patientlevel leakage",
+          "leakage"
+        ]
+      }
+    ],
+    "notes": "Synthesis across privacy & leakage-control papers."
+  },
+  {
+    "id": "synth_d07",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Compare the baseline comparison strategies across the Sen1Floods11 event-selection paper, the HiSAR world model, and the CLiPS patient simulator.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "Continental stratification",
+          "Largest events"
+        ]
+      },
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "Clin-JEPA*",
+          "STraTS"
+        ]
+      },
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "ETHOS",
+          "Coogee"
+        ]
+      }
+    ],
+    "notes": "Synthesis of experimental baselines across 3 ML papers."
+  },
+  {
+    "id": "synth_d08",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "How do studies in the corpus measure decision-relevant efficiency or cost savings — across annotation chips, training compute, and communication bits?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          4,
+          13
+        ],
+        "must_contain_any": [
+          "chips saved",
+          "37%",
+          "45%"
+        ]
+      },
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "Table 4",
+          "Efficiency analysis"
+        ]
+      },
+      {
+        "paper_id": "2612.26805.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "three bits",
+          "one bit",
+          "TABLE I"
+        ]
+      }
+    ],
+    "notes": "Synthesis of efficiency metrics across 3 distinct fields."
+  },
+  {
+    "id": "synth_d09",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Compare the role of calibration, error bars, or statistical significance testing across the cosmology H0 measurement, the flood event-selection study, and the ICU alert precision analysis.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "credible intervals",
+          "74.01"
+        ]
+      },
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          3,
+          13
+        ],
+        "must_contain_any": [
+          "sign-flip permutation",
+          "0.032"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          26
+        ],
+        "must_contain_any": [
+          "bootstrap",
+          "93.22%"
+        ]
+      }
+    ],
+    "notes": "Synthesis of statistical uncertainty quantification across 3 papers."
+  },
+  {
+    "id": "synth_d10",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Contrast how real-world observational or administrative datasets are combined or curated across flood mapping, flood insurance claims, and clinical EHR modeling.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          2
+        ],
+        "must_contain_any": [
+          "446 chips",
+          "Sen1Floods11"
+        ]
+      },
+      {
+        "paper_id": "2612.36566.pdf",
+        "pages": [
+          9,
+          10
+        ],
+        "must_contain_any": [
+          "NFIP",
+          "claims dataset"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          3,
+          13
+        ],
+        "must_contain_any": [
+          "HL7",
+          "UCI Health Critical Care"
+        ]
+      }
+    ],
+    "notes": "Synthesis of real-world dataset curation across 3 papers."
+  },
+  {
+    "id": "synth_d11",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "How do ablation or mechanism-control experiments isolate what drives performance in HiSAR, CLiPS, and the ICU history foundation model?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.09456.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "Flat-struct",
+          "STraTS"
+        ]
+      },
+      {
+        "paper_id": "2612.09457.pdf",
+        "pages": [
+          7
+        ],
+        "must_contain_any": [
+          "Ablation study",
+          "w/o demographic mask"
+        ]
+      },
+      {
+        "paper_id": "2612.32494.pdf",
+        "pages": [
+          5,
+          25
+        ],
+        "must_contain_any": [
+          "Donor history",
+          "mismatched"
+        ]
+      }
+    ],
+    "notes": "Synthesis of causal/mechanism ablations across 3 clinical papers."
+  },
+  {
+    "id": "synth_d12",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Compare how environmental, economic, and physical hazards are modeled across the two flood studies and the retiree longevity/annuity paper.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          3
+        ],
+        "must_contain_any": [
+          "Rainfall",
+          "Climate"
+        ]
+      },
+      {
+        "paper_id": "2612.36566.pdf",
+        "pages": [
+          1,
+          10
+        ],
+        "must_contain_any": [
+          "catastrophe",
+          "flood zones"
+        ]
+      },
+      {
+        "paper_id": "2612.32882.pdf",
+        "pages": [
+          1,
+          12
+        ],
+        "must_contain_any": [
+          "Gompertz",
+          "life table"
+        ]
+      }
+    ],
+    "notes": "Synthesis of risk/hazard modeling across 3 papers."
+  },
+  {
+    "id": "synth_d13",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Summarize the key quantitative conflicts or discrepancies uncovered in the regulatory audit pack, the annuity puzzle paper, and the Si-in-Al diffusion study.",
+    "required_evidence": [
+      {
+        "paper_id": "synth_regulatory_erratum_2026.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "3.64%",
+          "3.21%"
+        ]
+      },
+      {
+        "paper_id": "2612.32882.pdf",
+        "pages": [
+          11
+        ],
+        "must_contain_any": [
+          "10.4",
+          "pessimistic"
+        ]
+      },
+      {
+        "paper_id": "2612.39074.pdf",
+        "pages": [
+          5
+        ],
+        "must_contain_any": [
+          "4.9",
+          "52"
+        ]
+      }
+    ],
+    "notes": "Synthesis of quantitative discrepancies across 3 papers."
+  },
+  {
+    "id": "synth_d14",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Compare how benchmark tables structure comparisons across the flood event-selection study, the compressed randomized response paper, and the cosmology H0 letter.",
+    "required_evidence": [
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          4
+        ],
+        "must_contain_any": [
+          "Table 1",
+          "0.487"
+        ]
+      },
+      {
+        "paper_id": "2612.26805.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "TABLE I",
+          "log2 log2 n"
+        ]
+      },
+      {
+        "paper_id": "2612.15168.pdf",
+        "pages": [
+          6
+        ],
+        "must_contain_any": [
+          "Table 1",
+          "74.01"
+        ]
+      }
+    ],
+    "notes": "Synthesis of primary summary tables across 3 papers."
+  },
+  {
+    "id": "synth_d15",
+    "bucket": "corpus_synthesis",
+    "split": "dev",
+    "query": "Which three papers report explicit limitations regarding simplifying assumptions (such as 2D geometry, restricted mark weights, or non-deterministic kernels)?",
+    "required_evidence": [
+      {
+        "paper_id": "2612.39074.pdf",
+        "pages": [
+          1
+        ],
+        "must_contain_any": [
+          "two-dimensional",
+          "assumed attempt frequency"
+        ]
+      },
+      {
+        "paper_id": "2612.26805.pdf",
+        "pages": [
+          3
+        ],
+        "must_contain_any": [
+          "more than two bits",
+          "falls out"
+        ]
+      },
+      {
+        "paper_id": "2612.00052.pdf",
+        "pages": [
+          10
+        ],
+        "must_contain_any": [
+          "non-deterministic cuDNN"
+        ]
+      }
+    ],
+    "notes": "Synthesis of stated methodological limitations across 3 papers."
+  }
+]

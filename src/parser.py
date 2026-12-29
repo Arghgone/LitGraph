@@ -40,6 +40,216 @@ def _ast_worker_init() -> None:
     disable_ecoqos_and_set_normal_priority()
 
 
+_EASYOCR_LOCK = threading.RLock()
+_EASYOCR_READER: dict[bool, object] = {}
+
+
+def _is_llama_online_safe() -> bool:
+    try:
+        from src.server_manager import is_server_online
+
+        return bool(is_server_online())
+    except Exception:
+        return False
+
+
+def _get_easyocr_reader():
+    """Return cached singleton EasyOCR reader (GPU when free & available, else CPU)."""
+    use_gpu = False
+    if not _is_llama_online_safe():
+        try:
+            import torch
+
+            use_gpu = bool(torch.cuda.is_available())
+        except Exception:
+            use_gpu = False
+    with _EASYOCR_LOCK:
+        if use_gpu in _EASYOCR_READER:
+            return _EASYOCR_READER[use_gpu]
+        import easyocr
+
+        try:
+            reader = easyocr.Reader(["en"], gpu=use_gpu, verbose=False)
+        except Exception:
+            use_gpu = False
+            if False in _EASYOCR_READER:
+                return _EASYOCR_READER[False]
+            reader = easyocr.Reader(["en"], gpu=False, verbose=False)
+        _EASYOCR_READER[use_gpu] = reader
+        return reader
+
+
+def classify_page_for_local_ocr(
+    page: pymupdf.Page,
+    *,
+    existing_chars: int = 0,
+    min_chars: int = 20,
+) -> bool:
+    """Return True iff a page has <min_chars native/extracted text AND is non-blank media/vector content."""
+    native_text = page.get_text("text") or ""
+    native_chars = len(re.sub(r"\s+", "", native_text))
+    if max(native_chars, int(existing_chars or 0)) >= min_chars:
+        return False
+    has_media = len(page.get_images(full=False)) > 0 or len(page.get_cdrawings()) > 0
+    if not has_media:
+        return False
+    try:
+        pix = page.get_pixmap(dpi=36, alpha=False)
+        if getattr(pix, "is_unicolor", False):
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def _apply_selective_local_ocr(
+    ast_data: dict,
+    pdf_file: Path,
+    *,
+    min_chars: int = 20,
+    render_dpi: int = 150,
+    ocr_fn: Callable[[pymupdf.Page, int], list[tuple[list[list[float]], str, float]]] | None = None,
+) -> dict:
+    """Run selective EasyOCR ONLY on flagged non-blank <20-char pages in local mode.
+
+    Born-digital pages (>=20 non-whitespace chars) are never rendered or OCR'd (0 ms overhead).
+    Tracks any non-blank pages that still yield <20 chars as ``unreadable_pages`` and appends
+    a non-fatal warning to ``ast_data["parser_warnings"]``.
+    """
+    import numpy as np
+
+    chunks = ast_data.setdefault("text_chunks", [])
+    tables = ast_data.get("tables") or []
+    warnings = ast_data.setdefault("parser_warnings", [])
+
+    # Measure non-whitespace chars already extracted per 1-indexed page
+    page_chars: dict[int, int] = {}
+    for ch in chunks:
+        pno = int(ch.get("page_no") or 1)
+        page_chars[pno] = page_chars.get(pno, 0) + len(re.sub(r"\s+", "", str(ch.get("text") or "")))
+    for tb in tables:
+        pno = int(tb.get("page_no") or 1)
+        page_chars[pno] = page_chars.get(pno, 0) + len(re.sub(r"\s+", "", str(tb.get("markdown") or "")))
+
+    flagged_pages: list[int] = []
+    ocr_pages: list[int] = []
+    unreadable_pages: list[int] = []
+    ocr_chunks_added = 0
+    t_ocr0 = time.perf_counter()
+
+    doc = pymupdf.open(str(pdf_file))
+    try:
+        for idx0 in range(len(doc)):
+            pno = idx0 + 1
+            page = doc[idx0]
+            if not classify_page_for_local_ocr(page, existing_chars=page_chars.get(pno, 0), min_chars=min_chars):
+                continue
+            flagged_pages.append(pno)
+            try:
+                if ocr_fn is not None:
+                    detections = ocr_fn(page, render_dpi)
+                else:
+                    pix = page.get_pixmap(dpi=render_dpi, alpha=False)
+                    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+                    if pix.n == 4:
+                        img = img[:, :, :3]
+                    reader = _get_easyocr_reader()
+                    detections = reader.readtext(img, detail=1, paragraph=False)
+            except Exception as exc:
+                unreadable_pages.append(pno)
+                warnings.append(f"Page {pno}: local OCR failed ({type(exc).__name__}: {exc})"[:240])
+                continue
+
+            scale = 72.0 / float(render_dpi)
+            # Sort top-to-bottom then left-to-right
+            parsed_lines: list[tuple[float, float, float, float, str]] = []
+            for det in detections or []:
+                if len(det) < 2:
+                    continue
+                quad, txt = det[0], str(det[1] or "").strip()
+                if not txt:
+                    continue
+                conf = float(det[2]) if len(det) >= 3 and det[2] is not None else 1.0
+                if conf < 0.15:
+                    continue
+                try:
+                    xs = [float(pt[0]) * scale for pt in quad]
+                    ys = [float(pt[1]) * scale for pt in quad]
+                    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+                except Exception:
+                    x0, y0, x1, y1 = 0.0, 0.0, 0.0, 0.0
+                parsed_lines.append((y0, x0, x1, y1, txt))
+
+            parsed_lines.sort(key=lambda t: (round(t[0] / 10.0), t[1]))
+            joined_text = "\n".join(t[4] for t in parsed_lines).strip()
+            non_ws_len = len(re.sub(r"\s+", "", joined_text))
+            if non_ws_len < min_chars:
+                unreadable_pages.append(pno)
+                continue
+
+            # Split into normal-sized chunks (~TARGET_CHUNK_CHARS) preserving exact PDF-pt bounding boxes
+            buf_lines: list[tuple[float, float, float, float, str]] = []
+            buf_len = 0
+
+            def _flush_ocr_buf() -> None:
+                nonlocal ocr_chunks_added, buf_lines, buf_len
+                if not buf_lines:
+                    return
+                txt_blk = "\n".join(t[4] for t in buf_lines).strip()
+                if not txt_blk:
+                    buf_lines = []
+                    buf_len = 0
+                    return
+                ux0 = round(min(t[1] for t in buf_lines), 2)
+                uy0 = round(min(t[0] for t in buf_lines), 2)
+                ux1 = round(max(t[2] for t in buf_lines), 2)
+                uy1 = round(max(t[3] for t in buf_lines), 2)
+                bbox = [ux0, uy0, ux1, uy1] if ux1 > ux0 and uy1 > uy0 else None
+                chunks.append({
+                    "text": txt_blk,
+                    "page_no": pno,
+                    "section": f"Page {pno} (OCR)",
+                    "bbox": bbox,
+                    "bboxes": [bbox] if bbox else [],
+                    "ocr": True,
+                })
+                ocr_chunks_added += 1
+                buf_lines = []
+                buf_len = 0
+
+            for item in parsed_lines:
+                buf_lines.append(item)
+                buf_len += len(item[4]) + 1
+                if buf_len >= TARGET_CHUNK_CHARS:
+                    _flush_ocr_buf()
+            _flush_ocr_buf()
+            ocr_pages.append(pno)
+    finally:
+        doc.close()
+
+    ocr_elapsed_s = round(time.perf_counter() - t_ocr0, 3) if flagged_pages else 0.0
+    ast_data["ocr_flagged_pages"] = flagged_pages
+    ast_data["ocr_pages"] = ocr_pages
+    ast_data["ocr_chunks_added"] = ocr_chunks_added
+    ast_data["ocr_elapsed_s"] = ocr_elapsed_s
+    ast_data["unreadable_pages"] = sorted(unreadable_pages)
+    if unreadable_pages:
+        sample = sorted(unreadable_pages)[:20]
+        suffix = f" (+{len(unreadable_pages) - 20} more)" if len(unreadable_pages) > 20 else ""
+        warnings.append(
+            f"{len(unreadable_pages)} non-blank page(s) yielded <{min_chars} readable characters even after local OCR: "
+            f"{sample}{suffix}"
+        )
+    return {
+        "flagged_pages": flagged_pages,
+        "ocr_pages": ocr_pages,
+        "ocr_chunks_added": ocr_chunks_added,
+        "ocr_elapsed_s": ocr_elapsed_s,
+        "unreadable_pages": sorted(unreadable_pages),
+        "warnings": list(warnings),
+    }
+
+
 def _build_single_ast_worker(
     odl_json_str: str,
     pdf_file_str: str,
@@ -56,6 +266,16 @@ def _build_single_ast_worker(
     raw_size_kb = round(odl_json.stat().st_size / 1024, 1)
     odl_doc = json.loads(odl_json.read_text(encoding="utf-8"))
     ast_data = _build_ast(odl_doc, pdf_file, heights, parser_mode=actual_mode)
+    ocr_meta = {
+        "flagged_pages": [],
+        "ocr_pages": [],
+        "ocr_chunks_added": 0,
+        "ocr_elapsed_s": 0.0,
+        "unreadable_pages": [],
+        "warnings": list(ast_data.get("parser_warnings") or []),
+    }
+    if actual_mode == "local" and os.getenv("LITGRAPH_LOCAL_AUTO_OCR", "1").strip().lower() not in {"0", "false", "no", "off"}:
+        ocr_meta = _apply_selective_local_ocr(ast_data, pdf_file)
     ast_data["source_sha256"] = source_sha256
     ast_data["parse_mode"] = actual_mode
     out_file.write_text(json.dumps(ast_data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -82,6 +302,12 @@ def _build_single_ast_worker(
         "formulas": int(ast_data.get("formulas_count", 0)),
         "noise_dropped": ast_data.get("noise_blocks_dropped", 0),
         "sample_bbox": next((c["bbox"] for c in chunks if c.get("bbox")), None),
+        "ocr_pages": ocr_meta["ocr_pages"],
+        "ocr_flagged_pages": ocr_meta["flagged_pages"],
+        "ocr_chunks_added": ocr_meta["ocr_chunks_added"],
+        "ocr_elapsed_s": ocr_meta["ocr_elapsed_s"],
+        "unreadable_pages": ocr_meta["unreadable_pages"],
+        "parser_warnings": ocr_meta["warnings"],
         "elapsed_ms": round((time.perf_counter() - t_ast) * 1000, 1),
     }
 
@@ -2853,6 +3079,9 @@ def parse_pdfs(
                         "tables": int(res.get("tables", 0)),
                         "figures": int(res.get("figures", 0)),
                         "formulas": int(res.get("formulas", 0)),
+                        "ocr_pages": len(res.get("ocr_pages") or []),
+                        "unreadable_pages": list(res.get("unreadable_pages") or []),
+                        "parser_warnings": list(res.get("parser_warnings") or []),
                     },
                 },
             )

@@ -342,8 +342,11 @@ def _build_llama_cmd() -> list[str] | None:
         if "--cache-type-k" in help_text or "-ctk" in help_text:
             cmd.extend(["-ctk", "q8_0", "-ctv", "q8_0"])
 
-    if s.disable_thinking and "--reasoning-budget" in help_text:
-        cmd.extend(["--reasoning-budget", "0"])
+    if s.disable_thinking:
+        if "--reasoning [on|off|auto]" in help_text or "--reasoning " in help_text:
+            cmd.extend(["--reasoning", "off"])
+        if "--reasoning-budget" in help_text:
+            cmd.extend(["--reasoning-budget", "0"])
 
     if "--cache-reuse" in help_text:
         cmd.extend(["--cache-reuse", "256"])
@@ -437,7 +440,7 @@ def _discover_gguf(models_dir: Path | None = None, profile: str | None = None) -
     prof = profile or s.profile
     if not mdir.exists():
         return None
-    pinned_name = os.getenv("LITGRAPH_LLM_MODEL_FILE", s.llm_model_filename or "Qwen2.5-7B-Instruct-Q4_K_M.gguf").strip()
+    pinned_name = os.getenv("LITGRAPH_LLM_MODEL_FILE", s.llm_model_filename or "Qwen3.5-4B-Q4_K_M.gguf").strip()
     if pinned_name:
         pinned_path = mdir / pinned_name
         if pinned_path.exists():
@@ -446,7 +449,9 @@ def _discover_gguf(models_dir: Path | None = None, profile: str | None = None) -
     if not ggufs:
         return None
     if prof == "gpu":
-        qwen_matches = [p for p in ggufs if "qwen2.5-7b" in p.name.lower()]
+        qwen_matches = [p for p in ggufs if "qwen3.5-4b" in p.name.lower()]
+        if not qwen_matches:
+            qwen_matches = [p for p in ggufs if "qwen2.5-7b" in p.name.lower()]
         if qwen_matches:
             return qwen_matches[0]
         vram_safe = [p for p in ggufs if p.stat().st_size <= int(5.5 * (1024 ** 3))]
