@@ -257,7 +257,8 @@ def get_settings() -> Settings:
 
     FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     embed_model = (
-        os.getenv("EMBED_MODEL", "").strip()
+        os.getenv("LITGRAPH_EMBED_MODEL", "").strip()
+        or os.getenv("EMBED_MODEL", "").strip()
         or os.getenv("EMBEDDING_MODEL", "").strip()
         or str(preset["embed_model"])
     )

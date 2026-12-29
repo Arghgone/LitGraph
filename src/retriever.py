@@ -666,7 +666,7 @@ class LitGraphRetriever:
         unique_clauses = sorted(set(paper_clauses.values()))
         clause_embs: dict[str, list[float]] = {}
         if unique_clauses:
-            vecs = embed_texts(self.embedder, unique_clauses)
+            vecs = embed_texts(self.embedder, unique_clauses, is_query=True)
             for cl, v in zip(unique_clauses, vecs):
                 clause_embs[cl] = v
 
@@ -813,7 +813,7 @@ class LitGraphRetriever:
         clauses = [sq for sq in sub_queries[1:] if sq and sq.lower() != full_query.lower()]
         clause_pools: list[list[dict]] = []
         if clauses:
-            c_embs = embed_texts(self.embedder, clauses)
+            c_embs = embed_texts(self.embedder, clauses, is_query=True)
             for ci, (sq, sq_emb) in enumerate(zip(clauses, c_embs), start=1):
                 try:
                     c_hits = self.backend.retrieve_local(sq, sq_emb, top_k=14, lexical_query=sq, hydrate=False)
@@ -1091,7 +1091,7 @@ class LitGraphRetriever:
         clean_subs = [_strip_paper_names(sq, mentioned) if mentioned else sq for sq in sub_queries_raw]
         t_recall_start = time.perf_counter()
         t_emb0 = time.perf_counter()
-        sub_embs = embed_texts(self.embedder, clean_subs)
+        sub_embs = embed_texts(self.embedder, clean_subs, is_query=True)
         embed_ms = round((time.perf_counter() - t_emb0) * 1000, 1)
         q_emb = sub_embs[0]
         raw_candidates: list[dict] = []

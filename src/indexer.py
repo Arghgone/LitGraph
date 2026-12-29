@@ -11,15 +11,154 @@ from pathlib import Path
 
 from fastembed import TextEmbedding
 
-from src.config import FASTEMBED_CACHE_DIR, get_settings
+from src.config import FASTEMBED_CACHE_DIR, MODELS_DIR, get_settings
 from src.graph import GraphBackend, connect_backend, embed_texts
 from src.paths import ensure_dirs
 from src.telemetry import log_event, timed_span
 from src.workspaces import get_workspace_paths
 
+ULTRABERT_QUERY_PROMPT = "Instruct: Given a question, retrieve passages that answer the question\nQuery: "
+ULTRABERT_MODEL_ID = "dmis-lab/UltraBERT-Embed-150M"
+
 _PAREN_ABBREV_RE = re.compile(r"\(([A-Z][A-Za-z0-9\-]{1,10})\)")
 _EMBEDDER_LOCK = threading.RLock()
-_EMBEDDER_CACHE: dict[tuple[str, str, int | None], tuple[TextEmbedding, bool]] = {}
+_EMBEDDER_CACHE: dict[tuple[str, str, int | None], tuple[object, bool]] = {}
+
+
+def _resolve_embed_model_name(model_name: str | None = None) -> str:
+    if model_name and model_name.strip():
+        return model_name.strip()
+    env_override = os.getenv("LITGRAPH_EMBED_MODEL", "").strip()
+    if env_override:
+        return env_override
+    return get_settings().embed_model
+
+
+def _resolve_local_ultrabert_dir(model_name: str) -> Path | None:
+    norm = (model_name or "").strip()
+    if not norm:
+        return None
+    low = norm.lower().replace("\\", "/")
+    if low in {
+        "ultrabert-150m",
+        "ultrabert-embed-150m",
+        "dmis-lab/ultrabert-embed-150m",
+        "pastel-labs/ultrabert-embed-150m-onnx",
+        "ultrabert_embed_150m_onnx",
+    }:
+        cand = MODELS_DIR / "ultrabert_embed_150m_onnx"
+        if (cand / "onnx").is_dir() and (cand / "tokenizer.json").is_file():
+            return cand
+        return None
+    p = Path(norm)
+    if p.is_dir() and (p / "onnx").is_dir() and (p / "tokenizer.json").is_file():
+        return p
+    return None
+
+
+class UltraBertOnnxEmbedder:
+    """ONNX Runtime wrapper for UltraBERT-Embed-150M (CLS pooling, L2 norm, asymmetric query prompt)."""
+
+    def __init__(
+        self,
+        model_dir: Path,
+        *,
+        use_cuda: bool = True,
+        doc_max_length: int = 1024,
+        query_max_length: int = 512,
+        gpu_mem_limit: int | None = None,
+    ) -> None:
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        if hasattr(ort, "preload_dlls"):
+            try:
+                ort.preload_dlls(directory="")
+            except Exception:
+                pass
+
+        onnx_path = model_dir / "onnx" / "model_fp16.onnx"
+        if not onnx_path.is_file():
+            onnx_path = model_dir / "onnx" / "model.onnx"
+        if not onnx_path.is_file():
+            raise FileNotFoundError(f"No ONNX model found under {model_dir / 'onnx'}")
+
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        providers: list[object]
+        if use_cuda and "CUDAExecutionProvider" in (ort.get_available_providers() or []):
+            cuda_opts: dict[str, object] = {"arena_extend_strategy": "kSameAsRequested"}
+            if gpu_mem_limit:
+                cuda_opts["gpu_mem_limit"] = int(gpu_mem_limit)
+            providers = [("CUDAExecutionProvider", cuda_opts), "CPUExecutionProvider"]
+        else:
+            providers = ["CPUExecutionProvider"]
+
+        self._sess = ort.InferenceSession(str(onnx_path), sess_options=so, providers=providers)
+        self._input_names = {i.name for i in self._sess.get_inputs()}
+        self._tok = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
+        pad_id = self._tok.token_to_id("[PAD]")
+        self._pad_id = 0 if pad_id is None else int(pad_id)
+        self.doc_max_length = int(doc_max_length)
+        self.query_max_length = int(query_max_length)
+        self.dim = 768
+        self.model_name = ULTRABERT_MODEL_ID
+        self.use_cuda = "CUDAExecutionProvider" in self._sess.get_providers()
+
+    @staticmethod
+    def adaptive_batch_size(max_len: int) -> int:
+        if max_len <= 256:
+            return 32
+        if max_len <= 512:
+            return 16
+        if max_len <= 1024:
+            return 8
+        return 4
+
+    def _encode_batch(self, texts: list[str], *, max_length: int, is_query: bool, batch_size: int | None = None):
+        import numpy as np
+
+        if not texts:
+            return np.empty((0, self.dim), dtype=np.float32)
+        prefixed = [f"{ULTRABERT_QUERY_PROMPT}{t}" for t in texts] if is_query else list(texts)
+        self._tok.enable_truncation(max_length=max_length)
+        self._tok.no_padding()
+        encs = self._tok.encode_batch(prefixed)
+        order = sorted(range(len(encs)), key=lambda i: len(encs[i].ids))
+        out = np.zeros((len(encs), self.dim), dtype=np.float32)
+        pos = 0
+        while pos < len(order):
+            if batch_size is not None and batch_size > 0:
+                cap = int(batch_size)
+            else:
+                cap = self.adaptive_batch_size(len(encs[order[pos]].ids))
+                probe_end = min(len(order), pos + cap)
+                cap = min(cap, self.adaptive_batch_size(len(encs[order[probe_end - 1]].ids)))
+            idxs = order[pos : pos + max(1, cap)]
+            sub = [encs[i] for i in idxs]
+            mlen = max(len(e.ids) for e in sub)
+            ids = np.full((len(sub), mlen), self._pad_id, dtype=np.int64)
+            mask = np.zeros((len(sub), mlen), dtype=np.int64)
+            for j, e in enumerate(sub):
+                length = len(e.ids)
+                ids[j, :length] = e.ids
+                mask[j, :length] = e.attention_mask
+            feeds = {k: v for k, v in {"input_ids": ids, "attention_mask": mask}.items() if k in self._input_names}
+            arr = self._sess.run(None, feeds)[0]
+            pooled = arr[:, 0, :].astype(np.float32) if arr.ndim == 3 else np.asarray(arr, dtype=np.float32)
+            norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+            norms[norms == 0.0] = 1.0
+            pooled = pooled / norms
+            for j, orig_i in enumerate(idxs):
+                out[orig_i] = pooled[j]
+            pos += len(idxs)
+        return out
+
+    def embed(self, texts: list[str], batch_size: int | None = None):
+        return self._encode_batch(texts, max_length=self.doc_max_length, is_query=False, batch_size=batch_size)
+
+    def embed_queries(self, texts: list[str], batch_size: int | None = None):
+        return self._encode_batch(texts, max_length=self.query_max_length, is_query=True, batch_size=batch_size)
 
 
 def _cuda_provider_available() -> bool:
@@ -40,10 +179,10 @@ def get_embedder(
     gpu_mem_limit: int | None = None,
     *,
     model_name: str | None = None,
-) -> TextEmbedding:
-    """Thread-safe cached TextEmbedding accessor keyed by (model, resolved_provider, gpu_mem_limit)."""
+):
+    """Thread-safe cached embedder accessor keyed by (model, resolved_provider, gpu_mem_limit)."""
     settings = get_settings()
-    resolved_model = model_name or settings.embed_model
+    resolved_model = _resolve_embed_model_name(model_name)
     mode = (provider_mode or "auto").strip().lower()
     if mode == "auto":
         use_cuda_req = settings.llm_n_gpu_layers > 0 and _cuda_provider_available()
@@ -62,6 +201,38 @@ def get_embedder(
         cached = _EMBEDDER_CACHE.get(cache_key)
         if cached is not None:
             return cached[0]
+
+        ub_dir = _resolve_local_ultrabert_dir(resolved_model)
+        if ub_dir is not None:
+            doc_ml = int(os.getenv("LITGRAPH_EMBED_DOC_MAX_LENGTH", "1024") or 1024)
+            q_ml = int(os.getenv("LITGRAPH_EMBED_QUERY_MAX_LENGTH", "512") or 512)
+            try:
+                with timed_span(
+                    "embed.model_load",
+                    model=resolved_model,
+                    backend="ultrabert_onnx",
+                    cuda=resolved_provider == "cuda",
+                ) as meta:
+                    ub = UltraBertOnnxEmbedder(
+                        ub_dir,
+                        use_cuda=(resolved_provider == "cuda"),
+                        doc_max_length=doc_ml,
+                        query_max_length=q_ml,
+                        gpu_mem_limit=norm_limit,
+                    )
+                    meta["active_cuda"] = ub.use_cuda
+                setattr(ub, "_litgraph_use_cuda", ub.use_cuda)
+                setattr(ub, "_litgraph_provider_key", cache_key)
+                _EMBEDDER_CACHE[cache_key] = (ub, ub.use_cuda)
+                return ub
+            except Exception as exc:
+                log_event(
+                    "embed.ultrabert_init_fallback",
+                    "warn",
+                    model=resolved_model,
+                    error=f"{type(exc).__name__}: {exc}"[:240],
+                )
+                resolved_model = "BAAI/bge-small-en-v1.5"
 
         FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         threads = min(8, max(2, (os.cpu_count() or 4) // 2))

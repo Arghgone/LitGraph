@@ -21,9 +21,17 @@ from src.corpus_db import (
 from src.telemetry import log_event, timed_span
 
 
-def _embedder(model_name: str | None = None) -> TextEmbedding:
-    """Load query-time TextEmbedding strictly on CPU using persistent FastEmbed cache."""
-    resolved = model_name or get_settings().embed_model
+def _embedder(model_name: str | None = None):
+    """Load query-time embedder (UltraBERT ONNX GPU when LITGRAPH_EMBED_MODEL selects it, else CPU FastEmbed)."""
+    resolved = (
+        (model_name or "").strip()
+        or os.getenv("LITGRAPH_EMBED_MODEL", "").strip()
+        or get_settings().embed_model
+    )
+    if "ultrabert" in resolved.lower():
+        from src.indexer import get_embedder
+
+        return get_embedder(model_name=resolved)
     FASTEMBED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     threads = min(4, max(2, (os.cpu_count() or 4) // 2))
     with timed_span("embed.model_load", model=resolved, threads=threads, cuda=False):
@@ -42,11 +50,16 @@ def _embedder(model_name: str | None = None) -> TextEmbedding:
             )
 
 
-def embed_texts(embedder: TextEmbedding, texts: list[str], *, batch_size: int = 16) -> list[list[float]]:
+def embed_texts(embedder, texts: list[str], *, batch_size: int = 16, is_query: bool = False) -> list[list[float]]:
     if not texts:
         return []
     t0 = time.perf_counter()
-    if len(texts) <= 1:
+    has_query_api = callable(getattr(type(embedder), "embed_queries", None))
+    if is_query and has_query_api:
+        vecs = [e.tolist() for e in embedder.embed_queries(texts, batch_size=batch_size)]
+    elif has_query_api and not is_query:
+        vecs = [e.tolist() for e in embedder.embed(texts, batch_size=batch_size)]
+    elif len(texts) <= 1:
         vecs = [e.tolist() for e in embedder.embed(texts)]
     else:
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))

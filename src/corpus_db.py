@@ -847,7 +847,12 @@ class SQLiteBackend:
 
         t_all = time.perf_counter()
         pool = max(top_k * 4, 15)
-        q_vec = np.asarray(q_emb, dtype=np.float32)
+        q_vec = np.asarray(q_emb, dtype=np.float32).reshape(-1)
+        if self._vec_norm.shape[0] > 0 and q_vec.shape[0] != self._vec_norm.shape[1]:
+            raise ValueError(
+                f"Query embedding dim ({q_vec.shape[0]}) does not match corpus vector dim ({self._vec_norm.shape[1]}). "
+                "Check LITGRAPH_EMBED_MODEL vs the target SQLite corpus DB."
+            )
         q_norm = float(np.linalg.norm(q_vec)) or 1.0
         q_unit = q_vec / q_norm
         q_tokens = _tokenize(lexical_query or query, drop_stopwords=True) or _tokenize(lexical_query or query)
