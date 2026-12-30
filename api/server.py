@@ -199,6 +199,39 @@ class AppState:
         self.last_activity: float = time.monotonic()
         self.last_llm_ok_ts: float = 0.0
         self.active_requests: int = 0
+        self.ingest_progress: dict[str, Any] = {
+            "active": False,
+            "current_stage": "ready",
+            "total_pages": 0,
+            "completed_pages": 0,
+            "worker_count": 0,
+            "pages_by_file": {},
+        }
+
+
+def _map_ingest_stage(raw_phase: str | None) -> str:
+    p = (raw_phase or "").lower().strip()
+    if p in ("preflight", "warmup", "llm_restore"):
+        return "warmup"
+    if p in ("odl_parse", "ast_build", "parsed", "parse_ocr"):
+        return "parse_ocr"
+    if p in ("embed_index", "embed", "delta_skip"):
+        return "embed"
+    if p in ("graph_links", "graph"):
+        return "graph_links"
+    if p in ("complete", "ready", ""):
+        return "ready"
+    return "parse_ocr"
+
+
+def _fast_pdf_page_count(pdf_path: Path) -> int:
+    """Fast header-only PyMuPDF page count (< 5 ms/PDF) when not already pre-inspected."""
+    try:
+        import pymupdf
+        with pymupdf.open(str(pdf_path)) as doc:
+            return len(doc)
+    except Exception:
+        return 1
 
 
 state = AppState()
@@ -249,10 +282,16 @@ async def lifespan(_app: FastAPI):
     log_event("api.scheduling", "ok" if sched_api.get("ecoqos_disabled") or sched_api.get("priority_set") else "noop", **sched_api)
     state.retriever = LitGraphRetriever()
     state.synthesizer = LitGraphSynthesizer()
-    try:
-        _reconcile_cached_docs_into_db(state.retriever)
-    except Exception as exc:
-        log_event("api.corpus_reconcile", "error", error=f"{type(exc).__name__}: {exc}", status="warn")
+    # Reconcile unindexed cached docs in the background so /api/health responds immediately on launch.
+    def _bg_reconcile() -> None:
+        try:
+            count = _reconcile_cached_docs_into_db(state.retriever)
+            if count:
+                log_event("api.corpus_reconcile_bg", "ok", reconciled=count)
+        except Exception as exc:
+            log_event("api.corpus_reconcile", "error", error=f"{type(exc).__name__}: {exc}", status="warn")
+
+    threading.Thread(target=_bg_reconcile, daemon=True, name="api-reconcile").start()
     state.last_activity = time.monotonic()
     watchdog = asyncio.create_task(_llm_idle_watchdog())
 
@@ -792,6 +831,7 @@ def get_status() -> dict[str, Any]:
         "tinyasr_available": is_tinyasr_available(),
         "tinyasr_engine": TINYASR_ENGINE if is_tinyasr_available() else None,
         "corpus_count": len(corpus),
+        "ingest_progress": dict(state.ingest_progress),
         "defaults": {
             "top_k": s.top_k,
             "max_context_chars": s.max_context_chars,
@@ -1779,12 +1819,27 @@ async def ingest_stream(
 
     saved_paths: list[Path] = []
     file_meta: list[dict[str, Any]] = []
+    pages_by_file: dict[str, int] = {}
+    scanned_pages_by_file: dict[str, int] = {}
     raw_pdfs_dir = get_workspace_paths()["raw_pdfs"]
     for safe_name, raw in staged_bytes:
         dest = raw_pdfs_dir / safe_name
         dest.write_bytes(raw)
         saved_paths.append(dest)
-        file_meta.append({"name": safe_name, "size_mb": round(len(raw) / (1024 ** 2), 2)})
+        pre_info = preinspected.get(safe_name, ({}, {}))[1]
+        page_cnt = int(pre_info.get("pages") or 0)
+        if page_cnt <= 0:
+            page_cnt = _fast_pdf_page_count(dest)
+        scanned_cnt = int(pre_info.get("likely_scanned_pages") or 0)
+        pages_by_file[safe_name] = page_cnt
+        scanned_pages_by_file[safe_name] = scanned_cnt
+        file_meta.append({
+            "name": safe_name,
+            "size_mb": round(len(raw) / (1024 ** 2), 2),
+            "pages": page_cnt,
+            "likely_scanned_pages": scanned_cnt,
+        })
+    total_pages = sum(pages_by_file.values())
 
     effective_ocr = bool(ocr or force_ocr)
     scanned_detected = False
@@ -1849,6 +1904,16 @@ async def ingest_stream(
                     )
                 },
             )
+            state.ingest_progress = {
+                "active": True,
+                "current_stage": "warmup",
+                "total_pages": total_pages,
+                "completed_pages": 0,
+                "worker_count": len(saved_paths),
+                "pages_by_file": dict(pages_by_file),
+                "scanned_pages_by_file": dict(scanned_pages_by_file),
+            }
+            yield f"data: {json.dumps({'type': 'phase', 'phase': 'preflight', 'ts_ms': round(time.time() * 1000, 1), 'current_stage': 'warmup', 'total_pages': total_pages, 'completed_pages': 0, 'worker_count': len(saved_paths), 'meta': {'file_count': len(saved_paths), 'total_pages': total_pages, 'completed_pages': 0, 'current_stage': 'warmup', 'pages_by_file': pages_by_file, 'scanned_pages_by_file': scanned_pages_by_file, 'worker_count': len(saved_paths)}}, ensure_ascii=False)}\n\n"
 
             did_evict = False
             await asyncio.to_thread(unload_voice_models)
@@ -1942,14 +2007,65 @@ async def ingest_stream(
             rc = 0
             unreadable_by_file: dict[str, list[int]] = {}
             upload_warnings: list[str] = []
+            completed_pages_by_file: dict[str, int] = {}
+            current_stage = "warmup"
             while True:
                 kind, val = await line_queue.get()
                 if kind == "line":
                     yield _sse("log", {"line": _stamp(val)})
                 elif kind == "event":
-                    if isinstance(val, dict) and val.get("type") == "paper_progress":
+                    if isinstance(val, dict) and val.get("type") == "phase":
+                        current_stage = _map_ingest_stage(str(val.get("phase") or ""))
+                        done_pages = sum(completed_pages_by_file.values())
+                        meta_obj = dict(val.get("meta") or {})
+                        meta_obj.setdefault("total_pages", total_pages)
+                        meta_obj.setdefault("completed_pages", done_pages)
+                        meta_obj.setdefault("current_stage", current_stage)
+                        meta_obj.setdefault("pages_by_file", pages_by_file)
+                        meta_obj.setdefault("worker_count", len(saved_paths))
+                        val = {
+                            **val,
+                            "current_stage": current_stage,
+                            "total_pages": total_pages,
+                            "completed_pages": done_pages,
+                            "worker_count": len(saved_paths),
+                            "meta": meta_obj,
+                        }
+                        state.ingest_progress = {
+                            "active": current_stage != "ready",
+                            "current_stage": current_stage,
+                            "total_pages": total_pages,
+                            "completed_pages": done_pages,
+                            "worker_count": len(saved_paths),
+                            "pages_by_file": dict(pages_by_file),
+                            "scanned_pages_by_file": dict(scanned_pages_by_file),
+                        }
+                    elif isinstance(val, dict) and val.get("type") == "paper_progress":
                         st = val.get("stats") or {}
                         pid_ev = str(val.get("paper_id") or "")
+                        ev_phase = str(val.get("phase") or "")
+                        current_stage = _map_ingest_stage(ev_phase)
+                        doc_pages = int(pages_by_file.get(pid_ev, 0) or st.get("pages") or 1)
+                        if ev_phase in ("parsed", "embed_index", "delta_skip"):
+                            completed_pages_by_file[pid_ev] = max(completed_pages_by_file.get(pid_ev, 0), doc_pages)
+                        done_pages = sum(completed_pages_by_file.values())
+                        val = {
+                            **val,
+                            "pages": doc_pages,
+                            "completed_pages": done_pages,
+                            "total_pages": total_pages,
+                            "current_stage": current_stage,
+                            "worker_count": len(saved_paths),
+                        }
+                        state.ingest_progress = {
+                            "active": True,
+                            "current_stage": current_stage,
+                            "total_pages": total_pages,
+                            "completed_pages": done_pages,
+                            "worker_count": len(saved_paths),
+                            "pages_by_file": dict(pages_by_file),
+                            "scanned_pages_by_file": dict(scanned_pages_by_file),
+                        }
                         upgs = st.get("unreadable_pages") or []
                         if pid_ev and upgs:
                             unreadable_by_file[pid_ev] = list(upgs)
@@ -1957,6 +2073,22 @@ async def ingest_stream(
                             w_str = f"{pid_ev}: {w}" if pid_ev else str(w)
                             if w_str not in upload_warnings:
                                 upload_warnings.append(w_str)
+                    elif isinstance(val, dict) and val.get("type") == "embed_progress":
+                        current_stage = "embed"
+                        done_pages = sum(completed_pages_by_file.values())
+                        state.ingest_progress = {
+                            "active": True,
+                            "current_stage": "embed",
+                            "total_pages": total_pages,
+                            "completed_pages": done_pages,
+                            "worker_count": len(saved_paths),
+                            "pages_by_file": dict(pages_by_file),
+                            "scanned_pages_by_file": dict(scanned_pages_by_file),
+                            "embedded_units": int(val.get("embedded_units", 0)),
+                            "total_units": int(val.get("total_units", 0)),
+                            "embedded_files": int(val.get("embedded_files", 0)),
+                            "total_files": int(val.get("total_files", len(saved_paths))),
+                        }
                     yield f"data: {json.dumps(val, ensure_ascii=False, default=str)}\n\n"
                 elif kind == "err":
                     rc = 1
@@ -1999,7 +2131,16 @@ async def ingest_stream(
 
             await asyncio.to_thread(_reload_retriever_store, retriever)
             total_s = round(time.perf_counter() - t_batch, 2)
-            yield f"data: {json.dumps({'type': 'phase', 'phase': 'complete', 'ts_ms': round(time.time() * 1000, 1), 'meta': {'returncode': rc, 'elapsed_s': total_s}}, ensure_ascii=False)}\n\n"
+            state.ingest_progress = {
+                "active": False,
+                "current_stage": "ready",
+                "total_pages": total_pages,
+                "completed_pages": total_pages if rc == 0 else sum(completed_pages_by_file.values()),
+                "worker_count": len(saved_paths),
+                "pages_by_file": dict(pages_by_file),
+                "scanned_pages_by_file": dict(scanned_pages_by_file),
+            }
+            yield f"data: {json.dumps({'type': 'phase', 'phase': 'complete', 'ts_ms': round(time.time() * 1000, 1), 'current_stage': 'ready', 'total_pages': total_pages, 'completed_pages': total_pages if rc == 0 else sum(completed_pages_by_file.values()), 'worker_count': len(saved_paths), 'meta': {'returncode': rc, 'elapsed_s': total_s, 'total_pages': total_pages, 'completed_pages': total_pages if rc == 0 else sum(completed_pages_by_file.values()), 'current_stage': 'ready'}}, ensure_ascii=False)}\n\n"
             log_event(
                 "api.upload_complete",
                 "ok" if rc == 0 else "error",
@@ -2581,7 +2722,20 @@ def _reconcile_cached_docs_into_db(retriever: LitGraphRetriever) -> int:
     if not missing_jsons:
         return 0
 
-    indexer = Neo4jIndexer(backend=retriever.backend, embedder=retriever.embedder)
+    tier_info = choose_ingest_vram_tier("local", file_count=len(missing_jsons))
+    prov_mode = str(tier_info.get("provider_mode") or "cpu")
+    cap_bytes = int(tier_info["gpu_mem_limit"]) if isinstance(tier_info.get("gpu_mem_limit"), int) else None
+    rec_emb = (
+        retriever.embedder
+        if prov_mode == "cpu"
+        else get_embedder(provider_mode=prov_mode, gpu_mem_limit=cap_bytes)
+    )
+    indexer = Neo4jIndexer(
+        backend=retriever.backend,
+        embedder=rec_emb,
+        provider_mode=prov_mode,
+        gpu_mem_limit=cap_bytes,
+    )
     indexer.init_schema()
     indexer.index_files([str(p) for p in missing_jsons])
     _reload_retriever_store(retriever)
@@ -2590,6 +2744,7 @@ def _reconcile_cached_docs_into_db(retriever: LitGraphRetriever) -> int:
         "ok",
         workspace=get_active_workspace(),
         reconciled=len(missing_jsons),
+        provider_mode=prov_mode,
     )
     return len(missing_jsons)
 

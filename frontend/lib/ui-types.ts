@@ -24,6 +24,7 @@ export interface PaperProgressSnapshot {
   phase: PaperProgressEvent["phase"];
   completed: number;
   total: number;
+  pages?: number;
   stats: PaperProgressEvent["stats"];
 }
 
@@ -43,6 +44,16 @@ export interface IngestFileOrigin {
 export interface IngestTelemetryState {
   active: boolean;
   phase: IngestPhaseEvent["phase"] | "idle";
+  currentStage?: "warmup" | "parse_ocr" | "embed" | "graph_links" | "ready";
+  totalPages?: number;
+  completedPages?: number;
+  pagesByFile?: Record<string, number>;
+  scannedPagesByFile?: Record<string, number>;
+  workerCount?: number;
+  embeddedUnits?: number;
+  totalUnits?: number;
+  embeddedFiles?: number;
+  totalEmbedFiles?: number;
   startedAt: number | null;
   elapsedSec: number | null;
   files: IngestFileOrigin[];
