@@ -160,6 +160,11 @@ class UltraBertOnnxEmbedder:
     def embed_queries(self, texts: list[str], batch_size: int | None = None):
         return self._encode_batch(texts, max_length=self.query_max_length, is_query=True, batch_size=batch_size)
 
+    def close(self) -> None:
+        """Explicitly release the ONNX Runtime session and its CUDA arena."""
+        self._sess = None
+        self.use_cuda = False
+
 
 def _cuda_provider_available() -> bool:
     try:
@@ -299,6 +304,61 @@ def get_embedder(
 def is_embedder_cuda(embedder: TextEmbedding) -> bool:
     """Return True if the cached TextEmbedding was initialized with CUDAExecutionProvider."""
     return bool(getattr(embedder, "_litgraph_use_cuda", False))
+
+
+def release_embedder(embedder: object | None = None) -> int:
+    """Release an ephemeral embedder (or all cached CUDA embedders) and reclaim its VRAM arena.
+
+    CPU query embedders are preserved when `embedder is None` so live query latency stays fast.
+    """
+    import gc
+    import sys
+
+    released = 0
+    to_close: list[object] = []
+    with _EMBEDDER_LOCK:
+        if embedder is not None:
+            key = getattr(embedder, "_litgraph_provider_key", None)
+            if key is not None and _EMBEDDER_CACHE.get(key, (None, False))[0] is embedder:
+                _EMBEDDER_CACHE.pop(key, None)
+            else:
+                for k, (cached_emb, _) in list(_EMBEDDER_CACHE.items()):
+                    if cached_emb is embedder:
+                        _EMBEDDER_CACHE.pop(k, None)
+            to_close.append(embedder)
+            released = 1
+        else:
+            for k, (cached_emb, is_cuda) in list(_EMBEDDER_CACHE.items()):
+                if is_cuda or is_embedder_cuda(cached_emb):  # type: ignore[arg-type]
+                    _EMBEDDER_CACHE.pop(k, None)
+                    to_close.append(cached_emb)
+                    released += 1
+
+    for obj in to_close:
+        close_fn = getattr(obj, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
+        for attr in ("_sess", "model"):
+            if hasattr(obj, attr):
+                try:
+                    setattr(obj, attr, None)
+                except Exception:
+                    pass
+    to_close.clear()
+
+    if released > 0:
+        gc.collect()
+        _torch = sys.modules.get("torch")
+        if _torch is not None:
+            try:
+                if _torch.cuda.is_available():
+                    _torch.cuda.empty_cache()
+            except Exception:
+                pass
+    return released
 
 
 def _extract_structural_aliases(data: dict) -> list[str]:

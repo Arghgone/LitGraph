@@ -155,6 +155,38 @@ class TestIngestTelemetryHelpers(unittest.TestCase):
         self.assertEqual(caps_tried, [16, 8, 4])
         self.assertEqual(idx._last_oom_retries, 2)
 
+    def test_release_embedder_drops_cuda_and_preserves_cpu_query_embedder(self) -> None:
+        from src.indexer import _EMBEDDER_CACHE, release_embedder
+
+        class _FakeEmb:
+            def __init__(self, key, use_cuda: bool) -> None:
+                self._litgraph_provider_key = key
+                self._litgraph_use_cuda = use_cuda
+                self._sess = object()
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+                self._sess = None
+
+        cpu_key = ("test-model", "cpu", None)
+        gpu_key = ("test-model", "cuda", 1600 * 1024 * 1024)
+        cpu_emb = _FakeEmb(cpu_key, False)
+        gpu_emb = _FakeEmb(gpu_key, True)
+        _EMBEDDER_CACHE[cpu_key] = (cpu_emb, False)
+        _EMBEDDER_CACHE[gpu_key] = (gpu_emb, True)
+        try:
+            released = release_embedder(gpu_emb)
+            self.assertEqual(released, 1)
+            self.assertTrue(gpu_emb.closed)
+            self.assertIsNone(gpu_emb._sess)
+            self.assertNotIn(gpu_key, _EMBEDDER_CACHE)
+            self.assertIn(cpu_key, _EMBEDDER_CACHE)
+            self.assertFalse(cpu_emb.closed)
+        finally:
+            _EMBEDDER_CACHE.pop(cpu_key, None)
+            _EMBEDDER_CACHE.pop(gpu_key, None)
+
     def test_warm_llm_falls_back_to_cpu_only_below_650mb(self) -> None:
         from src.server_manager import choose_ingest_vram_tier
 

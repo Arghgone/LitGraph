@@ -1980,22 +1980,28 @@ async def ingest_stream(
                                 gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
                             )
                         )
-                        indexed = run_ingest_pipeline(
-                            saved_paths,
-                            do_ocr=bool((effective_ocr or scanned_detected) and resolved_mode == "hybrid"),
-                            mode=resolved_mode,
-                            hybrid_mode=hybrid_mode,
-                            verbose=verbose,
-                            log_cb=_log_cb,
-                            event_cb=_event_cb,
-                            embedder=warm_emb,
-                            store=retriever.backend,
-                            provider_mode=provider_mode,
-                            gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
-                            force=force,
-                            deep_scientific=deep_scientific,
-                            preinspected=preinspected,
-                        )
+                        try:
+                            indexed = run_ingest_pipeline(
+                                saved_paths,
+                                do_ocr=bool((effective_ocr or scanned_detected) and resolved_mode == "hybrid"),
+                                mode=resolved_mode,
+                                hybrid_mode=hybrid_mode,
+                                verbose=verbose,
+                                log_cb=_log_cb,
+                                event_cb=_event_cb,
+                                embedder=warm_emb,
+                                store=retriever.backend,
+                                provider_mode=provider_mode,
+                                gpu_mem_limit=int(gpu_mem_limit) if isinstance(gpu_mem_limit, int) else None,
+                                force=force,
+                                deep_scientific=deep_scientific,
+                                preinspected=preinspected,
+                            )
+                        finally:
+                            if warm_emb is not retriever.embedder:
+                                from src.indexer import release_embedder
+
+                                release_embedder(warm_emb)
                         sub_meta["indexed"] = len(indexed)
                         sub_meta["returncode"] = 0
                         loop.call_soon_threadsafe(line_queue.put_nowait, ("rc", 0))
@@ -2730,14 +2736,20 @@ def _reconcile_cached_docs_into_db(retriever: LitGraphRetriever) -> int:
         if prov_mode == "cpu"
         else get_embedder(provider_mode=prov_mode, gpu_mem_limit=cap_bytes)
     )
-    indexer = Neo4jIndexer(
-        backend=retriever.backend,
-        embedder=rec_emb,
-        provider_mode=prov_mode,
-        gpu_mem_limit=cap_bytes,
-    )
-    indexer.init_schema()
-    indexer.index_files([str(p) for p in missing_jsons])
+    try:
+        indexer = Neo4jIndexer(
+            backend=retriever.backend,
+            embedder=rec_emb,
+            provider_mode=prov_mode,
+            gpu_mem_limit=cap_bytes,
+        )
+        indexer.init_schema()
+        indexer.index_files([str(p) for p in missing_jsons])
+    finally:
+        if rec_emb is not retriever.embedder:
+            from src.indexer import release_embedder
+
+            release_embedder(rec_emb)
     _reload_retriever_store(retriever)
     log_event(
         "api.corpus_reconcile",

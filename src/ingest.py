@@ -298,6 +298,14 @@ def run_ingest_pipeline(
             finally:
                 if owns_store:
                     indexer.close()
+                # Release ephemeral batch-ingest CUDA arena immediately after indexing completes.
+                if getattr(indexer, "_use_cuda", False):
+                    try:
+                        from src.indexer import release_embedder
+
+                        release_embedder(indexer.embedder)
+                    except Exception:
+                        pass
             return json_paths
 
 
