@@ -105,6 +105,16 @@ import { cleanPaperFilename } from "@/components/ink-stream-text";
 const EMPTY_INGEST: IngestTelemetryState = {
   active: false,
   phase: "idle",
+  currentStage: "ready",
+  totalPages: 0,
+  completedPages: 0,
+  pagesByFile: {},
+  scannedPagesByFile: {},
+  workerCount: 0,
+  embeddedUnits: 0,
+  totalUnits: 0,
+  embeddedFiles: 0,
+  totalEmbedFiles: 0,
   startedAt: null,
   elapsedSec: null,
   files: [],
@@ -708,6 +718,16 @@ export default function LitgraphWorkbench() {
       setIngestTelemetry({
         active: true,
         phase: "preflight",
+        currentStage: "warmup",
+        totalPages: 0,
+        completedPages: 0,
+        pagesByFile: {},
+        scannedPagesByFile: {},
+        workerCount: pdfs.length,
+        embeddedUnits: 0,
+        totalUnits: 0,
+        embeddedFiles: 0,
+        totalEmbedFiles: pdfs.length,
         startedAt: Date.now(),
         elapsedSec: null,
         files: pdfs.map((f) => ({
@@ -733,12 +753,35 @@ export default function LitgraphWorkbench() {
             },
             onEvent: (ev: IngestTypedEvent) => {
               if (ev.type === "phase") {
-                setIngestTelemetry((prev) => ({ ...prev, phase: ev.phase }));
+                setIngestTelemetry((prev) => {
+                  const meta = ev.meta || {};
+                  const metaPages = (meta.pages_by_file as Record<string, number> | undefined) ?? undefined;
+                  const metaScanned = (meta.scanned_pages_by_file as Record<string, number> | undefined) ?? undefined;
+                  return {
+                    ...prev,
+                    phase: ev.phase,
+                    currentStage: ev.current_stage ?? (meta.current_stage as IngestTelemetryState["currentStage"]) ?? prev.currentStage,
+                    totalPages: typeof ev.total_pages === "number" ? ev.total_pages : (typeof meta.total_pages === "number" ? meta.total_pages : prev.totalPages),
+                    completedPages: typeof ev.completed_pages === "number" ? ev.completed_pages : (typeof meta.completed_pages === "number" ? meta.completed_pages : prev.completedPages),
+                    workerCount: typeof ev.worker_count === "number" ? ev.worker_count : (typeof meta.worker_count === "number" ? meta.worker_count : prev.workerCount),
+                    pagesByFile: metaPages ? { ...(prev.pagesByFile ?? {}), ...metaPages } : prev.pagesByFile,
+                    scannedPagesByFile: metaScanned ? { ...(prev.scannedPagesByFile ?? {}), ...metaScanned } : prev.scannedPagesByFile,
+                  };
+                });
                 if (ev.phase === "llm_restore" || ev.phase === "complete") {
                   getStatus()
                     .then((st) => setStatus(st))
                     .catch(() => {});
                 }
+              } else if (ev.type === "embed_progress") {
+                setIngestTelemetry((prev) => ({
+                  ...prev,
+                  currentStage: ev.current_stage ?? "embed",
+                  embeddedUnits: Math.max(prev.embeddedUnits ?? 0, ev.embedded_units),
+                  totalUnits: Math.max(prev.totalUnits ?? 0, ev.total_units),
+                  embeddedFiles: Math.max(prev.embeddedFiles ?? 0, ev.embedded_files),
+                  totalEmbedFiles: Math.max(prev.totalEmbedFiles ?? 0, ev.total_files),
+                }));
               } else if (ev.type === "paper_progress") {
                 const phaseRank: Record<string, number> = {
                   ast_build: 1,
@@ -751,8 +794,17 @@ export default function LitgraphWorkbench() {
                   const nextRank = phaseRank[ev.phase] ?? 0;
                   const prevRank = existing ? (phaseRank[existing.phase] ?? 0) : 0;
                   const keepPhase = existing && prevRank > nextRank ? existing.phase : ev.phase;
+                  const nextPagesByFile =
+                    typeof ev.pages === "number" && ev.pages > 0
+                      ? { ...(prev.pagesByFile ?? {}), [ev.paper_id]: ev.pages }
+                      : prev.pagesByFile;
                   return {
                     ...prev,
+                    currentStage: ev.current_stage ?? prev.currentStage,
+                    totalPages: typeof ev.total_pages === "number" ? Math.max(prev.totalPages ?? 0, ev.total_pages) : prev.totalPages,
+                    completedPages: typeof ev.completed_pages === "number" ? Math.max(prev.completedPages ?? 0, ev.completed_pages) : prev.completedPages,
+                    workerCount: typeof ev.worker_count === "number" ? ev.worker_count : prev.workerCount,
+                    pagesByFile: nextPagesByFile,
                     papers: {
                       ...prev.papers,
                       [ev.paper_id]: {
@@ -760,6 +812,7 @@ export default function LitgraphWorkbench() {
                         phase: keepPhase,
                         completed: Math.max(existing?.completed ?? 0, ev.completed),
                         total: Math.max(existing?.total ?? 0, ev.total),
+                        pages: typeof ev.pages === "number" ? ev.pages : existing?.pages,
                         stats: ev.stats,
                       },
                     },

@@ -348,6 +348,11 @@ def _available_ram_gb() -> float | None:
         return None
 
 
+def _estimate_tokens(text: str, *, max_tokens: int = 1024) -> int:
+    """Conservative ~3 chars/token estimate clamped to [1, max_tokens]."""
+    return min(max_tokens, max(1, (len(text) + 2) // 3))
+
+
 def _encode_ram_aware(
     embedder,
     texts: list[str],
@@ -355,19 +360,51 @@ def _encode_ram_aware(
     *,
     max_chars: int = 1500,
     use_cuda: bool = False,
+    cuda_batch_cap: int | None = None,
+    cuda_token_budget: int | None = None,
+    progress_cb=None,
 ) -> list[list[float]]:
-    """Length-sort, truncate to max_chars, and encode (batch_size=64 on CUDA, RAM-aware on CPU)."""
+    """Length-sort, truncate to max_chars, and encode using dynamic token-budget batching on CUDA."""
     if not texts:
         return []
     truncated = [t[:max_chars] for t in texts]
     order = sorted(range(len(truncated)), key=lambda i: len(truncated[i]))
     sorted_texts = [truncated[i] for i in order]
 
+    # Dynamic token-budget batching on CUDA (keeps original input order via `order`).
+    token_budget = cuda_token_budget
+    bs_cap = cuda_batch_cap
+    if use_cuda:
+        if token_budget is None or bs_cap is None:
+            try:
+                from src.server_manager import get_gpu_vram_info
+
+                free_mb = get_gpu_vram_info().get("free_mb")
+                if isinstance(free_mb, int) and free_mb >= 2800:
+                    token_budget = token_budget or 4096
+                else:
+                    token_budget = token_budget or 3072
+            except Exception:
+                token_budget = token_budget or 3072
+            bs_cap = bs_cap or 16
+        token_budget = max(512, int(token_budget))
+        bs_cap = max(1, min(16, int(bs_cap)))
+
     sorted_vecs: list[list[float]] = []
     idx = 0
-    while idx < len(sorted_texts):
+    total_units = len(sorted_texts)
+    while idx < total_units:
         if use_cuda:
-            bs = 64
+            # Grow batch while padded token cost (count * max_seq_len_in_batch) fits within budget.
+            cur_max_tok = _estimate_tokens(sorted_texts[idx])
+            end = idx + 1
+            while end < total_units and (end - idx) < bs_cap:  # type: ignore[operator]
+                next_max_tok = max(cur_max_tok, _estimate_tokens(sorted_texts[end]))
+                if next_max_tok * (end - idx + 1) > token_budget:  # type: ignore[operator]
+                    break
+                cur_max_tok = next_max_tok
+                end += 1
+            bs = end - idx
         else:
             avail = _available_ram_gb()
             if avail is None:
@@ -383,6 +420,15 @@ def _encode_ram_aware(
         chunk = sorted_texts[idx : idx + bs]
         sorted_vecs.extend(embed_texts(embedder, chunk, batch_size=len(chunk)))
         idx += len(chunk)
+        if progress_cb is not None:
+            try:
+                progress_cb({
+                    "stage": "embed",
+                    "embedded_units": idx,
+                    "total_units": total_units,
+                })
+            except Exception:
+                pass
 
     out: list[list[float]] = [[] for _ in range(len(texts))]
     for orig_i, vec in zip(order, sorted_vecs):
@@ -413,37 +459,97 @@ class CorpusIndexer:
                 model_name=self.embed_model,
             )
         self._use_cuda = is_embedder_cuda(self.embedder)
+        self._gpu_mem_limit = gpu_mem_limit
+        self._provider_mode = provider_mode
+        self._last_oom_retries = 0
 
-    def _encode_with_fallback(self, texts: list[str], base_batch_size: int) -> list[list[float]]:
+    def _encode_with_fallback(self, texts: list[str], base_batch_size: int, *, progress_cb=None) -> list[list[float]]:
         if not texts:
             return []
-        try:
-            return _encode_ram_aware(
-                self.embedder,
-                texts,
-                base_batch_size,
-                max_chars=self._max_embed_chars,
-                use_cuda=self._use_cuda,
-            )
-        except Exception as exc:
-            if not self._use_cuda:
-                raise
-            log_event(
-                "embed.cuda_fallback_cpu",
-                "warn",
-                model=self.embed_model,
-                chunks=len(texts),
-                error=f"{type(exc).__name__}: {exc}"[:240],
-            )
-            self._use_cuda = False
-            self.embedder = get_embedder(provider_mode="cpu", model_name=self.embed_model)
+        self._last_oom_retries = 0
+        if not self._use_cuda:
             return _encode_ram_aware(
                 self.embedder,
                 texts,
                 base_batch_size,
                 max_chars=self._max_embed_chars,
                 use_cuda=False,
+                progress_cb=progress_cb,
             )
+
+        # Retry on CUDA by halving batch cap & token budget down to bs=1 BEFORE ever falling back to CPU.
+        try:
+            from src.server_manager import get_gpu_vram_info
+
+            free_mb = get_gpu_vram_info().get("free_mb")
+            token_budget = 4096 if (isinstance(free_mb, int) and free_mb >= 2800) else 3072
+        except Exception:
+            token_budget = 3072
+        batch_cap = 16
+        last_exc: Exception | None = None
+
+        while batch_cap >= 1:
+            try:
+                return _encode_ram_aware(
+                    self.embedder,
+                    texts,
+                    base_batch_size,
+                    max_chars=self._max_embed_chars,
+                    use_cuda=True,
+                    cuda_batch_cap=batch_cap,
+                    cuda_token_budget=token_budget,
+                    progress_cb=progress_cb,
+                )
+            except Exception as exc:
+                last_exc = exc
+                if batch_cap == 1:
+                    break
+                self._last_oom_retries += 1
+                next_cap = max(1, batch_cap // 2)
+                next_budget = max(512, token_budget // 2)
+                log_event(
+                    "embed.cuda_oom_retry",
+                    "warn",
+                    model=self.embed_model,
+                    chunks=len(texts),
+                    prev_batch_cap=batch_cap,
+                    next_batch_cap=next_cap,
+                    prev_token_budget=token_budget,
+                    next_token_budget=next_budget,
+                    retry=self._last_oom_retries,
+                    error=f"{type(exc).__name__}: {exc}"[:200],
+                )
+                try:
+                    import gc
+                    import sys
+
+                    gc.collect()
+                    _torch = sys.modules.get("torch")
+                    if _torch is not None and _torch.cuda.is_available():
+                        _torch.cuda.empty_cache()
+                except Exception:
+                    pass
+                batch_cap = next_cap
+                token_budget = next_budget
+
+        log_event(
+            "embed.cuda_fallback_cpu",
+            "warn",
+            model=self.embed_model,
+            chunks=len(texts),
+            oom_retries=self._last_oom_retries,
+            error=f"{type(last_exc).__name__}: {last_exc}"[:240] if last_exc else "unknown",
+        )
+        self._use_cuda = False
+        self.embedder = get_embedder(provider_mode="cpu", model_name=self.embed_model)
+        return _encode_ram_aware(
+            self.embedder,
+            texts,
+            base_batch_size,
+            max_chars=self._max_embed_chars,
+            use_cuda=False,
+            progress_cb=progress_cb,
+        )
 
     def init_schema(self) -> None:
         self.backend.init_schema()
@@ -529,7 +635,7 @@ class CorpusIndexer:
             data["text_chunks"] = chunks
             self.backend.index_json(data)
 
-    def index_files(self, json_paths: list[str | Path]) -> int:
+    def index_files(self, json_paths: list[str | Path], *, progress_cb=None) -> int:
         """Batch-embed all uncached chunks across multiple AST JSONs in one FastEmbed pass."""
         if not json_paths:
             return 0
@@ -578,9 +684,23 @@ class CorpusIndexer:
             data["embed_model"] = self.embed_model
             docs.append(data)
 
+        import time as _t_emb
+
+        t_emb0 = _t_emb.perf_counter()
         if pending_texts:
             base_bs = get_settings().embed_batch_size
-            new_vecs = self._encode_with_fallback(pending_texts, base_bs)
+            if progress_cb is not None:
+                try:
+                    progress_cb({
+                        "stage": "embed",
+                        "embedded_units": 0,
+                        "total_units": len(pending_texts),
+                        "embedded_files": 0,
+                        "total_files": len(docs),
+                    })
+                except Exception:
+                    pass
+            new_vecs = self._encode_with_fallback(pending_texts, base_bs, progress_cb=progress_cb)
             for ref, vec in zip(pending_refs, new_vecs):
                 kind, d_idx, loc = ref
                 if kind == "c":
@@ -588,6 +708,20 @@ class CorpusIndexer:
                 else:
                     t_i, rg_i = loc
                     docs[d_idx]["tables"][t_i]["row_groups"][rg_i]["embedding"] = vec
+        emb_elapsed = max(0.001, _t_emb.perf_counter() - t_emb0)
+        active_provider = "CUDAExecutionProvider" if self._use_cuda else "CPUExecutionProvider"
+        chunks_per_s = round(len(pending_texts) / emb_elapsed, 1) if pending_texts else 0.0
+        cap_mb_str = (
+            f"{round(self._gpu_mem_limit / (1024 * 1024))}MB"
+            if isinstance(self._gpu_mem_limit, int) and self._gpu_mem_limit > 0
+            else "uncapped"
+        )
+        print(
+            f"[EMBED] model={self.embed_model} active_provider={active_provider} "
+            f"tier={self._provider_mode} cap_mb={cap_mb_str} chunks={len(pending_texts)} "
+            f"elapsed_s={emb_elapsed:.2f} chunks/s={chunks_per_s} oom_retries={self._last_oom_retries}",
+            flush=True,
+        )
 
         log_event(
             "indexer.batch_embeddings",
@@ -595,12 +729,40 @@ class CorpusIndexer:
             files=len(docs),
             reused_embeddings=reused_total,
             encoded_embeddings=len(pending_texts),
+            provider=active_provider,
+            cap_mb=cap_mb_str,
+            oom_retries=self._last_oom_retries,
+            chunks_per_s=chunks_per_s,
+            elapsed_s=round(emb_elapsed, 3),
         )
 
-        for data in docs:
+        for f_idx, data in enumerate(docs, start=1):
             self.backend.index_json(data, save=False)
+            if progress_cb is not None:
+                try:
+                    progress_cb({
+                        "stage": "embed",
+                        "embedded_units": len(pending_texts),
+                        "total_units": len(pending_texts),
+                        "embedded_files": f_idx,
+                        "total_files": len(docs),
+                        "paper_id": str(data.get("file_name") or ""),
+                    })
+                except Exception:
+                    pass
 
         if docs:
+            if progress_cb is not None:
+                try:
+                    progress_cb({
+                        "stage": "graph_links",
+                        "embedded_units": len(pending_texts),
+                        "total_units": len(pending_texts),
+                        "embedded_files": len(docs),
+                        "total_files": len(docs),
+                    })
+                except Exception:
+                    pass
             self.backend.refresh_internal_links()
             self.backend.reload()
         return len(docs)

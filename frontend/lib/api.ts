@@ -8,6 +8,16 @@ export interface StatusDefaults {
   hybrid_warm_idle_s: number;
 }
 
+export interface IngestProgressSnapshot {
+  active: boolean;
+  current_stage: "warmup" | "parse_ocr" | "embed" | "graph_links" | "ready";
+  total_pages: number;
+  completed_pages: number;
+  worker_count: number;
+  pages_by_file?: Record<string, number>;
+  scanned_pages_by_file?: Record<string, number>;
+}
+
 export interface StatusResponse {
   profile: string;
   has_gpu: boolean;
@@ -27,6 +37,7 @@ export interface StatusResponse {
   tinyasr_available?: boolean;
   tinyasr_engine?: string | null;
   corpus_count: number;
+  ingest_progress?: IngestProgressSnapshot;
   defaults: StatusDefaults;
 }
 
@@ -393,9 +404,23 @@ export function generateChatTitle(
 // ---------------------------------------------------------------------------
 export interface IngestPhaseEvent {
   type: "phase";
-  phase: "preflight" | "odl_parse" | "ast_build" | "embed_index" | "llm_restore" | "complete";
+  phase: "preflight" | "odl_parse" | "ast_build" | "embed_index" | "graph_links" | "llm_restore" | "complete";
   ts_ms: number;
+  current_stage?: "warmup" | "parse_ocr" | "embed" | "graph_links" | "ready";
+  total_pages?: number;
+  completed_pages?: number;
+  worker_count?: number;
   meta: Record<string, unknown>;
+}
+
+export interface EmbedProgressEvent {
+  type: "embed_progress";
+  current_stage?: "embed" | "graph_links";
+  embedded_units: number;
+  total_units: number;
+  embedded_files: number;
+  total_files: number;
+  paper_id?: string;
 }
 
 export interface PaperProgressEvent {
@@ -404,6 +429,11 @@ export interface PaperProgressEvent {
   paper_id: string;
   completed: number;
   total: number;
+  pages?: number;
+  completed_pages?: number;
+  total_pages?: number;
+  current_stage?: "warmup" | "parse_ocr" | "embed" | "graph_links" | "ready";
+  worker_count?: number;
   stats: {
     chunks: number;
     tables: number;
@@ -412,7 +442,7 @@ export interface PaperProgressEvent {
   };
 }
 
-export type IngestTypedEvent = IngestPhaseEvent | PaperProgressEvent;
+export type IngestTypedEvent = IngestPhaseEvent | PaperProgressEvent | EmbedProgressEvent;
 
 export interface QueryRouteEvent {
   type: "query_route";

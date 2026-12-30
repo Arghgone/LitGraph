@@ -884,21 +884,34 @@ def choose_ingest_vram_tier(
     if mode_norm == "hybrid":
         tier = "evict_for_hybrid"
         evict_llm = True
-        provider_mode = "cpu"
-        reason = "hybrid_mode_requires_full_vram"
+        if isinstance(free_mb, int) and free_mb < 750:
+            provider_mode = "cpu"
+            reason = f"hybrid_mode_low_vram_{free_mb}mb_cpu_fallback"
+        else:
+            provider_mode = "cuda"
+            if isinstance(free_mb, int) and free_mb >= 3500:
+                cap_mb = min(2600, int(free_mb * 0.60))
+            elif isinstance(free_mb, int):
+                cap_mb = min(1600, int(free_mb * 0.65))
+            else:
+                cap_mb = 1600
+            gpu_mem_limit = cap_mb * 1024 * 1024
+            reason = f"hybrid_mode_cuda_embed_cap_{cap_mb}mb"
     elif is_online:
         evict_llm = False
         if isinstance(free_mb, int) and free_mb >= min_vram_mb:
-            cap_mb = 512 if free_mb >= 800 else 384
+            # Warm LLM co-resident CUDA arena: min(1600, free_mb * 0.65) MB (paired with dynamic token-budget batching).
+            cap_mb = min(1600, int(free_mb * 0.65))
             gpu_mem_limit = cap_mb * 1024 * 1024
             tier = "keep_llm_cuda"
             provider_mode = "cuda"
             reason = f"llm_online_free_{free_mb}mb_gte_{min_vram_mb}mb_bucket_{cap_mb}mb"
         elif file_count >= 4:
-            # Large batch: unload LLM (~3s), embed on CUDA (~2s vs ~67s CPU), reload LLM (~13s)
+            # Very low free VRAM + large batch: unload LLM, embed on CUDA, reload LLM.
             tier = "evict_for_cuda_embed"
             evict_llm = True
             provider_mode = "cuda"
+            gpu_mem_limit = 2000 * 1024 * 1024
             reason = f"llm_online_free_{free_mb}mb_lt_{min_vram_mb}mb_batch_{file_count}_promote_cuda"
         else:
             tier = "keep_llm_cpu"
@@ -911,7 +924,11 @@ def choose_ingest_vram_tier(
     else:
         evict_llm = False
         if isinstance(free_mb, int) and free_mb >= min_vram_mb:
-            cap_mb = 512 if free_mb >= 800 else 384
+            cap_mb = (
+                min(2600, int(free_mb * 0.60))
+                if free_mb >= 3500
+                else min(1600, int(free_mb * 0.65))
+            )
             gpu_mem_limit = cap_mb * 1024 * 1024
             tier = "keep_llm_cuda"
             provider_mode = "cuda"

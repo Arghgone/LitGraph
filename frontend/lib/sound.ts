@@ -251,6 +251,45 @@ class LitgraphSoundEngine {
     // Soft paper brush with gentle swell instead of percussive snap
     this.softNoise(0.24, 0.02, "bandpass", 620, 1350, 0.55);
   }
+
+  private lastStretchAt = 0;
+
+  playEquip(pitchOffset = 0) {
+    const freqs = [523.25, 659.25, 783.99];
+    freqs.forEach((f, idx) => {
+      this.softTone(f * (1 + pitchOffset * 0.04), f * (1 + pitchOffset * 0.04), 0.2, 0.026, 1600, idx * 0.045);
+    });
+  }
+
+  playStretch(ratio: number) {
+    const now = performance.now();
+    if (now - this.lastStretchAt < 85) return;
+    this.lastStretchAt = now;
+    this.softTone(140 + ratio * 180, 170 + ratio * 210, 0.055, 0.016, 950);
+  }
+
+  playSlowMoDrop() {
+    this.softTone(115, 34, 0.85, 0.085, 380, 0);
+    this.softNoise(0.65, 0.028, "bandpass", 850, 220, 1.5, 0.02);
+  }
+
+  playGiggle() {
+    const notes = [660, 880, 784, 988, 1175];
+    notes.forEach((f, i) => {
+      this.softTone(f, f * 1.07, 0.075, 0.02, 1600, i * 0.048);
+    });
+  }
+
+  playVictory() {
+    const chord = [523.25, 659.25, 783.99, 1046.5];
+    chord.forEach((f, i) => {
+      this.softTone(f, f, 0.32, 0.022, 1500, i * 0.055);
+    });
+  }
+
+  playThud() {
+    this.softTone(135, 42, 0.17, 0.06, 420);
+  }
 }
 
 export const soundFX = new LitgraphSoundEngine();

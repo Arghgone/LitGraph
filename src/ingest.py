@@ -121,6 +121,16 @@ def run_ingest_pipeline(
                 },
             )
             _emit("[Ingest] Initializing graph store & FastEmbed...", log_cb)
+            # Release parser/OCR GPU buffers before loading/running the embedder
+            try:
+                import gc
+                import sys
+                gc.collect()
+                _torch = sys.modules.get("torch")
+                if _torch is not None and _torch.cuda.is_available():
+                    _torch.cuda.empty_cache()
+            except Exception:
+                pass
             with timed_span(
                 "ingest.indexer_init",
                 include_hw=True,
@@ -228,7 +238,41 @@ def run_ingest_pipeline(
                         f"(provider={'cuda' if indexer._use_cuda else 'cpu'}, skipped={skipped_delta})...",
                         log_cb,
                     )
-                    indexer.index_files(pending_json_paths)
+                    total_all_files = len(json_paths)
+
+                    def _embed_progress_cb(info: dict) -> None:
+                        st_name = str(info.get("stage") or "embed")
+                        if st_name == "graph_links":
+                            _emit_event(
+                                event_cb,
+                                {
+                                    "type": "phase",
+                                    "phase": "graph_links",
+                                    "current_stage": "graph_links",
+                                    "ts_ms": round(_time.time() * 1000, 1),
+                                    "meta": {
+                                        "embedded_files": int(info.get("embedded_files", len(pending_stats))),
+                                        "total_files": int(info.get("total_files", len(pending_stats))),
+                                        "embedded_units": int(info.get("embedded_units", 0)),
+                                        "total_units": int(info.get("total_units", 0)),
+                                    },
+                                },
+                            )
+                        else:
+                            _emit_event(
+                                event_cb,
+                                {
+                                    "type": "embed_progress",
+                                    "current_stage": "embed",
+                                    "embedded_units": int(info.get("embedded_units", 0)),
+                                    "total_units": int(info.get("total_units", 0)),
+                                    "embedded_files": int(info.get("embedded_files", 0)),
+                                    "total_files": int(info.get("total_files", total_all_files)),
+                                    "paper_id": str(info.get("paper_id") or ""),
+                                },
+                            )
+
+                    indexer.index_files(pending_json_paths, progress_cb=_embed_progress_cb)
                     for idx_p, (fname, stats) in enumerate(pending_stats, start=1):
                         _emit_event(
                             event_cb,
